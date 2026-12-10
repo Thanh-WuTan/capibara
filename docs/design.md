@@ -1,0 +1,1315 @@
+# Capibara design
+
+| | |
+|---|---|
+| Status | Draft |
+| Last updated | 2026-12-10 |
+| Scope | First release: PE and ELF files for x86 and x86-64 |
+
+## Summary
+
+Capibara is a command-line tool that reads an executable file and reports two
+things: what the program can do, and how heavily the program is obfuscated. A
+capability is a behavior such as "creates a process", "downloads a file", or
+"encrypts data with AES".
+
+Capibara is a new tool, not a fork of capa. It differs from capa in three ways:
+
+1. It matches rules against data flow and program semantics, not only against
+   names, strings, and instruction patterns.
+2. It removes common obfuscation before it matches rules, and it reports what it
+   removed.
+3. It measures obfuscation with metrics that are grounded in formal methods.
+   Each metric corresponds to a specific kind of analysis that an attacker might
+   use to undo the obfuscation.
+
+Rules are plain text files written in a Datalog-style language. Anyone can
+write, test, and share rules in rule packs without changing or rebuilding
+Capibara. Capibara runs without a language model. Its output is designed so
+that people, scripts, and language-model agents can all use it.
+
+## Context and scope
+
+### Background
+
+capa, from the Mandiant FLARE team, detects capabilities in executable files.
+It extracts features such as API names, strings, numeric constants, instruction
+mnemonics, and byte patterns, and it matches rules written in YAML against those
+features. Rules apply within a scope: an instruction, a basic block, a function,
+or the whole file. capa can also read reports from sandboxes and match rules
+against the API calls that a sample made at run time.
+
+### Problem
+
+capa works well on unobfuscated code, but its design limits it in the
+following ways:
+
+- **Features are syntactic.** A rule can require that two API calls appear in
+  the same function, but it can't require that the output of one call reaches
+  the input of the other. Function-scope rules can therefore match unrelated
+  code that happens to share a function, which produces false positives.
+- **Obfuscation removes the features that rules depend on.** API hashing,
+  encrypted import tables, string encryption, control-flow flattening, and
+  mixed boolean-arithmetic (MBA) expressions all hide the names and constants
+  that rules look for. capa's main answer is to analyze sandbox reports
+  instead, which requires running the sample.
+- **Packed files hide their code.** capa warns when a file looks packed and
+  asks the user to unpack it first.
+- **Some scopes are missing.** capa's documentation states that it doesn't
+  match through wrapper functions or child functions, and that it has no loop
+  scope.
+- **Results are yes or no.** A match carries no information about whether the
+  code is reachable, whether it can run, or how confident the match is.
+- **Obfuscation isn't measured.** capa doesn't report how obfuscated a file is.
+
+### Scope of this document
+
+This document covers the first release: static analysis of PE and ELF files for
+x86 and x86-64, with emulation of small code regions. Later releases add ARM,
+ARM64, Mach-O, .NET assemblies, and Android APK files (Dalvik bytecode). The
+design keeps code that is specific to a file format or a processor at the edges
+of the system so that these additions don't change the core.
+
+## Goals and non-goals
+
+### Goals
+
+- Detect capabilities in PE and ELF files for x86 and x86-64, with higher recall
+  than capa on obfuscated samples and comparable or better precision on
+  unobfuscated samples.
+- Match rules against data flow, calls across functions, loops, and
+  reachability from entry points.
+- Remove common obfuscation before matching, and report which features each
+  removal step revealed.
+- Measure obfuscation per function and per file, with metrics that each model a
+  concrete kind of analysis.
+- Attach evidence to every result so that a reader can check it.
+- Let the community write, test, version, and share rules without changing or
+  rebuilding Capibara.
+- Run as a standalone tool that needs no language model, network connection,
+  Java runtime, or Python runtime.
+- Produce stable, machine-readable output for scripts and language-model
+  agents.
+
+### Non-goals
+
+- Deciding whether a file is malicious. Capibara reports capabilities and
+  obfuscation. Classification is left to the people and tools that consume the
+  report.
+- Replacing an interactive disassembler or decompiler.
+- Running the sample natively, or emulating the whole program. Capibara
+  emulates only small code regions, such as a string decryption routine.
+- Requiring, bundling, or calling a language model.
+- Unpacking packed files in the first release. Capibara detects likely packing
+  and reports it.
+- .NET assemblies in the first release. Capibara detects them and reports that
+  they aren't supported yet.
+- Complete devirtualization of commercial virtualizing protectors in the first
+  release.
+- Kernel drivers and firmware images in the first release.
+
+## Requirements
+
+### Functional requirements
+
+| ID | Requirement | Milestone |
+|---|---|---|
+| FR-1 | Load PE32, PE32+, ELF32, and ELF64 files for x86 and x86-64, and tolerate malformed headers where the operating system loader would. | M1 |
+| FR-2 | Find entry points: the program entry point, exported functions, PE TLS callbacks, and ELF initialization and termination arrays. | M1 |
+| FR-3 | Recover functions and control-flow graphs, including jump tables, and tolerate junk bytes and overlapping instructions. | M1 |
+| FR-4 | Translate every recovered instruction to p-code by using Ghidra's Sleigh processor specifications. | M0 |
+| FR-5 | Build static single assignment (SSA) form, a call graph, loop information, and data flow across function boundaries. | M1, M2 |
+| FR-6 | Resolve imported functions, including imports by ordinal, and resolve functions that the program looks up at run time by name or by hash. | M1, M3 |
+| FR-7 | Recover strings, including plain strings, strings built on the stack, and strings that the program decrypts at run time. | M1, M3 |
+| FR-8 | Extract facts about the program into a fact database that follows a versioned schema. | M1 |
+| FR-9 | Load rules at run time from rule packs, without rebuilding Capibara. | M1 |
+| FR-10 | Evaluate rules and report each match with its location, its evidence, and a verdict of confirmed, possible, or unreachable. | M1, M2 |
+| FR-11 | Explain any match by showing the facts and rules that produced it. | M2 |
+| FR-12 | Answer ad hoc queries written in the rule language. | M5 |
+| FR-13 | Compute obfuscation metrics per function and per file. | M1, M4 |
+| FR-14 | Report which features were visible only after each normalization step. | M3 |
+| FR-15 | Write a JSON report that follows a versioned schema, and a text report for people. | M1 |
+| FR-16 | Install, update, lock, lint, and test rule packs. | M1 |
+| FR-17 | Export and import fact snapshots so that rule tests don't need the original sample. | M1 |
+| FR-18 | Translate a subset of capa rules into Capibara rules. | M1 |
+| FR-19 | Map matches to MITRE ATT&CK and Malware Behavior Catalog (MBC) identifiers that rules declare in their metadata. | M1 |
+| FR-20 | Optionally serve the analysis functions over the Model Context Protocol (MCP) from a separate command. | M5 |
+| FR-21 | Identify library functions from symbols and from signatures that rule packs can provide. | M2 |
+| FR-22 | Detect signs of packing and detect .NET assemblies, and report both. | M1 |
+
+### Nonfunctional requirements
+
+| ID | Requirement |
+|---|---|
+| NFR-1 | Standalone: Capibara ships as a single executable. Analysis needs no network access, language model, Java runtime, or Python runtime. |
+| NFR-2 | Deterministic: the same input, rules, settings, and Capibara version always produce the same output. Budgets count units of work, not wall-clock time, wherever possible. |
+| NFR-3 | Safe with hostile input: malformed or adversarial files must not crash or hang Capibara. Capibara never executes the sample natively. |
+| NFR-4 | Bounded: every analysis step has a configurable budget. When a budget runs out, Capibara returns partial results and marks them as partial. |
+| NFR-5 | Performance: initial target of under 60 seconds for a 1 MB PE or ELF file with the default profile on a current laptop. This target is revised after milestone M2. |
+| NFR-6 | Platforms: Linux on x86-64 first. Windows and macOS builds by milestone M5. |
+| NFR-7 | Offline builds: the build doesn't download anything. Third-party sources are vendored at pinned versions. |
+| NFR-8 | Stable interfaces: the fact schema and the report schema follow semantic versioning. |
+| NFR-9 | Extensible without source changes: new rules, rule packs, and library signatures never require a Capibara release. |
+| NFR-10 | Explainable: every reported result can be traced to the facts and rules that produced it. |
+
+## Design
+
+### Overview
+
+Capibara is written in Rust. It links Ghidra's C++ Sleigh library through a
+bridge, which is described in [Lifting with Sleigh](#lifting-with-sleigh).
+
+The following diagram shows how Capibara fits with its users and its inputs and
+outputs.
+
+```mermaid
+flowchart LR
+    subgraph capibara["Capibara"]
+        cli["capibara command"]
+        mcp["capibara mcp command"]
+        core["Analysis library"]
+    end
+    analyst["Analyst"] --> cli
+    scripts["Scripts and pipelines"] --> cli
+    agent["Language-model agent"] --> mcp
+    cli --> core
+    mcp --> core
+    sample[("Sample file")] --> core
+    packs[("Rule packs from Git repositories")] --> core
+    core --> report[("JSON or text report")]
+    core -->|"reads and writes"| cache[("Fact cache")]
+```
+
+Capibara processes a file in the following stages:
+
+1. **Load.** Parse the PE or ELF file, map its sections into a virtual address
+   space, and read imports, exports, relocations, and entry points. Record
+   signs of packing and detect .NET assemblies.
+2. **Recover code.** Find functions and build control-flow graphs, starting from
+   the entry points, and identify library functions.
+3. **Lift.** Translate each instruction to p-code with Sleigh, then build SSA
+   form for each function.
+4. **Analyze.** Compute the call graph, loops, data flow, value ranges, and
+   reachability. Compute the metrics that apply to single branches and
+   expressions, such as branch bias, and store them as facts.
+5. **Normalize.** Run passes that remove common obfuscation, such as API hash
+   resolution and string decryption. Each pass records what it revealed. If a
+   pass changes the program, for example by resolving the targets of indirect
+   calls, Capibara returns to stage 2 for the affected code. This loop ends
+   when no pass changes the program or the budget runs out.
+6. **Extract facts.** Write facts about the program, from both before and after
+   normalization, into the fact database.
+7. **Evaluate rules.** Run the rules from all installed rule packs against the
+   fact database.
+8. **Assign verdicts.** For each match, check reachability and search for an
+   execution witness.
+9. **Summarize metrics.** Compute the file-level and function-level metrics,
+   including the hidden feature ratio, which needs the rule matches.
+10. **Report.** Write the JSON report or the text report.
+
+```mermaid
+flowchart TD
+    load["Load"] --> recover["Recover code"]
+    recover --> lift["Lift"]
+    lift --> analyze["Analyze"]
+    analyze --> normalize["Normalize"]
+    normalize -->|"program changed"| recover
+    normalize -->|"no change or budget spent"| extract["Extract facts"]
+    extract --> rules["Evaluate rules"]
+    rules --> verdicts["Assign verdicts"]
+    verdicts --> summarize["Summarize metrics"]
+    summarize --> report["Report"]
+```
+
+Metrics that apply to single branches and expressions are computed during
+analysis, not at the end, so that rules can use them. For example, a rule can
+identify a specific obfuscator from the pattern of its opaque predicates.
+
+### Components
+
+Capibara is a Rust workspace. Each component is a crate.
+
+| Crate | Responsibility |
+|---|---|
+| `capibara-sleigh` | Builds Ghidra's C++ Sleigh library and exposes it to Rust through a bridge. |
+| `capibara-loader` | Parses PE and ELF files, builds the memory image, and detects signs of packing. |
+| `capibara-ir` | Defines p-code operations, SSA form, and control-flow graphs. |
+| `capibara-disasm` | Recovers functions and control-flow graphs, and identifies library functions. |
+| `capibara-platform` | Loads platform data: function prototypes, calling conventions, and export lists. |
+| `capibara-interp` | Interprets p-code with concrete, symbolic, and abstract values. |
+| `capibara-normalize` | Runs the normalization passes. |
+| `capibara-facts` | Defines the fact schema, extracts facts, and reads and writes fact snapshots. |
+| `capibara-rules` | Parses, checks, and compiles rules. |
+| `capibara-engine` | Evaluates compiled rules and records derivations. |
+| `capibara-metrics` | Computes the obfuscation metrics. |
+| `capibara-report` | Defines the report schema and writes JSON and text reports. |
+| `capibara-cli` | Provides the `capibara` command. |
+
+The repository has the following layout:
+
+```
+capibara/
+  Cargo.toml
+  crates/            the crates listed above
+  data/              platform data files
+  third_party/
+    sleigh/          lifting-bits/sleigh at a pinned commit
+    ghidra/          Ghidra decompiler sources at a pinned release
+  schema/            fact schema and report schema
+  docs/              design and user documentation
+```
+
+The core rule pack lives in a separate repository so that it can be versioned
+and released independently of the tool.
+
+### Lifting with Sleigh
+
+Capibara uses Sleigh, the processor description language from Ghidra, to
+translate machine instructions into p-code. P-code is a small, register-transfer
+language with a few dozen operations. Sleigh specifications exist for many
+processors, which makes later architectures much cheaper to add.
+
+Capibara builds Ghidra's own C++ Sleigh implementation, not a reimplementation.
+The Trail of Bits project `lifting-bits/sleigh` provides a CMake build for the
+Sleigh sources. Capibara vendors that project and the matching Ghidra sources at
+pinned versions under `third_party/`. By default, `lifting-bits/sleigh` fetches
+the Ghidra sources while it configures the build. Capibara must instead point it
+at the vendored copy so that builds work offline (NFR-7). Milestone M0 confirms
+how to do this.
+
+#### Bridge
+
+The `capibara-sleigh` crate contains a small C++ shim and a Rust bridge built
+with the `cxx` crate. The build script compiles the Sleigh library and the shim
+with CMake. The shim exposes only what Capibara needs:
+
+```rust
+pub struct Sleigh { /* one Sleigh context */ }
+
+impl Sleigh {
+    /// Creates a context for one processor specification.
+    pub fn new(spec: &CompiledSpec) -> Result<Sleigh, SleighError>;
+
+    /// Sets a context variable, such as the address size.
+    pub fn set_context(&mut self, name: &str, value: u32) -> Result<(), SleighError>;
+
+    /// Translates the instructions in `bytes`, which start at `addr`, into
+    /// p-code. Stops after `max` instructions, at the end of `bytes`, or after
+    /// an instruction that changes control flow.
+    pub fn lift(&mut self, addr: u64, bytes: &[u8], max: usize)
+        -> Result<Vec<LiftedInstruction>, SleighError>;
+
+    /// Returns the assembly text for the instruction at the start of `bytes`.
+    pub fn disassemble(&mut self, addr: u64, bytes: &[u8]) -> Result<AsmText, SleighError>;
+}
+
+pub struct LiftedInstruction {
+    pub addr: u64,
+    pub len: u8,
+    pub ops: Vec<PcodeOp>,
+}
+```
+
+The bridge follows these rules:
+
+- **Bytes go in, results come out.** Capibara passes instruction bytes to the
+  shim as a slice. The C++ code never calls back into Rust, which keeps the
+  bridge simple. Lifting a run of instructions in one call keeps the cost of
+  crossing the bridge low.
+- **Specifications are compiled at build time.** The build script compiles the
+  x86 and x86-64 `.slaspec` files with the Sleigh compiler from the same build
+  and embeds the results in the executable. If Sleigh can only load
+  specifications from a file path, Capibara writes them to a cache directory on
+  first use. M0 decides which approach to use.
+- **Errors never cross the bridge as C++ exceptions.** The shim catches every
+  exception and returns an error value.
+- **One context per thread.** Sleigh contexts keep internal caches and aren't
+  safe to share between threads, so each worker thread creates its own. The
+  methods take `&mut self` for the same reason.
+- **The bridge is fuzzed.** Sleigh is C++ code that reads untrusted bytes, so
+  the bridge has a fuzzing target from the start.
+
+The Rust code depends on a `Lifter` trait, not on the bridge directly. This
+keeps the option of replacing the lifter later without changing the rest of
+the system.
+
+#### Instructions without semantics
+
+Ghidra's x86 specification describes some instructions as named operations
+with no semantics, which appear in p-code as `CALLOTHER`. Examples are
+expected to include `cpuid`, `rdtsc`, and the AES-NI instructions; M0 confirms
+the exact list. Capibara keeps these operations as facts, because several of
+them are useful capability features, such as virtual machine detection through
+`cpuid` or timing checks through `rdtsc`. The interpreter includes hand-written
+models for the operations that matter to analysis.
+
+#### Differential testing
+
+Capibara's test suite decodes a corpus of binaries with both Sleigh and the
+`iced-x86` decoder and compares instruction lengths and operands. Each
+disagreement is either a bug in a specification, which is reported upstream,
+or a deliberate anti-disassembly trick in a sample, which feeds the obfuscation
+metrics.
+
+### Packed files and unsupported formats
+
+The loader records the following signs of packing as facts:
+
+- Executable sections with high entropy.
+- Sections that are both writable and executable.
+- An entry point outside the section that holds most of the code.
+- Very few imports compared with the size of the code, especially when the
+  imports are only functions for loading libraries and looking up functions.
+- Section names that known packers use.
+
+Because these signs are facts, rule packs can contain rules that identify
+specific packers. When a file shows signs of packing, the report says so and
+warns that the results cover only the code that is visible without unpacking.
+
+The first release doesn't unpack files. A later release adds unpacking with
+the concrete interpreter: it runs the unpacking code until execution reaches
+memory that the unpacking code wrote, and then analyzes the memory image at
+that point.
+
+The loader also detects .NET assemblies from their CLR header. In the first
+release, Capibara reports them as unsupported.
+
+### Code recovery
+
+Sleigh describes single instructions. It doesn't find functions, recover jump
+tables, or build control-flow graphs. In Ghidra, that work happens in Java
+analyzers that aren't part of the C++ library, so Capibara implements it.
+
+The first release uses recursive descent:
+
+1. Start from every entry point found by the loader, from symbols when the file
+   has them, and from function start addresses in exception-handling data:
+   the `.pdata` section in 64-bit PE files and the `.eh_frame` section in ELF
+   files.
+2. Follow direct jumps, calls, and fall-through edges. Don't fall through
+   after calls to functions that never return, such as `ExitProcess` or
+   `abort`.
+3. Recover jump tables by running value analysis on the target of each
+   indirect jump.
+4. Treat function addresses that appear as constants in code or data as
+   possible function starts. This finds callbacks, such as thread start
+   routines and window procedures.
+5. Scan the remaining code for call targets and common function prologues.
+
+The instruction graph is keyed by address, so overlapping instructions at
+different offsets can coexist. A later release can move this work into Datalog,
+following the approach of the `ddisasm` disassembler. That would let the same
+engine run both code recovery and rules.
+
+### Library functions
+
+Statically linked library code, such as the C runtime, can make up most of a
+file. Rules that match inside library code produce noise, and analyzing that
+code uses budget. Capibara identifies library functions in two ways:
+
+- From symbols, when the file has them.
+- From signatures. A signature is a hash of a function's bytes, with bytes
+  that depend on addresses masked out, together with the function's size.
+  Signatures are data files that rule packs can ship. The community can share
+  signatures for common libraries without changing Capibara.
+
+Capibara records identified functions with the `library_function` fact. It
+still analyzes them, with smaller budgets, because capabilities often run
+through library code, such as a statically linked HTTP client. Rules can
+exclude library functions, and the report marks matches inside them.
+
+### Platform data
+
+Several analyses need data about the operating system and its libraries:
+
+- **Function prototypes.** The number and types of arguments and the calling
+  convention of each API function. Capibara needs prototypes to produce
+  argument facts at API calls. It also needs them to track the stack pointer
+  after calls to functions that remove their own arguments from the stack,
+  such as `stdcall` functions on 32-bit Windows.
+- **Calling conventions.** The rules for passing arguments in 64-bit Windows,
+  the System V ABI on Linux, and the 32-bit conventions `cdecl`, `stdcall`,
+  `fastcall`, and `thiscall`.
+- **Functions that never return,** for code recovery.
+- **Export name lists** for common Windows and Linux system libraries, for API
+  hash resolution.
+
+Capibara ships this data as versioned data files, not as code. The source of
+the prototype data is an open question.
+
+### Intermediate representation
+
+Each function is stored as a control-flow graph of basic blocks. Each block
+holds the p-code of its instructions. Capibara then converts each function to
+SSA form over registers, temporary values, and recovered stack slots. Stack
+slots matter because programs often pass buffers through the stack, and data
+flow through those buffers must be visible to rules.
+
+### Interpreter
+
+Capibara has one p-code interpreter. It is generic over the kind of value it
+computes. The same code runs in three modes:
+
+| Mode | Values | Used for |
+|---|---|---|
+| Concrete | Bit vectors and byte-addressed memory | Emulating API hash routines and string decryption, and replaying witnesses |
+| Symbolic | SMT terms | Finding execution witnesses, proving branches constant, and checking equivalence |
+| Abstract | Known bits, intervals, and congruences | Value analysis, jump table recovery, and the abstraction depth metric |
+
+Because all three modes share one definition of each p-code operation, the
+results of static analysis and emulation can't disagree about what an
+instruction does. This structure follows the standard framework of abstract
+interpretation, where the concrete semantics is one instance of a general
+interpreter.
+
+The concrete and symbolic modes need a model of the operating system. The
+first release includes:
+
+- The memory image from the loader.
+- Process and thread structures, such as the Windows PEB and TEB, with a module
+  list and export tables. This lets code that walks the module list to resolve
+  API hashes run unchanged.
+- The export name lists from the platform data.
+- Stubs for a small set of API functions, such as memory allocation, string
+  functions, `LoadLibrary`, `GetProcAddress`, and `dlsym`.
+
+The symbolic mode uses Z3 through the `z3` crate at first. Milestone M4
+evaluates Bitwuzla for faster bit-vector solving.
+
+### Normalization
+
+Normalization passes remove common obfuscation. Each pass adds new facts and
+marks them with the name of the pass. Facts from before normalization stay in
+the database, so rules can match either view and the metrics can compare them.
+
+The first release includes the following passes:
+
+| Pass | What it does |
+|---|---|
+| Runtime imports | Resolves functions looked up by constant name, for example through `GetProcAddress` or `dlsym`. |
+| API hashing | Finds loops that walk export tables, emulates the hash routine over known export names, and matches the results against constants in the code. |
+| Stack strings | Emulates blocks that build strings on the stack. |
+| String decryption | Emulates functions that write printable data to memory, similar to the approach of FLARE's FLOSS tool. |
+| Constant branches | Removes branches that the abstraction depth analysis proves always go the same way. |
+| Expression simplification | Simplifies arithmetic and MBA expressions with e-graphs, using the `egg` crate. |
+| Control-flow unflattening | Detects dispatcher blocks and recovers the original edges by tracking the state variable with the symbolic interpreter. |
+
+Every pass that changes control flow checks its result. It uses the symbolic
+interpreter to confirm, within a budget, that the rewritten region behaves the
+same as the original region. If the check fails or runs out of budget, the
+pass discards its change and records a warning.
+
+### Fact schema
+
+The fact schema is the contract between Capibara and the rules. Rules depend
+only on the schema, so Capibara can improve how it extracts facts without
+breaking rules.
+
+The schema follows semantic versioning. Adding a predicate is a minor version
+change. Changing the meaning or the arguments of a predicate is a major version
+change. Each rule pack declares the schema versions it supports. The schema
+stays at version 0 while the design settles, and version 1.0 is published in
+milestone M5.
+
+Every fact carries a source tag that names the stage or pass that produced it.
+Rules can restrict a match to facts from a given source, and the metrics use
+the tags to compare the program before and after normalization.
+
+The following table shows a first draft of the extracted predicates. Argument
+positions start at zero. Library names are stored in lowercase.
+
+| Predicate | Meaning |
+|---|---|
+| `file(Sha256, Format, Arch)` | The file being analyzed. |
+| `section(Name, Start, End, Flags)` | A section or segment. |
+| `packing_sign(Kind)` | A sign that the file is packed, such as a high-entropy executable section. |
+| `import(Library, Name, Addr)` | An imported function. |
+| `export(Name, Addr)` | An exported function. |
+| `entry(Addr, Kind)` | An entry point, such as the program entry or a TLS callback. |
+| `function(F, Addr)` | A recovered function. |
+| `library_function(F, Library, Name)` | A function identified as library code. |
+| `block(B, F)` | A basic block in a function. |
+| `in_function(Site, F)` | An instruction or call site belongs to function `F`. |
+| `call(Site, Target)` | A call from a site to a known function. |
+| `call_api(Site, Library, Name)` | A call to a library function, resolved by any means. |
+| `calls(F, G)` | Function `F` calls function `G` directly. |
+| `arg(Site, Index, Value)` | The value passed as an argument at a call site, according to the callee's calling convention. |
+| `ret(Site, Value)` | The value a call returns. |
+| `flows(From, To)` | Data flows from one value to another, directly or through any number of steps, including through memory and across functions. |
+| `const(Value, Number)` | A value is a known constant. |
+| `string(Value, Text, Encoding)` | A value points to a known string. |
+| `in_loop(Site, Loop)` | A site is inside a loop. |
+| `reachable(Site)` | A site is reachable from an entry point. |
+| `reaches(SiteA, SiteB)` | Execution can go from one site to another, possibly across functions. |
+| `callother(Site, Name)` | An instruction without modeled semantics, such as `cpuid`. |
+| `branch_bias(Branch, Bias)` | The share of inputs that take a branch. |
+| `abstraction_depth(Branch, Analysis)` | The first analysis in the series that decides a branch. |
+
+The schema also defines derived predicates. Capibara ships their definitions,
+written in the rule language, as part of the schema, so anyone can read them:
+
+| Predicate | Meaning |
+|---|---|
+| `calls_transitively(F, G)` | Function `F` calls function `G` directly or through other functions. |
+| `within(Site, F)` | A site is in function `F` or in a function that `F` calls transitively. |
+
+Finally, the engine provides `capability(Rule, Scope)` for every rule. It holds
+when the rule matched at that scope. The scope is a site, a block, a function,
+or the file, depending on the scope that the rule declares.
+
+### Rule language
+
+Rules use a Datalog-style syntax. Datalog is a declarative logic language in
+which rules derive new facts from existing facts. It fits this problem well,
+for these reasons:
+
+- It expresses joins over data flow directly.
+- It supports recursion, which is needed for calls across functions and for
+  transitive data flow.
+- Evaluation always terminates, because rules can't create values that aren't
+  already in the fact database.
+- Each derived fact has a derivation, which serves as its explanation.
+
+The following example shows a rule. A rule file contains one or more rules and
+uses the `.rule` file extension.
+
+```
+rule host.process.download_and_execute {
+  meta {
+    name    = "download a file and run it"
+    attack  = ["T1105"]
+    authors = ["example"]
+    scope   = function
+  }
+
+  match(F) :-
+    within(Read, F),
+    call_api(Read, "wininet.dll", "InternetReadFile"),
+    arg(Read, 1, Buffer),
+    flows(Buffer, Data),
+    within(Write, F),
+    call_api(Write, _, "WriteFile"),
+    arg(Write, 1, Data),
+    within(Create, F),
+    capability(core.host.process.create, Create),
+    reaches(Write, Create).
+}
+```
+
+This rule matches a function that reads data from the network, writes that
+data to a file, and then creates a process. Each step can happen in the
+function itself or in a function that it calls, which the `within` predicate
+expresses. Argument 1 is the buffer argument of both `InternetReadFile` and
+`WriteFile`. The `capability` condition refers to `core.host.process.create`,
+a rule in the core pack that matches single call sites that create a process.
+
+Inside a pack, rule names are written without the pack name. References to
+rules in other packs use the full name, which starts with the pack name.
+
+The language supports the following elements:
+
+- Predicates from the fact schema and from other rules.
+- Variables, constants, and the anonymous variable `_`.
+- Negation, restricted so that the rule set can be evaluated in layers
+  (stratified negation).
+- Comparisons on numbers and strings.
+- String matching by exact value, prefix, suffix, and regular expression.
+  Regular expressions use the Rust `regex` crate, which matches in linear
+  time, so a pattern can't make matching slow.
+- Scopes: site, basic block, function, and file.
+- Source restrictions, which limit a match to facts from before or after
+  normalization.
+
+#### Rule checks
+
+The `capibara pack lint` command checks each rule before it is used:
+
+- **Syntax and types.** Predicates must exist in the declared schema version
+  and be used with the right number and kinds of arguments.
+- **Safety.** Every variable in the rule head must appear in a positive
+  condition in the rule body.
+- **Stratification.** Negation must not form a cycle.
+- **Cost.** The checker warns about conditions that share no variables, because
+  they produce a cross product.
+- **Redundancy.** For rules without recursion, the checker tests whether one
+  rule always matches when another does. This test is called conjunctive query
+  containment, and it is decidable for this class of rules. It finds duplicate
+  rules across packs from different authors.
+
+#### Evaluation engine
+
+The engine must meet the following requirements:
+
+- It loads rules at run time.
+- It uses semi-naive evaluation, which avoids recomputing facts it has already
+  derived.
+- It supports stratified negation.
+- It records derivations so that it can explain matches.
+- It respects work budgets.
+
+Two existing Rust engines are candidates: Nemo, from TU Dresden, and Scallop.
+Scallop can record the most likely derivations of each fact, which suits
+explanations. Milestone M1 benchmarks both on fact databases from real samples.
+If neither meets the requirements, Capibara implements its own engine. The rest
+of the system depends only on an `Engine` trait.
+
+Engines that compile rules into Rust or C++ at build time, such as `ascent`,
+`crepe`, or Souffle in compiled mode, don't meet the requirement to load rules
+at run time.
+
+#### Importing capa rules
+
+The `capibara pack import-capa` command translates capa rules into Capibara
+rules. It translates features such as API names, strings, numbers, and
+characteristics, and maps capa scopes to Capibara scopes. It lists every rule
+it can't translate, with the reason. The translated pack keeps the capa license
+notice and attribution.
+
+### Rule packs
+
+A rule pack is a directory, usually a Git repository, with the following
+layout:
+
+```
+example_net/
+  pack.toml
+  rules/
+    download_and_execute.rule
+  signatures/
+    libcurl.sig
+  tests/
+    tests.toml
+    snapshots/
+      sample-a.cfacts
+```
+
+The `pack.toml` file describes the pack:
+
+```toml
+[pack]
+name = "example_net"
+version = "1.2.0"
+schema = "^1.0"
+authors = ["example"]
+license = "Apache-2.0"
+
+[dependencies]
+core = { git = "https://github.com/example/capibara-core-rules", version = "^1.0" }
+```
+
+Pack names use lowercase letters, digits, and underscores, so that they can
+appear in rule names.
+
+Packs are managed with the following commands:
+
+- `capibara pack add <git-url>@<version>` installs a pack and its dependencies.
+- `capibara pack update` updates packs within their version constraints.
+- `capibara pack lint` runs the rule checks.
+- `capibara pack test` runs the pack's tests.
+
+Capibara records the exact installed versions in a lock file so that results
+can be reproduced. Packs can also be installed from a local directory or an
+archive, for machines without network access. Signature checking for packs is
+optional, and the signing method is decided in milestone M6. A shared index of
+packs, kept as a Git repository, can follow later.
+
+#### Tests and fact snapshots
+
+The `capibara extract` command writes the fact database for a sample to a
+snapshot file. Pack tests run rules against snapshots, not against the samples
+themselves:
+
+```toml
+[[test]]
+snapshot = "snapshots/sample-a.cfacts"
+sha256 = "<sha256 of the original sample>"
+expect = ["example_net.host.process.download_and_execute"]
+expect_not = ["example_net.host.process.inject"]
+```
+
+Snapshots have two benefits. Rule authors can share tests without sharing live
+malware, and pack tests run in seconds. The `sha256` field lets people who have
+the original sample regenerate the snapshot after a schema change.
+
+### Plugins
+
+Some contributions can't be written as rules, such as a decoder for one
+malware family's configuration format. Capibara supports these as plugins
+compiled to WebAssembly and run with the `wasmtime` runtime. Plugins can read
+the memory image, run the concrete interpreter, and add facts. They have no
+access to the file system or the network, and they run with fuel and memory
+limits. Capibara doesn't load native plugins, because users would then run
+untrusted native code on the machines they use for malware analysis.
+
+### Verdicts
+
+Each match receives one of three verdicts:
+
+- **Confirmed.** Capibara found an execution witness: a path from an entry
+  point to the matched code, together with input values that drive execution
+  along it. Capibara found the witness with the symbolic interpreter and
+  replayed it with the concrete interpreter. The search follows the call graph
+  from an entry point toward the matched code, instead of exploring every
+  path. When the path depends on the results of API calls that Capibara
+  doesn't model, those results are treated as free inputs and listed in the
+  witness.
+- **Possible.** The rule matched, but Capibara found no witness from an entry
+  point within the budget. If Capibara found a local witness, which starts at
+  the function that contains the match and treats its arguments as free
+  inputs, it attaches that witness as supporting evidence.
+- **Unreachable.** The matched code isn't reachable from any entry point under
+  the analysis assumptions. Functions whose addresses appear in code or data
+  count as possible entry points, so callbacks aren't marked unreachable. The
+  report lists the assumptions, such as how indirect calls were resolved.
+
+```mermaid
+flowchart TD
+    match["Rule match"] --> reach{"Proven unreachable from every entry point?"}
+    reach -->|"yes"| unreachable["Unreachable"]
+    reach -->|"no"| witness{"Witness from an entry point found and replayed within budget?"}
+    witness -->|"yes"| confirmed["Confirmed"]
+    witness -->|"no"| possible["Possible"]
+```
+
+### Obfuscation metrics
+
+How obfuscated a program is depends on who tries to understand it. A pattern
+matcher, a static analyzer, an SMT solver, and a person each find different
+code hard. This idea comes from the work of Giacobazzi, Mastroeni, and Dalla
+Preda, who model an attacker as an abstract interpreter and define obfuscation
+as making that interpreter imprecise.
+
+Capibara therefore reports a profile, not a single number. Each metric
+corresponds to an analysis that Capibara itself runs, so each value describes
+work that Capibara actually did.
+
+| Metric | Analysis it models | Milestone |
+|---|---|---|
+| Classical metrics | Simple inspection | M1 |
+| Hidden feature ratio | Pattern matching, as in capa | M3 |
+| Branch bias | Symbolic execution | M4 |
+| Abstraction depth | Static analysis | M4 |
+| Proof size | SMT and SAT solving | M4 |
+| Expression simplification ratio | Rewriting and simplification | M4 |
+| Path redundancy | Symbolic execution | Later |
+| State expansion factor | Equivalence checking | Later |
+
+#### Classical metrics
+
+These metrics are well known and inexpensive. Capibara reports them as a
+baseline:
+
+- Entropy per section.
+- Cyclomatic complexity per function.
+- Share of indirect jumps and calls.
+- Number of imports relative to code size.
+- Flattening score: the share of basic blocks whose immediate dominator is a
+  single dispatcher block that they all jump back to.
+- Number of overlapping instructions and decoder disagreements.
+
+#### Hidden feature ratio
+
+The share of API references, strings, constants, and rule matches that are
+visible only after normalization. Capibara breaks this ratio down by pass, for
+example: "62 percent of API references were hidden by API hashing." This
+metric measures how much the obfuscation hides from a pattern matcher.
+
+#### Branch bias
+
+For each conditional branch, Capibara first asks the SAT solver whether each
+side can be taken at all. If one side can't, the branch is an opaque
+predicate: a branch that always goes the same way but is written to look as if
+it doesn't.
+
+Otherwise, Capibara counts how many input values take each side, treating all
+values as equally likely. The inputs are the function arguments, memory reads,
+and call results that the branch condition depends on within its function, so
+the metric describes the branch locally, not the whole program. For conditions
+with few input bits, Capibara counts exactly. For larger conditions, it
+converts the condition to a Boolean formula and counts solutions approximately
+with ApproxMC, using a fixed random seed.
+
+A bias very close to 0 or 1 indicates a predicate that is false only on rare
+inputs. Checks that only ask whether a branch is always true miss these
+predicates. The metric reports the distribution of bias values for each
+function.
+
+#### Abstraction depth
+
+For each conditional branch, Capibara runs a fixed series of analyses, ordered
+from least to most expensive, and records the first one that proves the branch
+always goes the same way. The series is constant propagation, known-bits
+analysis, interval analysis, congruence analysis, and finally an SMT solver. A
+branch that only the SMT solver can decide is harder to remove than a branch
+that constant propagation decides. Branches that no analysis decides within
+the budget are recorded as undecided.
+
+Known-bits, interval, and congruence analysis aren't strictly ordered by
+precision, because each can decide branches that the others can't. Capibara
+therefore also records the full set of analyses that decide each branch.
+
+This metric applies the definition by Dalla Preda and Giacobazzi of the
+strength of an opaque predicate as the precision of analysis needed to break
+it.
+
+#### Proof size
+
+For each branch that is proven to always go the same way, Capibara records
+how much work the SAT solver needed: the number of conflicts and the size of
+the proof that the CaDiCaL solver produces. This metric measures how hard each
+predicate is for solver-based tools, independent of how many branches there
+are. The values depend on the solver and its version, so Capibara pins the
+CaDiCaL version and reports it with the metric.
+
+#### Expression simplification ratio
+
+For each expression, the ratio of its size before and after simplification
+with e-graphs. High ratios indicate MBA obfuscation or instruction
+substitution. A later release adds program synthesis, following tools such as
+Xyntia, for expressions that rewriting can't simplify. When synthesis fails
+within its budget, that failure is itself a lower bound on how complex the
+expression is.
+
+#### Path redundancy
+
+For each function, the base-2 logarithm of the number of acyclic paths through
+the control-flow graph, minus the entropy of the distribution of inputs over
+the feasible paths. Capibara computes the entropy with bounded symbolic
+execution and model counting. Bogus control flow increases the first term but
+not the second, so the difference measures how much of the control flow
+carries no information. This metric is expensive, so Capibara computes it only
+for functions below a size limit.
+
+#### State expansion factor
+
+When normalization rewrites a function, for example by undoing control-flow
+flattening, it records which original program points correspond to each
+rewritten program point. The factor is the average number of original program
+points per rewritten program point. Flattening and virtualization produce high
+factors. Only regions that pass the equivalence check described in
+[Normalization](#normalization) count toward the factor.
+
+#### Reporting the metrics
+
+Capibara reports each metric per function and per file, and it lists the most
+obfuscated functions. It groups the metrics by the analysis they model. For
+each group, it reports a summary level of none, low, medium, or high. The
+thresholds for these levels are calibrated on the benchmark corpus and
+documented together with the report schema.
+
+### Output and interfaces
+
+#### Command line
+
+| Command | Purpose |
+|---|---|
+| `capibara analyze <file>` | Runs the full analysis and writes a report. |
+| `capibara explain <file> <rule>` | Shows the derivation of a match. |
+| `capibara query <file> <query>` | Runs an ad hoc query in the rule language. |
+| `capibara extract <file> -o <snapshot>` | Writes the fact database to a snapshot. |
+| `capibara pack <subcommand>` | Manages rule packs. |
+| `capibara cache clear` | Deletes cached fact databases. |
+| `capibara lift <file>` | Prints p-code, for development and debugging. |
+| `capibara mcp` | Serves the analysis over MCP. This command is an optional build feature. |
+
+The `analyze` command accepts a profile:
+
+- `fast` skips witnesses and model counting.
+- `default` runs everything within moderate budgets.
+- `deep` raises all budgets.
+
+#### Report
+
+The JSON report contains the following top-level fields:
+
+- `schema_version` and `tool_version`.
+- `sample`: hash, format, architecture, size, and signs of packing.
+- `analysis`: profile, budgets, analysis assumptions, the passes that ran with
+  their work counts, and the installed rule packs with their versions.
+- `capabilities`: one entry per match, with the rule name, pack, verdict,
+  locations, ATT&CK and MBC identifiers, whether the match is inside library
+  code, and a reference to its evidence.
+- `evidence`: derivations and witnesses.
+- `metrics`: file-level and function-level metrics.
+- `hidden_features`: features revealed by each normalization pass.
+- `warnings`: partial results, exhausted budgets, and failed checks.
+
+#### Fact cache
+
+Capibara stores fact databases in a cache directory. Each entry is keyed by
+the file's SHA-256 hash, the Capibara version, the fact schema version, and the
+analysis profile, so a change to any of them creates a new entry and stale
+facts are never reused.
+
+#### Use by language-model agents
+
+Capibara doesn't depend on a language model, but its interfaces suit agents
+that analyze binaries:
+
+- The output is deterministic and follows a published schema.
+- Every claim in the report points to evidence that an agent can check.
+- An agent can ask precise questions with `capibara query` and receive answers
+  that Capibara computed, not guessed.
+- The fact cache makes repeated queries fast.
+- The `capibara mcp` command exposes analysis, explanation, queries, and
+  function listings as MCP tools. It's a thin layer over the same library and
+  adds no language-model code.
+
+## Alternatives considered
+
+### Extending capa
+
+Extending capa would give access to its rules and users. However, capa's
+feature model is syntactic, its scope model is fixed, and it is written in
+Python, which is too slow for data flow analysis and symbolic execution across
+whole programs. Capibara instead imports capa rules so that it doesn't start
+without coverage.
+
+### YAML rules
+
+YAML is familiar to capa users, but joins over data flow and recursion are
+awkward to express in YAML. Datalog expresses them directly.
+
+### Lifters
+
+| Option | Reason not chosen |
+|---|---|
+| `libsla` Rust crate | Wraps the same Ghidra library, but the wrapper is young and has a single maintainer. Capibara owns its bridge instead. |
+| icicle's Sleigh runtime | A Rust reimplementation that describes itself as experimental. It has its own Sleigh compiler, so its p-code can differ from Ghidra's. |
+| `sleigh-rs`, `rsleigh`, `pcode` | Pure Rust Sleigh projects that are unfinished or at an early version. |
+| VEX | GPL license, which would constrain Capibara's license. |
+| Remill | Depends on LLVM, which makes a standalone build large and complex. |
+| Ghidra in headless mode, or BinExport | Requires a Java runtime and a Ghidra installation, which conflicts with NFR-1. |
+| `iced-x86` alone | A mature x86 decoder, but it doesn't describe what instructions do. Capibara uses it as a test reference. |
+
+### Emulators
+
+Unicorn has a GPL license. icicle is fast, but it uses a different Sleigh
+implementation. Capibara's own interpreter shares its semantics with static
+analysis and also serves as the symbolic and abstract interpreter. icicle can
+be added later as an optional accelerator if unpacking needs more speed.
+
+### Rule engines compiled at build time
+
+Engines such as `ascent`, `crepe`, and Souffle in compiled mode turn rules into
+code. Each new rule would then require rebuilding Capibara, which conflicts
+with NFR-9.
+
+### Native plugins
+
+Native plugins would be faster than WebAssembly plugins, but they would run
+untrusted code with the user's full permissions.
+
+### Language model in the core
+
+A language model could label functions directly. That would make Capibara
+depend on a model, make its results nondeterministic, and make them harder to
+check. Language models can instead use Capibara as a tool.
+
+### Implementation language
+
+| Language | Reason not chosen |
+|---|---|
+| C++ | Direct access to Sleigh, Souffle, and Z3, but parsing hostile files in a memory-unsafe language is a risk, and builds and distribution are harder. |
+| OCaml | Strong for formal methods, but has a small contributor community. |
+| Python | Fast to prototype, but too slow for this analysis and harder to ship as a single executable. |
+| Go | Easy to distribute, but has weak libraries for SMT solving and formal methods. |
+
+## Cross-cutting concerns
+
+### Security
+
+- Capibara treats every input file as hostile.
+- Rust code handles all parsing of file formats.
+- The C++ Sleigh bridge is fuzzed and catches all exceptions.
+- Every analysis step has a budget, so adversarial input can't cause unbounded
+  work.
+- Capibara never runs the sample natively. It only interprets small code
+  regions.
+- Rules can't run code. Plugins run in a WebAssembly sandbox without file
+  system or network access.
+
+### Privacy
+
+Capibara sends no telemetry and makes no network requests during analysis.
+The only network access is pack installation, which the user starts
+explicitly. Samples never leave the machine.
+
+### Determinism
+
+- Budgets count units of work, such as interpreter steps, Z3 resource units,
+  and SAT solver conflicts, instead of seconds.
+- Work that runs in parallel merges its results in a fixed order.
+- Randomized algorithms, such as ApproxMC, use a fixed seed.
+- Wall-clock limits exist only as a safety net. When one stops an analysis,
+  the report says so, because the result can then differ between machines.
+
+### Performance
+
+- Capibara analyzes functions in parallel where their analyses are
+  independent.
+- Expensive analyses, such as witness search, model counting, and synthesis,
+  run only within their budgets and only where they are needed.
+- Library functions get smaller budgets.
+- Fact databases are cached.
+
+### Diagnostics
+
+Capibara logs each stage and pass with its work count. The `--verbose` flag
+prints the log to standard error, and the report records the work counts.
+
+### Testing
+
+- Unit tests for each crate.
+- Differential tests of Sleigh against `iced-x86`.
+- Fuzzing of the loader, the Sleigh bridge, and the rule parser.
+- Golden report tests on a fixed corpus, to catch unintended changes in
+  output.
+- Tests that run every pack's tests against the current schema.
+
+### Licensing
+
+The project license is not decided yet. To keep every option open, Capibara
+avoids dependencies with GPL licenses. Ghidra is licensed under Apache 2.0.
+The licenses of every vendored project and Rust dependency, including
+`lifting-bits/sleigh`, Nemo, Scallop, Z3, ApproxMC, CaDiCaL, `egg`, and
+`wasmtime`, are checked in milestone M0 and recorded in the repository.
+
+## Evaluation plan
+
+Capibara is evaluated against capa on three questions.
+
+1. **Capability detection on unobfuscated code.** Measure precision and recall
+   on the capa test files, using the imported capa rules plus Capibara's own
+   rules.
+2. **Capability detection on obfuscated code.** Build programs with known
+   capabilities, obfuscate them at increasing strength with Tigress,
+   Obfuscator-LLVM, and Loki, and measure how much recall each tool keeps.
+3. **Metric validity.** Check that each metric increases as obfuscation
+   strength increases. Check that the metrics predict how long a symbolic
+   execution attack takes to undo the obfuscation, following the method of
+   Banescu, Collberg, and Pretschner.
+
+The obfuscated corpus and its ground truth are published so that others can
+compare their tools against it.
+
+## Plan and milestones
+
+Dates are set after M0, when the real cost of the Sleigh bridge is known. Each
+milestone ends with the exit criteria listed. The numeric targets in the exit
+criteria are initial targets and are revisited at each milestone.
+
+The following diagram shows the dependencies between milestones. M5 can
+proceed in parallel with M3 and M4.
+
+```mermaid
+flowchart LR
+    m0["M0: Sleigh bridge"] --> m1["M1: Core pipeline and rules"]
+    m1 --> m2["M2: Data flow and verdicts"]
+    m2 --> m3["M3: Normalization"]
+    m3 --> m4["M4: Formal metrics"]
+    m2 --> m5["M5: Interfaces"]
+    m1 --> m6["M6: Community"]
+    m5 --> m6
+```
+
+### M0: Sleigh bridge
+
+Deliverables:
+
+- Cargo workspace and continuous integration.
+- `lifting-bits/sleigh` and Ghidra sources vendored at pinned versions, built
+  offline from the build script.
+- C++ shim and `cxx` bridge with `lift` and `disassemble`.
+- x86 and x86-64 specifications compiled at build time and embedded.
+- Minimal loader for PE and ELF, enough to map code sections.
+- `capibara lift` command.
+- Differential test harness against `iced-x86`.
+- Fuzzing target for the bridge.
+- License review of all dependencies.
+
+Exit criteria:
+
+- Lifts every instruction in the test corpus without crashes.
+- The disagreement rate with `iced-x86` is measured, and every class of
+  disagreement is explained.
+- Builds offline on Linux.
+
+### M1: Core pipeline and rules
+
+Deliverables:
+
+- Full PE and ELF loader with entry points, imports, exports, signs of
+  packing, and .NET detection.
+- Platform data for x86 and x86-64 on Windows and Linux: prototypes, calling
+  conventions, and functions that never return.
+- Code recovery with jump tables and exception-handling data.
+- SSA form, call graph, and loop information.
+- Fact schema version 0.1 and fact extraction.
+- Rule language parser, checker, and compiler.
+- Evaluation engine chosen by benchmark.
+- Rule pack format, lock file, and `pack add`, `lint`, and `test` commands.
+- Fact snapshots.
+- capa rule import for API, string, number, and characteristic features.
+- JSON and text reports.
+- Classical metrics.
+
+Exit criteria:
+
+- On the capa test files, with the imported capa rules, Capibara finds at
+  least 90 percent of the matches that capa finds.
+- A rule pack can be added and tested without rebuilding Capibara.
+
+### M2: Data flow and verdicts
+
+Deliverables:
+
+- Data flow within and across functions, including stack slots.
+- Reachability and the `reaches` predicate.
+- Library function identification from symbols and signatures.
+- Symbolic interpreter, witness search, and replay.
+- Confirmed, possible, and unreachable verdicts.
+- `explain` command with derivations.
+
+Exit criteria:
+
+- Rules that use data flow produce fewer false positives than equivalent
+  rules that use only scopes, measured on the test corpus.
+- Every confirmed verdict replays successfully.
+
+### M3: Normalization
+
+Deliverables:
+
+- Concrete interpreter with the operating system model.
+- Runtime imports, API hashing, stack strings, and string decryption passes.
+- The loop between normalization and code recovery.
+- Facts tagged by source, and rules that can restrict sources.
+- Hidden feature ratio.
+
+Exit criteria:
+
+- On samples that use API hashing or string encryption, Capibara recovers
+  capabilities that capa misses.
+
+### M4: Formal metrics
+
+Deliverables:
+
+- Abstract interpreter with known-bits, interval, and congruence analyses.
+- Abstraction depth, branch bias, and proof size metrics.
+- Constant branch removal and expression simplification passes.
+- Expression simplification ratio.
+- Evaluation of Bitwuzla.
+
+Exit criteria:
+
+- Each metric increases with obfuscation strength on the benchmark corpus.
+
+### M5: Interfaces
+
+Deliverables:
+
+- `query` command and fact cache.
+- `capibara mcp` command.
+- Python bindings.
+- Windows and macOS builds.
+- Fact schema 1.0 and report schema 1.0, published.
+
+Exit criteria:
+
+- An external script can run Capibara and parse its report by using only the
+  published schema.
+
+### M6: Community
+
+Deliverables:
+
+- Pack signing.
+- Shared pack index.
+- WebAssembly plugins.
+- Wider capa rule import.
+- Redundancy check in `pack lint`.
+- Contributor guide for rule authors.
+
+Exit criteria:
+
+- A rule author outside the project can publish a pack that others install and
+  test without help.
+
+### Later milestones
+
+- Unpacking with the concrete interpreter.
+- Control-flow unflattening, path redundancy, and state expansion factor.
+- Program synthesis for expressions.
+- ARM and ARM64.
+- Mach-O.
+- .NET assemblies.
+- Android APK, with facts for the manifest, permissions, and intents.
+- Code recovery in Datalog.
+
+## Open questions
+
+- Which evaluation engine meets the requirements: Nemo, Scallop, or a new
+  engine?
+- How should `lifting-bits/sleigh` be configured to use vendored Ghidra
+  sources?
+- Can Sleigh load compiled specifications from memory, or only from a file?
+- Should Capibara parse PE and ELF files with an existing crate, such as
+  `object` or `goblin`, or with its own parser that tolerates malformed headers
+  the way the operating system loaders do?
+- Where should the function prototype data come from?
+- What format should library function signatures use?
+- Which file format should fact snapshots use?
+- Should some expensive predicates be computed on demand while rules run,
+  instead of in advance?
+- Which API functions does the operating system model need for the first
+  release?
+- Which project license should Capibara use?
+
+## Glossary
+
+| Term | Meaning |
+|---|---|
+| Abstract interpretation | A method of analyzing programs by computing with approximate values, such as ranges, instead of exact values. |
+| Capability | A behavior that a program can perform, such as creating a process. |
+| Control-flow flattening | An obfuscation that routes all of a function's blocks through one dispatcher block. |
+| Datalog | A declarative logic language in which rules derive facts from other facts. |
+| E-graph | A data structure that stores many equivalent forms of an expression at once, used to find the simplest form. |
+| Execution witness | A path and a set of input values that show that some code can run. |
+| Fact | A single statement about the program, such as "this call site calls `WriteFile`". |
+| MBA | Mixed boolean-arithmetic: expressions that mix arithmetic and bitwise operations to hide simple computations. |
+| Model counting | Counting the number of solutions to a logical formula. |
+| Normalization | Rewriting a program to remove obfuscation while keeping its behavior. |
+| Opaque predicate | A branch condition that always has the same value but is written to hide that fact. |
+| P-code | The intermediate language that Sleigh produces. |
+| Packing | Compressing or encrypting a program's code so that it is restored only at run time. |
+| Rule pack | A versioned collection of rules, signatures, and tests that Capibara loads at run time. |
+| SAT solver | A program that decides whether a Boolean formula has a solution. |
+| Sleigh | Ghidra's language for describing processor instructions and their meaning. |
+| SMT solver | A SAT solver extended with theories such as bit vectors and arrays. |
+| SSA | Static single assignment form, in which each variable is assigned exactly once. |
+
+## References
+
+- capa: <https://github.com/mandiant/capa>
+- capa test files: <https://github.com/mandiant/capa-testfiles>
+- FLOSS: <https://github.com/mandiant/flare-floss>
+- Dynamic capa: <https://cloud.google.com/blog/topics/threat-intelligence/dynamic-capa-executable-behavior-cape-sandbox>
+- ScatterBrain, an obfuscator analyzed by Mandiant: <https://cloud.google.com/blog/topics/threat-intelligence/scatterbrain-unmasking-poisonplug-obfuscator/>
+- lifting-bits/sleigh: <https://github.com/lifting-bits/sleigh>
+- pypcode: <https://github.com/angr/pypcode>
+- icicle: <https://github.com/icicle-emu/icicle-emu>
+- ddisasm: <https://github.com/GrammaTech/ddisasm>
+- Nemo: <https://github.com/knowsys/nemo>
+- Scallop: <https://github.com/scallop-lang/scallop>
+- Giacobazzi and Mastroeni, "Making Abstract Interpretation Incomplete: Modeling the Potency of Obfuscation", SAS 2012: <https://www.springerprofessional.de/making-abstract-interpretation-incomplete-modeling-the-potency-o/3967170>
+- Dalla Preda and Giacobazzi, "Semantics-based code obfuscation by abstract interpretation", Journal of Computer Security, 2009: <https://www.doi.org/10.3233/JCS-2009-0345>
+- Christodorescu et al., "Semantics-Aware Malware Detection", IEEE Symposium on Security and Privacy 2005: <https://research.cs.wisc.edu/wisa/papers/oakland05/malware/index.html>
+- Song and Touili, "Pushdown Model Checking for Malware Detection", TACAS 2012: <https://songfu1983.github.io/publications/TACAS12.pdf>
+- Banescu, Collberg, and Pretschner, "Predicting the Resilience of Obfuscated Code Against Symbolic Execution Attacks via Machine Learning", USENIX Security 2017: <https://www.usenix.org/conference/usenixsecurity17/technical-sessions/presentation/banescu>
+- Schloegel et al., "Loki: Hardening Code Obfuscation Against Automated Attacks", USENIX Security 2022: <https://www.usenix.org/conference/usenixsecurity22/presentation/schloegel>
+- Menguy et al., "AI-based Blackbox Code Deobfuscation" (Xyntia), CCS 2021: <https://arxiv.org/abs/2102.04805>
+- Simplifying MBA expressions with e-graphs: <https://arxiv.org/abs/2404.05431>
+- Girol, Lacombe, and Bardin, "Quantitative Robustness for Vulnerability Assessment", PLDI 2024: <https://binsec.github.io/nutshells/pldi-24-qrse.html>
+- David, Partush, and Yahav, "Statistical Similarity of Binaries", PLDI 2016: <https://csaws.cs.technion.ac.il/~yahave/papers/pldi16.pdf>
