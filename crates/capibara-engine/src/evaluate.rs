@@ -28,6 +28,9 @@ pub struct Outcome {
     pub derivations: HashMap<(RelationId, u32), Derivation>,
     /// The join steps that evaluation took.
     pub steps: u64,
+    /// The steps that each rule of the program took, by its index, for
+    /// finding the rules that cost the most.
+    pub rule_steps: Vec<u64>,
     /// True if evaluation stopped because the budget ran out.
     pub partial: bool,
 }
@@ -63,6 +66,7 @@ pub fn evaluate(program: &Program, database: Database, budget: u64) -> Result<Ou
         database,
         derivations: HashMap::new(),
         steps: 0,
+        rule_steps: vec![0; program.rules.len()],
         budget,
         exhausted: false,
     };
@@ -76,6 +80,7 @@ pub fn evaluate(program: &Program, database: Database, budget: u64) -> Result<Ou
         database: state.database,
         derivations: state.derivations,
         steps: state.steps,
+        rule_steps: state.rule_steps,
         partial: state.exhausted,
     })
 }
@@ -84,6 +89,7 @@ struct State {
     database: Database,
     derivations: HashMap<(RelationId, u32), Derivation>,
     steps: u64,
+    rule_steps: Vec<u64>,
     budget: u64,
     exhausted: bool,
 }
@@ -166,6 +172,18 @@ impl State {
     /// Runs one rule. `limit` restricts the atom at a body position to a
     /// range of rows.
     fn run_rule(
+        &mut self,
+        program: &Program,
+        index: usize,
+        rule: &Rule,
+        limit: Option<(usize, (u32, u32))>,
+    ) {
+        let start = self.steps;
+        self.run_rule_body(program, index, rule, limit);
+        self.rule_steps[index] += self.steps - start;
+    }
+
+    fn run_rule_body(
         &mut self,
         program: &Program,
         index: usize,
