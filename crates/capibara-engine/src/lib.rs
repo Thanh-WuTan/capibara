@@ -14,16 +14,22 @@
 //! first derivation of each fact: the rule and the facts that matched its
 //! body. That is the evidence that explains a match.
 //!
+//! Relations such as `within` hold far more facts than rules ask about.
+//! [`magic_sets`] rewrites a program so that evaluation computes only the
+//! facts that its rules ask for.
+//!
 //! Every join step counts against a budget. When the budget runs out, the
 //! engine stops and marks the result as partial, so that hostile inputs or
 //! expensive rules can't make evaluation run forever.
 
 mod database;
 mod evaluate;
+mod magic;
 mod program;
 
 pub use database::{Database, Relation, Value};
 pub use evaluate::{Derivation, EvalError, Outcome, evaluate};
+pub use magic::magic_sets;
 pub use program::{
     Builtin, Compare, Literal, Program, RelationId, RelationInfo, Rule, Term, strata,
 };
