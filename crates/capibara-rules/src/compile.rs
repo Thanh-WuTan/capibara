@@ -1,6 +1,6 @@
 //! Checks rules and compiles them for the engine.
 
-use std::collections::{BTreeMap, BTreeSet, HashMap};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::fmt;
 
 use capibara_engine::{self as engine, Database, Program, RelationId, RelationInfo};
@@ -502,7 +502,7 @@ pub fn compile(packs: &[PackSource]) -> (Option<Compiled>, Vec<Diagnostic>) {
             ),
         }
     }
-    let program = Program {
+    let mut program = Program {
         relations,
         rules: compiled_rules,
     };
@@ -515,6 +515,30 @@ pub fn compile(packs: &[PackSource]) -> (Option<Compiled>, Vec<Diagnostic>) {
             ),
         ));
     }
+    // Keep only the clauses that some rule needs. Derived predicates such
+    // as within can hold billions of facts for a large file, so computing
+    // them when no rule uses them would waste the budget and the memory.
+    // The clauses are still checked above, including for cycles through
+    // negation.
+    let mut needed: HashSet<RelationId> = rules.iter().map(|rule| rule.relation).collect();
+    loop {
+        let before = needed.len();
+        let mut dependencies = Vec::new();
+        for rule in program
+            .rules
+            .iter()
+            .filter(|rule| needed.contains(&rule.head))
+        {
+            for literal in &rule.body {
+                literal.dependencies(&mut dependencies);
+            }
+        }
+        needed.extend(dependencies.into_iter().map(|(relation, _)| relation));
+        if needed.len() == before {
+            break;
+        }
+    }
+    program.rules.retain(|rule| needed.contains(&rule.head));
     diagnostics
         .sort_by(|a, b| (&a.file, a.position, &a.message).cmp(&(&b.file, b.position, &b.message)));
     diagnostics.dedup();
