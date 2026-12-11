@@ -170,6 +170,18 @@ dependencies = [
 ]
 
 [[package]]
+name = "capibara-rules"
+version = "0.1.0"
+dependencies = [
+ "capibara-engine",
+ "capibara-facts",
+ "regex",
+ "serde",
+ "thiserror",
+ "toml",
+]
+
+[[package]]
 name = "capibara-sleigh"
 version = "0.1.0"
 dependencies = [
