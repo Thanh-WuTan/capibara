@@ -88,6 +88,8 @@ struct Recovery<'a> {
     /// The function starts of the previous round, for telling tail calls
     /// from jumps.
     known_starts: BTreeSet<u64>,
+    /// The functions of the previous round that contain each instruction.
+    owners: HashMap<u64, Vec<u64>>,
     /// Guessed starts that turned out not to be functions.
     rejected: HashSet<u64>,
     /// Starts of the parts of functions that unwind data describes
@@ -176,6 +178,7 @@ impl<'a> Recovery<'a> {
             noreturn: BTreeSet::new(),
             known_starts: BTreeSet::new(),
             resolutions: HashMap::new(),
+            owners: HashMap::new(),
             rejected: HashSet::new(),
             fragments: image
                 .function_starts
@@ -238,6 +241,12 @@ impl<'a> Recovery<'a> {
     /// Explores every function once, starting from the initial starts and
     /// adding call targets as they appear.
     fn round(&mut self) {
+        self.owners.clear();
+        for (entry, draft) in &self.drafts {
+            for &address in &draft.instructions {
+                self.owners.entry(address).or_default().push(*entry);
+            }
+        }
         self.drafts.clear();
         self.sources = self.initial.clone();
         let mut queue: BTreeSet<u64> = self.sources.keys().copied().collect();
@@ -944,7 +953,7 @@ impl<'a> Recovery<'a> {
         if call {
             return Resolution::Unresolved;
         }
-        match self.find_jump_table(address, &target, &free, got, &guards) {
+        match self.find_jump_table(draft.entry, address, &target, &free, got, &guards) {
             Some(table) => Resolution::Table(table),
             None => Resolution::Unresolved,
         }
@@ -1116,6 +1125,7 @@ impl<'a> Recovery<'a> {
     /// come first.
     fn find_jump_table(
         &self,
+        entry: u64,
         jump: u64,
         target: &Rc<Expr>,
         free: &[u32],
@@ -1154,9 +1164,15 @@ impl<'a> Recovery<'a> {
         }
         for bounded in [true, false] {
             for (rewritten, rewritten_guards) in &attempts {
-                if let Some(table) =
-                    self.jump_table(jump, rewritten, INDEX, got, rewritten_guards, bounded)
-                {
+                if let Some(table) = self.jump_table(
+                    entry,
+                    jump,
+                    rewritten,
+                    INDEX,
+                    got,
+                    rewritten_guards,
+                    bounded,
+                ) {
                     return Some(table);
                 }
             }
@@ -1165,8 +1181,10 @@ impl<'a> Recovery<'a> {
     }
 
     /// Enumerates a jump table whose target depends on one index input.
+    #[allow(clippy::too_many_arguments)]
     fn jump_table(
         &self,
+        entry: u64,
         jump: u64,
         target: &Expr,
         index: u32,
@@ -1245,16 +1263,33 @@ impl<'a> Recovery<'a> {
                 value += 1;
             }
         } else {
-            // Without a comparison, the table ends at the first entry that
-            // isn't code, or where the index wraps around, as when the code
-            // masks it, and the entries read start to repeat.
+            // Without a comparison, as for a match on a value that the
+            // compiler trusts, the table ends at the first entry that isn't
+            // code of this function: outside the code section, inside an
+            // instruction, at the start of another function, or in code that
+            // another function owns. It also ends where the index wraps
+            // around, as when the code masks it, and the entries read start
+            // to repeat.
+            let plausible = |destination: u64| {
+                let inside_instruction = self
+                    .cache
+                    .range(..destination)
+                    .next_back()
+                    .is_some_and(|(_, insn)| destination < insn.instruction.next_address());
+                !inside_instruction
+                    && !self.known_starts.contains(&destination)
+                    && self
+                        .owners
+                        .get(&destination)
+                        .is_none_or(|owners| owners.contains(&entry))
+            };
             let mut seen = HashSet::new();
             for value in 0..MAX_UNBOUNDED_CASES {
                 reads.borrow_mut().clear();
                 let Some(destination) = target.eval(&value_of(value), &load) else {
                     break;
                 };
-                if !valid(destination) {
+                if !valid(destination) || !plausible(destination) {
                     break;
                 }
                 let read: Vec<(u64, u8)> = reads.borrow().clone();
