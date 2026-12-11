@@ -96,6 +96,18 @@ dependencies = [
 ]
 
 [[package]]
+name = "capibara-disasm"
+version = "0.1.0"
+dependencies = [
+ "capibara-ir",
+ "capibara-loader",
+ "capibara-platform",
+ "capibara-sleigh",
+ "roxmltree",
+ "serde",
+]
+
+[[package]]
 name = "capibara-ir"
 version = "0.1.0"
 dependencies = [

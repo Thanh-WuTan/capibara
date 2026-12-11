@@ -1,0 +1,21 @@
+[package]
+name = "capibara-disasm"
+description = "Recovers functions and control-flow graphs from machine code for Capibara."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[dependencies]
+capibara-ir.workspace = true
+capibara-loader.workspace = true
+capibara-platform.workspace = true
+roxmltree.workspace = true
+serde.workspace = true
+
+[dev-dependencies]
+capibara-sleigh.workspace = true
+
+[lints]
+workspace = true
