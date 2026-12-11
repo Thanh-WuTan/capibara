@@ -174,3 +174,23 @@ fn rejects_unsupported_machines() {
     data[0x12..0x14].copy_from_slice(&183u16.to_le_bytes());
     assert!(matches!(load(&data), Err(LoadError::UnsupportedArch(_))));
 }
+
+/// Inputs that once broke the loader, found by the fuzzer in fuzz/. Each
+/// must load or fail cleanly, with every region inside the address space.
+#[test]
+fn fuzz_regressions_load_safely() {
+    let dir = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/regressions");
+    let mut count = 0;
+    for entry in std::fs::read_dir(&dir).unwrap() {
+        let data = std::fs::read(entry.unwrap().path()).unwrap();
+        count += 1;
+        let Ok(image) = load(&data) else {
+            continue;
+        };
+        for region in &image.regions {
+            assert!(region.size > 0);
+            assert!(region.address.checked_add(region.size - 1).is_some());
+        }
+    }
+    assert!(count > 0);
+}

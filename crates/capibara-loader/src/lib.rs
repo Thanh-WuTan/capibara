@@ -229,6 +229,16 @@ pub fn load_raw(data: &[u8], arch: Arch, base: u64) -> Image {
     }
 }
 
+/// Returns the size of a region, cut short so that it ends at the top of the
+/// address space. Returns `None` for empty regions.
+pub(crate) fn clamp_size(address: u64, size: u64) -> Option<u64> {
+    if size == 0 {
+        return None;
+    }
+    let room = u64::MAX - address;
+    Some(size.min(room.saturating_add(1)).max(1))
+}
+
 /// Returns the bytes of `data` in `offset..offset + size`, cut short at the
 /// end of the file. Damaged files often claim more bytes than they have.
 fn file_bytes(data: &[u8], offset: u64, size: u64) -> Vec<u8> {
@@ -287,6 +297,15 @@ mod tests {
         assert_eq!(file_bytes(&data, 1, 10), vec![2, 3]);
         assert_eq!(file_bytes(&data, 3, 1), Vec::<u8>::new());
         assert_eq!(file_bytes(&data, u64::MAX, u64::MAX), Vec::<u8>::new());
+    }
+
+    #[test]
+    fn clamp_size_stops_at_the_top_of_memory() {
+        assert_eq!(clamp_size(0x1000, 0), None);
+        assert_eq!(clamp_size(0x1000, 0x10), Some(0x10));
+        assert_eq!(clamp_size(u64::MAX, 0x10), Some(1));
+        assert_eq!(clamp_size(u64::MAX - 1, u64::MAX), Some(2));
+        assert_eq!(clamp_size(0, u64::MAX), Some(u64::MAX));
     }
 
     #[test]
