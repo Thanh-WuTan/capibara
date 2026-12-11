@@ -60,6 +60,8 @@ jobs:
         run: scripts/fuzz.sh load 300
       - name: Fuzz the Sleigh bridge
         run: scripts/fuzz.sh lift 600
+      - name: Fuzz code recovery
+        run: scripts/fuzz.sh recover 600 -timeout=10
       - name: Keep crashing inputs
         if: failure()
         uses: actions/upload-artifact@v4
