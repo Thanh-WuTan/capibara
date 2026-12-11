@@ -315,7 +315,7 @@ Several analyses need data about the operating system and its libraries:
 - **Functions that never return,** for code recovery.
 - **Export name lists** for common Windows and Linux system libraries, for API hash resolution.
 
-Capibara ships this data as versioned data files, not as code. M1 ships the calling conventions, read from Ghidra's compiler specifications, and Ghidra's lists of functions that never return. The source of the prototype data is an open question.
+Capibara ships this data as versioned data files, not as code. M1 ships the calling conventions, read from Ghidra's compiler specifications, Ghidra's lists of functions that never return, and prototypes: for Windows from Microsoft's Win32 metadata, and for Linux from the headers of the musl C library, both under the MIT license.
 
 ### Intermediate representation
 
@@ -819,7 +819,7 @@ Exit criteria:
 
 ### M1: Core pipeline and rules
 
-Status: complete except for the comparison with capa and the function prototypes. capa's test files are malware and aren't downloaded; capa's rules translate and run, and their matches on benign files agree with what the programs do. [core-pipeline.md](core-pipeline.md) reports the results.
+Status: complete. capa's test files are malware and aren't downloaded, so the comparison with capa ran on 79 benign files instead, where Capibara finds 96.3 percent of the rules that capa matches. [core-pipeline.md](core-pipeline.md) reports the results.
 
 Deliverables:
 
@@ -928,7 +928,6 @@ Exit criteria:
 ## Open questions
 
 - Should Capibara patch the vendored x86 specification for the bugs that M0 found, or only report them upstream and work around them?
-- Where should the function prototype data come from?
 - What format should library function signatures use?
 - How should derived predicates such as `within` be evaluated? Bottom-up evaluation computes them for every function, which exhausts the budget on large files. Goal-directed evaluation, such as the magic sets transformation, or computing them on demand while rules run, would avoid that.
 - Which API functions does the operating system model need for the first release?

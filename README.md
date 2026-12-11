@@ -13,13 +13,14 @@ Milestone M0 built the Sleigh bridge: Ghidra's C++ Sleigh library, built from ve
 Milestone M1 built the core pipeline:
 
 - A PE and ELF loader that reads imports, exports, relocations, entry points, exception data, and signs of packing.
+- Platform data: calling conventions and the prototypes of Windows and C library functions.
 - Code recovery with jump tables and exception data, SSA form, and loops.
 - Fact schema 0.1, fact extraction, and fact snapshots.
 - The rule language, its checker and compiler, and a Datalog engine.
 - Rule packs with a lock file, tests against snapshots, and import of capa rules.
 - JSON and text reports with the classical obfuscation metrics.
 
-[docs/core-pipeline.md](docs/core-pipeline.md) reports what M1 built and measured. capa's rules translate and run; the comparison with capa's own results is still to come. Data flow, verdicts backed by execution witnesses, and deobfuscation arrive in later milestones.
+[docs/core-pipeline.md](docs/core-pipeline.md) reports what M1 built and measured. On 79 benign files, Capibara with capa's translated rules finds 96.3 percent of the rules that capa matches. Data flow, verdicts backed by execution witnesses, and deobfuscation arrive in later milestones.
 
 ## Building
 

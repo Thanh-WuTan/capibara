@@ -12,7 +12,8 @@ This document describes the pipeline that milestone M1 built, from loading a fil
 - `capibara pack import-capa` translates capa rules into a pack, and lists every rule it can't translate with the reason. Of the 1,056 rules in capa's repository, 957 translate and compile without warnings; 94 of the others need .NET features. With them, analyzing the largest files measured, of about a million instructions, takes 17 to 25 seconds.
 - The report includes the classical obfuscation metrics: entropy, cyclomatic complexity, indirection, imports per KiB, anti-disassembly counts, and a flattening score.
 - Fuzzing the loader and code recovery found integer overflows and an expression blowup that took exponential time. Comparing with Ghidra found a cache that leaked results between functions. All are fixed, with regression tests.
-- The comparison with capa on capa's test files, the first exit criterion, hasn't run. The test files are malware, and M1 doesn't download them.
+- On 79 benign files, Capibara with capa's translated rules finds 96.3 percent of the rules that capa 10 matches and 86.3 percent of their locations. capa's test files are malware, so M1 measured on benign files instead.
+- Platform data includes the prototypes of 17,081 Windows functions and 1,457 C library functions, which give each call to an import its stack change on 32-bit Windows.
 
 ## Pipeline
 
@@ -34,7 +35,7 @@ Each stage is a crate:
 | Crate | What it does |
 |---|---|
 | `capibara-loader` | Maps the file into memory and reads its tables: imports, exports, relocations, entry points, exception data, symbols, and signs of packing. |
-| `capibara-platform` | Holds platform data: calling conventions from Ghidra's compiler specifications, functions that never return, ordinal names, and Linux system call names. |
+| `capibara-platform` | Holds platform data: calling conventions from Ghidra's compiler specifications, function prototypes, functions that never return, ordinal names, and Linux system call names. |
 | `capibara-disasm` | Recovers functions, blocks, jump tables, and calls, and builds SSA form. |
 | `capibara-ir` | Defines p-code, control-flow graphs, dominators, loops, and SSA form. |
 | `capibara-facts` | Defines the fact schema, extracts facts, and reads and writes snapshots. |
@@ -104,11 +105,30 @@ Found is recall: the share of the reference's functions or instructions that Cap
 
 Each function converts to SSA form over registers. Overlapping registers, such as `EAX` and `AX`, share cells, so partial writes and reads become explicit operations. Calls change the registers that the calling convention lets the callee change, and adjust the stack pointer for functions that remove their own arguments. The graph module computes dominators, dominance frontiers, and natural loops. Building SSA form for every function of python3 takes about 7 seconds.
 
+On 32-bit Windows, most functions remove their own arguments, so the stack change of a call depends on the callee. The call model gives each call the change of its callee when it's known: from the prototype of an import, called directly or through a thunk, or from the `ret N` instructions of a function in the file when they all remove the same number of bytes. The value analysis uses the prototypes of imports called through their slots too. In the 32-bit `python313.dll`, 47,214 of 78,376 calls get an exact change; most of the others go through function pointers.
+
+## Platform data
+
+| Data | Source | Size |
+|---|---|---|
+| Calling conventions | Ghidra's compiler specifications, read at run time | x86 and x86-64, Windows and Linux |
+| Function prototypes for Windows | Microsoft's Win32 metadata, through `marlersoft/win32json` | 17,081 functions in 339 libraries |
+| Function prototypes for Linux | The headers of the musl C library | 1,457 functions |
+| Functions that never return | Ghidra's lists, with Capibara's additions | |
+| Names of functions imported by ordinal | Capibara's list | Common Windows libraries |
+| Linux system call names | Ghidra's tables | x86 and x86-64 |
+
+A prototype gives each parameter's name and type, the return type, and the calling convention, and with the compiler specification, where each argument is passed and how much a call changes the stack. Types are integers of each size, pointers, strings that the function reads, and structures passed by value with their size. `scripts/generate-prototypes.py` makes the data files from checkouts of both projects, which are under the MIT license.
+
+The Win32 metadata has no calling conventions, so the script marks as cdecl the few variadic functions, which the metadata lists without their variable arguments, and the exports of ICU, and the rest as stdcall. Imports from the C runtime libraries, which the metadata doesn't cover, use cdecl too. Lookups accept API sets such as `api-ms-win-core-file-l1-1-0.dll` in place of the library that implements them, and, on Linux, ignore the library and the symbol version.
+
 ## Facts
 
 Fact schema 0.1, in `schema/facts.toml`, has 40 predicates about the file, its functions and blocks, its instructions, its calls, and its data. `schema/derived.rules` defines two derived predicates, `calls_transitively` and `within`, in the rule language. Extraction from python3 gives 3.9 million facts; from the 32-bit `python313.dll`, 4.3 million.
 
 The schema leaves out the predicates that need data flow, such as `arg` and `flows`, which arrive in M2.
+
+Two conventions follow capa's feature extraction, because capa's rules rely on them: an immediate from 1 to 0xffff that `add` adds to a register is also an offset, since it usually steps a pointer to a field, and the displacement of `lea` is also a number unless it's an address.
 
 ### Snapshots
 
@@ -178,11 +198,38 @@ Of the 1,056 rules in capa's rule repository, at commit `ffd03fc`, 957 translate
 
 The first import ran out of budget after three minutes on `python313.dll`, because a clause that required several numbers in a function joined every combination of the instructions that held them. capa only asks whether each feature occurs, so each part of a conjunction that has its own variables now becomes a helper predicate of the function or block alone.
 
+### Comparison with capa
+
+capa 10.0.0, installed from PyPI into a virtual environment, and Capibara analyzed the same 79 benign files with the same rules: the 15 test programs, 57 PE files from the x86-64 and x86 Python 3.13 distributions, and 7 programs from `/usr/bin`. capa ran without FLIRT signatures, so that, like Capibara, it analyzed library code too, and with `--os linux` for the freestanding test programs, whose operating system it can't detect. `scripts/compare-capa.py` compares the reports, after moving capa's addresses to Capibara's load address: capa loads position-independent ELF files at 0x2000000, and Capibara at zero.
+
+| Files | Rules that capa matched | Also matched by Capibara |
+|---|---|---|
+| ELF | 115 | 113 (98.3%) |
+| x86-64 PE | 272 | 262 (96.3%) |
+| x86 PE | 266 | 254 (95.5%) |
+| All | 653 | 629 (96.3%) |
+
+| Scope | Locations that capa reported | Also reported by Capibara |
+|---|---|---|
+| Instruction | 326 | 320 (98.2%) |
+| Basic block | 362 | 340 (93.9%) |
+| Function | 1,046 | 837 (80.0%) |
+
+Most of the function locations that only capa reports come from where the two tools draw function boundaries: in 166 of those 209 locations, Capibara matched the same rule at another function. In one case examined, in `pyexpat.pyd`, vivisect, which capa uses, made one function of 11 KB of code that Capibara recovers as several, so features that capa finds together are in different functions for Capibara. Two rules need COM features that the importer doesn't translate yet. Some of capa's matches are false positives: for example, capa reads strings of four characters, and matched the rule for strings of analysis tools on `IDAT`, the name of a PNG chunk in an icon, where Capibara reads strings of six characters.
+
+Capibara also matched 46 rules that capa didn't, 28 of them in the two builds of `sqlite3.dll`. SQLite calls system functions through a table of pointers to import thunks, such as a thunk that jumps to `CreateMutexW`. Capibara recovers the thunks as functions, finding 2,613 functions in the x86-64 build to vivisect's 2,549, and matches rules such as "create or open mutex on Windows" in them.
+
+The comparison found two differences in feature extraction, which are fixed: capa ignores the library of `api` features, except for ordinals, and it treats the immediates of `add` as offsets and the displacements of `lea` as numbers. Before the fixes, Capibara found 89.6 percent of capa's rule matches.
+
+capa took about 50 minutes of run time for the 79 files, and 12 minutes and 17.5 GB of memory for the x86-64 `python313.dll` alone. Capibara took under 2 minutes for all of them.
+
+### Matches on benign files
+
 On benign files, the matches agree with what the programs do. The test programs match XOR encoding, AES and SHA-256 through the x86 extensions, FNV hashing, memory that can be written and executed, run-time linking, and process termination, and the ELF build matches only the platform-independent ones. Python's `_socket.pyd` matches DNS resolution, Winsock initialization, and sending and receiving data on sockets. Where a match looks wrong, the evidence explains it: `curl` matches "run PowerShell expression" because one alternative of that rule matches any string with the word curl, which capa would report too.
 
 ## Reports
 
-The report has schema version 0.1.0. It contains the sample, how the analysis ran, the capabilities with their locations and evidence, the metrics, and warnings. Every match has the verdict `possible` until M2 adds witness search. Addresses are hexadecimal strings, because JSON numbers lose precision above 2^53. The report doesn't depend on time, so the same input, rules, and version give the same report, which a test checks.
+The report has schema version 0.1.0. It contains the sample, including the address that Capibara loaded it at, how the analysis ran, the capabilities with their locations and evidence, the metrics, and warnings. Every match has the verdict `possible` until M2 adds witness search. Addresses are hexadecimal strings, because JSON numbers lose precision above 2^53. The report doesn't depend on time, so the same input, rules, and version give the same report, which a test checks.
 
 This excerpt shows two of the capabilities that the starter pack finds in a test program, in the text form:
 
@@ -226,13 +273,13 @@ The inputs are regression tests in `crates/capibara-loader/tests/regressions` an
 
 | Criterion | Result |
 |---|---|
-| On the capa test files, with the imported capa rules, Capibara finds at least 90 percent of the matches that capa finds. | Not measured. The test files are malware, and M1 doesn't download them. capa's rules translate, compile without warnings, and give matches on benign files that agree with what the programs do. |
+| On the capa test files, with the imported capa rules, Capibara finds at least 90 percent of the matches that capa finds. | Met on benign files. capa's test files are malware, so M1 doesn't download them. On 79 benign files, Capibara finds 96.3 percent of the rules that capa matches, as [Comparison with capa](#comparison-with-capa) shows. |
 | A rule pack can be added and tested without rebuilding Capibara. | Met. With the same `capibara` executable, tests run the starter pack's tests with `capibara pack test`, install it with `capibara pack add`, and analyze a file with the installed pack. |
 
 ## Follow-up work
 
-- Compare the matches with capa's own on the same files. capa's test files are malware, so a comparison on benign files, with capa run locally, is the safer first step.
-- Decide where function prototypes come from. M1 ships calling conventions and functions that never return, but no prototypes, which M2 needs for argument facts.
+- Look into the functions that vivisect and Capibara recover differently, which account for most of the locations that only capa reports.
+- Use the prototypes for argument facts in M2.
 - Evaluate derived predicates such as `within` goal-directed, for example with the magic sets transformation, so that rules that use them finish on large files.
 - Translate COM features of capa rules into the bytes of their GUIDs.
 - Profile the engine with capa's rules, so that large files stay well within the budget.
