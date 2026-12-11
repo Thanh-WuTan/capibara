@@ -300,9 +300,20 @@ fn translates_supported_rules_and_skips_the_rest() {
     );
     assert!(text.contains("attack = [\"T1055\"]"), "{text}");
     assert!(text.contains("mbc = [\"C0007\"]"), "{text}");
+    // capa ignores the library of API names, except for ordinals.
+    assert!(text.contains(", _, \"VirtualAllocW\")"), "{text}");
+    assert!(!text.contains("kernel32"), "{text}");
+    let ordinal = import_capa(
+        &[file(
+            "recv.yml",
+            "rule:\n  meta:\n    name: receive\n    scopes:\n      static: function\n  features:\n    - api: ws2_32.#16\n",
+        )],
+        "capa",
+    );
     assert!(
-        text.contains("call_api(V1, \"kernel32.dll\", \"VirtualAllocW\")"),
-        "{text}"
+        ordinal.files[0].1.contains("\"ws2_32.dll\", \"#16\""),
+        "{}",
+        ordinal.files[0].1
     );
     let lib = imported
         .files
