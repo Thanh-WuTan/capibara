@@ -1,0 +1,66 @@
+# Dependencies and licenses
+
+This document records Capibara's third-party code: what it is, why Capibara uses it, its license, and the evidence that it is mature enough to depend on. It also reviews the licenses of the libraries that later milestones plan to use, as milestone M0 requires.
+
+## Policy
+
+- **Permissive licenses only.** The project license isn't decided yet. To keep every option open, Capibara depends only on code under permissive licenses, such as MIT, Apache 2.0, BSD, ISC, and zlib. The test `crates/capibara-cli/tests/licenses.rs` reads the license of every Rust package in the build and fails if one isn't on its allowlist.
+- **Vetted crates only.** Before a crate is added, someone checks who maintains it, how widely it is used, whether it is maintained, and the star count of its repository, and records the result in this document.
+- **Pinned versions.** `Cargo.lock` pins every crate, and CI builds with `--locked`. Vendored C++ sources are pinned to commits in `scripts/vendor-sleigh.sh`.
+
+## Vendored source code
+
+| Project | Version | License | Use |
+|---|---|---|---|
+| `lifting-bits/sleigh` | Commit `204c77c` | Apache 2.0 | CMake build for Ghidra's Sleigh library and specification compiler. |
+| Ghidra (subset) | 12.2 | Apache 2.0 | The C++ Sleigh library and the x86 processor specifications. |
+
+[third_party/README.md](../third_party/README.md) lists exactly what is vendored and how to update it.
+
+## Rust crates
+
+These are the crates that Capibara's own crates name directly. Star counts are approximate and were looked up in December 2026.
+
+| Crate | Use | License | Maintainer | Evidence |
+|---|---|---|---|---|
+| `cxx`, `cxx-build` | Bridge between Rust and the C++ shim | MIT or Apache 2.0 | David Tolnay | The standard crate for safe interoperation with C++. Chromium evaluated it for its Rust and C++ interoperation. |
+| `cc` | Compiler detection for the C++ build | MIT or Apache 2.0 | The Rust project | The standard crate for compiling C and C++ in build scripts. |
+| `libz-sys` | zlib, which Sleigh uses to read compressed specifications | MIT or Apache 2.0 | The Rust project | An official Rust project crate, used by most Rust programs that need zlib. About 130 stars. |
+| `roxmltree` | Reading Ghidra's language and processor files at build time | MIT or Apache 2.0 | RazrFalcon, the author of resvg | About 535 stars. Used only by the build script. |
+| `object` | Parsing PE and ELF files | MIT or Apache 2.0 | The gimli-rs project | About 730 stars. Widely used for reading object files in Rust. |
+| `iced-x86` | Reference decoder for the differential tests | MIT | The icedland project | About 3,500 stars. A mature x86 decoder with bindings for several languages. Used only in tests and in `capibara-difftest`. |
+| `toml` | Reading `known-differences.toml` | MIT or Apache 2.0 | The toml-rs project | About 800 stars. The crate that Cargo itself uses. |
+| `clap` | Command-line parsing | MIT or Apache 2.0 | The clap-rs project | The most widely used command-line parser for Rust. |
+| `serde`, `serde_json` | Serialization of reports and JSON output | MIT or Apache 2.0 | David Tolnay and the serde-rs project | The standard serialization crates for Rust. |
+| `thiserror`, `anyhow` | Error types | MIT or Apache 2.0 | David Tolnay | Standard error-handling crates. |
+| `libfuzzer-sys` | Fuzz targets in `fuzz/` | MIT or Apache 2.0, and NCSA for libFuzzer | The rust-fuzz project | About 200 to 250 stars. The standard libFuzzer binding, which `cargo-fuzz` uses. Not part of the main build. |
+
+In total, the workspace depends on 61 third-party crates, counting every platform and test dependency. All of them are under MIT, Apache 2.0, Unlicense, zlib, or Unicode 3.0 terms, alone or as alternatives.
+
+## Libraries planned for later milestones
+
+M0 reviewed the licenses of the libraries that the design document names. Each one still needs the vetting above when it is added.
+
+| Library | Milestone | License | Notes |
+|---|---|---|---|
+| Nemo | M1 | MIT or Apache 2.0 | Rule engine candidate. |
+| Scallop | M1 | MIT | Rule engine candidate. |
+| Z3 | M2 | MIT | SMT solver. |
+| Bitwuzla | M4 | MIT | SMT solver. Needs GMP. |
+| ApproxMC | M4 | MIT | Model counter. Needs GMP, and uses CryptoMiniSat and Arjun, which are MIT. Arjun includes code from SharpSAT-td, whose license must be checked when ApproxMC is added. |
+| CaDiCaL | M4 | MIT | SAT solver for proof size metrics. |
+| egg | M4 | MIT | E-graphs for expression simplification. |
+| wasmtime | M6 | Apache 2.0 with the LLVM exception | WebAssembly runtime for plugins. |
+| GMP | M4 | LGPL 3.0 or later, or GPL 2.0 or later | Needed by Bitwuzla and ApproxMC. |
+
+GMP is the only library on this list that isn't permissive. Before M4, the project must choose one of these options:
+
+- Link GMP dynamically, which the LGPL allows without affecting Capibara's own license.
+- Make the analyses that need Bitwuzla or ApproxMC optional features, off by default.
+- Use only Z3 and CaDiCaL, and count models another way.
+
+## Test files
+
+- The files in `testdata/bin` are built from Capibara's own sources by `scripts/build-testdata.sh`. The Windows import libraries are generated from a list of five `kernel32.dll` function names.
+- `hello-elf-x86_64` is linked dynamically against the GNU C Library and contains its startup code. The C library's license allows linking that code into any program.
+- M0 also measured the differential tests on the Python 3.13.1 embeddable packages for Windows. Those files were used locally and aren't part of the repository.
