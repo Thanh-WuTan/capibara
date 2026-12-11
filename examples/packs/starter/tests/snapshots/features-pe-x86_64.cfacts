@@ -1976,6 +1976,7 @@ operand_number(0x1400010db, 1, 0x80000000).
 operand_number(0x14000111f, 1, 1).
 operand_number(0x140001124, 1, 2).
 operand_number(0x14000112d, 1, 9).
+operand_number(0x140001136, 1, 0xffffffff).
 operand_number(0x14000113c, 1, 0xfffffff8).
 operand_number(0x140001147, 2, 0).
 operand_number(0x140001190, 2, 245).
@@ -1992,8 +1993,14 @@ operand_number(0x1400011e2, 2, 245).
 operand_number(0x1400011ef, 2, 238).
 operand_number(0x1400011f8, 2, 170).
 operand_number(0x140001213, 1, 2).
+operand_number(0x140001216, 1, 0xffffffff).
+operand_number(0x140001236, 1, 1).
+operand_number(0x140001240, 1, 11).
+operand_number(0x140001250, 1, 0).
 operand_number(0x140001253, 1, 3).
+operand_number(0x140001260, 1, 0xffffffdb).
 operand_number(0x140001272, 1, 41).
+operand_number(0x140001280, 1, 0).
 operand_number(0x140001292, 1, 67).
 operand_number(0x1400012a2, 1, 79).
 operand_number(0x1400012b4, 1, 8).
@@ -2030,6 +2037,7 @@ operand_number(0x14000172b, 1, 99).
 operand_number(0x14000173f, 1, 5).
 operand_number(0x140001761, 1, 0xcccccccccccccccd).
 operand_number(0x140001771, 1, 3).
+operand_number(0x140001777, 1, 0).
 operand_number(0x14000177e, 1, 3).
 operand_number(0x1400017a3, 1, 7).
 operand_number(0x1400017a8, 1, 66).
@@ -2054,9 +2062,11 @@ operand_offset(0x1400013d0, 1, 0).
 operand_offset(0x1400013d6, 1, 16).
 operand_offset(0x1400013e5, 0, 0).
 operand_offset(0x1400013eb, 0, 16).
+operand_offset(0x1400013f2, 1, 32).
 operand_offset(0x14000141d, 0, 0).
 operand_offset(0x140001420, 1, 0).
 operand_offset(0x14000142a, 0, 0).
+operand_offset(0x140001430, 1, 4).
 operand_offset(0x14000143b, 0, 0).
 operand_offset(0x1400014a0, 1, 0).
 operand_offset(0x1400014a3, 1, 0).
@@ -2081,6 +2091,7 @@ operand_offset(0x14000158f, 1, 4).
 operand_offset(0x140001597, 1, 5).
 operand_offset(0x14000159f, 1, 6).
 operand_offset(0x1400015a7, 1, 7).
+operand_offset(0x1400015af, 1, 8).
 operand_offset(0x1400015c2, 0, 0).
 operand_offset(0x1400015d0, 1, 0).
 operand_offset(0x140001650, 0, 0).
