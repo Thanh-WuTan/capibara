@@ -1,12 +1,14 @@
 //! The rule language: parsing, checking, compiling, and running rules, and
 //! the rule packs that hold them.
 
+mod capa;
 mod compile;
 mod pack;
 mod run;
 mod store;
 mod syntax;
 
+pub use capa::{CapaFile, Imported, import_capa};
 pub use compile::{Compiled, CompiledRule, Diagnostic, PackSource, Scope, Severity, compile};
 pub use pack::{
     Dependency, Manifest, Pack, PackError, PackTest, is_pack_name, load_pack, load_tests,

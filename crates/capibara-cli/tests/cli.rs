@@ -343,3 +343,83 @@ fn pack_test_reports_failures() {
     );
     assert!(!text.contains("ok "), "{text}");
 }
+
+#[test]
+fn imports_capa_rules_into_a_pack() {
+    let scratch = Scratch::new("capa-import");
+    let rules = scratch.0.join("capa-rules");
+    std::fs::create_dir_all(rules.join("host-interaction")).unwrap();
+    std::fs::create_dir_all(rules.join(".github")).unwrap();
+    std::fs::write(rules.join(".github/ignored.yml"), "not: [a rule\n").unwrap();
+    std::fs::write(rules.join("LICENSE.txt"), "Apache License\n").unwrap();
+    std::fs::write(
+        rules.join("host-interaction/allocate-rwx.yml"),
+        "rule:\n  meta:\n    name: allocate RWX memory\n    namespace: host-interaction/process/inject\n    scopes:\n      static: function\n      dynamic: call\n  features:\n    - and:\n      - api: kernel32.VirtualAlloc\n      - number: 0x40 = PAGE_EXECUTE_READWRITE\n      - match: contain loop\n",
+    )
+    .unwrap();
+    std::fs::write(
+        rules.join("contain-loop.yml"),
+        "rule:\n  meta:\n    name: contain loop\n    lib: true\n    scopes:\n      static: function\n  features:\n    - characteristic: loop\n",
+    )
+    .unwrap();
+    std::fs::write(
+        rules.join("dotnet.yml"),
+        "rule:\n  meta:\n    name: dotnet\n    scopes:\n      static: function\n  features:\n    - class: System.Object\n",
+    )
+    .unwrap();
+    let pack = scratch.0.join("pack");
+    let output = capibara(&[
+        "pack",
+        "import-capa",
+        rules.to_str().unwrap(),
+        pack.to_str().unwrap(),
+    ]);
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    let text = stdout(&output);
+    assert!(text.contains("Translated 2 of 3 capa rules"), "{text}");
+    assert!(
+        text.contains("dotnet.yml: the rule can never match: class is a .NET feature"),
+        "{text}"
+    );
+    assert!(
+        pack.join("rules/host-interaction/allocate-rwx.rule")
+            .is_file()
+    );
+    assert!(pack.join("LICENSE.txt").is_file());
+    assert!(
+        std::fs::read_to_string(pack.join("skipped.txt"))
+            .unwrap()
+            .contains("dotnet.yml")
+    );
+
+    let output = capibara(&["pack", "lint", pack.to_str().unwrap()]);
+    assert!(output.status.success(), "{}", stdout(&output));
+
+    // The function that allocates RWX memory has no loop, so the rule
+    // doesn't match, and the library rule matches but isn't listed.
+    let file = corpus("features-pe-x86_64.exe");
+    let output = capibara(&[
+        "analyze",
+        "--json",
+        "--no-installed",
+        "--pack",
+        pack.to_str().unwrap(),
+        file.to_str().unwrap(),
+    ]);
+    let report: serde_json::Value = serde_json::from_str(&stdout(&output)).unwrap();
+    assert_eq!(report["capabilities"], serde_json::json!([]), "{report}");
+
+    // The output directory must be empty.
+    let output = capibara(&[
+        "pack",
+        "import-capa",
+        rules.to_str().unwrap(),
+        pack.to_str().unwrap(),
+    ]);
+    assert!(!output.status.success());
+    assert!(String::from_utf8_lossy(&output.stderr).contains("isn't empty"));
+}

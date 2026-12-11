@@ -5,7 +5,10 @@ use std::path::{Path, PathBuf};
 
 use anyhow::{Context, Result, bail};
 use capibara_facts::read_snapshot;
-use capibara_rules::{Pack, Severity, Store, compile, load_pack, load_tests, run};
+use capibara_rules::{
+    CapaFile, Pack, Severity, Store, compile, is_pack_name, load_pack, load_tests, parse_manifest,
+    run,
+};
 
 use crate::analyze::{compile_packs, gather_packs};
 use crate::{PackArgs, PackCommand};
@@ -53,6 +56,12 @@ pub(crate) fn run_command(args: &PackArgs) -> Result<()> {
         }
         PackCommand::Lint { directory } => lint(&store, directory)?,
         PackCommand::Test { directory } => test(&store, directory)?,
+        PackCommand::ImportCapa {
+            rules,
+            output,
+            name,
+            version,
+        } => import_capa(rules, output, name, version)?,
     }
     Ok(())
 }
@@ -174,5 +183,89 @@ fn test(store: &Store, directory: &Path) -> Result<()> {
         bail!("{failures} of {} tests failed", tests.len());
     }
     println!("{} tests passed.", tests.len());
+    Ok(())
+}
+
+/// Collects the capa rule files under a directory, skipping hidden
+/// directories such as .git and .github.
+fn capa_files(root: &Path, directory: &Path, files: &mut Vec<CapaFile>) -> Result<()> {
+    let mut entries: Vec<_> = std::fs::read_dir(directory)
+        .with_context(|| format!("can't read {}", directory.display()))?
+        .collect::<std::io::Result<_>>()?;
+    entries.sort_by_key(std::fs::DirEntry::file_name);
+    for entry in entries {
+        let path = entry.path();
+        if entry.file_name().to_string_lossy().starts_with('.') {
+            continue;
+        }
+        if entry.file_type()?.is_dir() {
+            capa_files(root, &path, files)?;
+        } else if path
+            .extension()
+            .is_some_and(|extension| extension == "yml" || extension == "yaml")
+        {
+            let text = std::fs::read_to_string(&path)
+                .with_context(|| format!("can't read {}", path.display()))?;
+            files.push(CapaFile {
+                path: path.strip_prefix(root).unwrap_or(&path).to_path_buf(),
+                text,
+            });
+        }
+    }
+    Ok(())
+}
+
+fn import_capa(rules: &Path, output: &Path, name: &str, version: &str) -> Result<()> {
+    if !is_pack_name(name) {
+        bail!("{name} isn't a pack name; use lowercase letters, digits, and underscores");
+    }
+    let manifest = format!(
+        "[pack]\nname = \"{name}\"\nversion = \"{version}\"\nschema = \"^0.1\"\ndescription = \"Rules translated from capa rules by capibara pack import-capa.\"\n"
+    );
+    parse_manifest(&manifest, &output.join("pack.toml"))
+        .with_context(|| format!("can't make a pack named {name} with version {version}"))?;
+    if output.exists()
+        && std::fs::read_dir(output)
+            .with_context(|| format!("can't read {}", output.display()))?
+            .next()
+            .is_some()
+    {
+        bail!("{} isn't empty", output.display());
+    }
+    let mut files = Vec::new();
+    capa_files(rules, rules, &mut files)?;
+    if files.is_empty() {
+        bail!("{} has no .yml files", rules.display());
+    }
+    let imported = capibara_rules::import_capa(&files, name);
+    let rules_directory = output.join("rules");
+    for (path, text) in &imported.files {
+        let path = rules_directory.join(path);
+        if let Some(parent) = path.parent() {
+            std::fs::create_dir_all(parent)?;
+        }
+        std::fs::write(&path, text).with_context(|| format!("can't write {}", path.display()))?;
+    }
+    std::fs::create_dir_all(output)?;
+    std::fs::write(output.join("pack.toml"), manifest)?;
+    // capa's rules come with their license, which the translation keeps.
+    for license in ["LICENSE.txt", "LICENSE"] {
+        if rules.join(license).is_file() {
+            std::fs::copy(rules.join(license), output.join(license))?;
+        }
+    }
+    let mut skipped = String::new();
+    for (path, reason) in &imported.skipped {
+        skipped.push_str(&format!("{}: {reason}\n", path.display()));
+    }
+    std::fs::write(output.join("skipped.txt"), &skipped)?;
+    print!("{skipped}");
+    println!(
+        "Translated {} of {} capa rules into {}; skipped {}.",
+        imported.files.len(),
+        files.len(),
+        output.display(),
+        imported.skipped.len()
+    );
     Ok(())
 }

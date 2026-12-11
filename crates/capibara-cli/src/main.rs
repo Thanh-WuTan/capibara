@@ -185,6 +185,25 @@ enum PackCommand {
         #[arg(default_value = ".")]
         directory: PathBuf,
     },
+    /// Translate capa rules into a pack.
+    ///
+    /// Reads the .yml files under RULES, such as a clone of capa's rules
+    /// repository, translates each rule into the rule language, and writes
+    /// a pack to OUTPUT. Rules that can't be translated are listed with
+    /// the reason, here and in OUTPUT/skipped.txt.
+    ImportCapa {
+        /// The directory of capa rules.
+        rules: PathBuf,
+        /// The directory to write the pack to, which must be empty or not
+        /// exist.
+        output: PathBuf,
+        /// The pack name.
+        #[arg(long, default_value = "capa")]
+        name: String,
+        /// The pack version.
+        #[arg(long, default_value = "0.1.0")]
+        version: String,
+    },
 }
 
 /// Architectures for raw files.
