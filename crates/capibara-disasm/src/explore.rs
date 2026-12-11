@@ -4,8 +4,8 @@ use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::rc::Rc;
 
 use capibara_ir::{LanguageInfo, Lifter, Opcode, Stop, Varnode};
-use capibara_loader::{Arch, Format, Image, ImportName};
-use capibara_platform::{compiler_spec, is_noreturn, ordinal_name};
+use capibara_loader::{Arch, Format, Image};
+use capibara_platform::{compiler_spec, is_noreturn};
 
 use crate::flow::{Flow, classify};
 use crate::value::{CallEffects, Evaluator, Expr, Guard, RegisterBases};
@@ -560,13 +560,34 @@ impl<'a> Recovery<'a> {
 
     /// Returns the name of an import, by its slot.
     fn import_name(&self, slot: u64) -> Option<String> {
-        let import = self.image.import_at(slot)?;
-        match &import.name {
-            ImportName::Name(name) => Some(name.clone()),
-            ImportName::Ordinal(ordinal) => {
-                ordinal_name(&import.library, *ordinal).map(str::to_string)
-            }
+        crate::import_name(self.image, slot)
+    }
+
+    /// Returns the slot of the import that the code at `target` jumps
+    /// through, if it starts with such a jump.
+    fn thunk_slot(&self, target: u64) -> Option<u64> {
+        let insn = self.cache.get(&target)?;
+        if insn.flow != Flow::IndirectJump {
+            return None;
         }
+        let mut evaluator = Evaluator::new(&self.language, &self.bases, self.effects.clone());
+        let op = evaluator.run(
+            &insn.instruction.ops,
+            insn.instruction.address,
+            insn.instruction.length,
+        )?;
+        self.import_slot(&evaluator.read(&op.inputs[0]))
+    }
+
+    /// Returns the import slot that an expression loads, if it's a load
+    /// from the slot of an import.
+    fn import_slot(&self, target: &Expr) -> Option<u64> {
+        let Expr::Load(address, size) = target else {
+            return None;
+        };
+        let slot = address.constant()?;
+        (*size == self.image.arch.pointer_size() && self.image.import_at(slot).is_some())
+            .then_some(slot)
     }
 
     /// Returns true if a call to `target` can return.
@@ -849,11 +870,20 @@ impl<'a> Recovery<'a> {
                 }
                 Flow::Call(target) => {
                     let next = insn.instruction.next_address();
-                    self.after_call(&mut evaluator, Some(target), next);
+                    let change = self
+                        .thunk_slot(target)
+                        .and_then(|slot| crate::import_stack_change(self.image, slot));
+                    self.after_call(&mut evaluator, Some(target), next, change);
                 }
                 Flow::IndirectCall => {
                     let next = insn.instruction.next_address();
-                    self.after_call(&mut evaluator, None, next);
+                    // A call through an import slot changes the stack as the
+                    // import's prototype says.
+                    let change = leaving
+                        .filter(|op| op.opcode == Opcode::CallInd)
+                        .and_then(|op| self.import_slot(&evaluator.read(&op.inputs[0])))
+                        .and_then(|slot| crate::import_stack_change(self.image, slot));
+                    self.after_call(&mut evaluator, None, next, change);
                 }
                 _ => {}
             }
@@ -861,8 +891,16 @@ impl<'a> Recovery<'a> {
         None
     }
 
-    /// Updates the evaluator for the effects of a call.
-    fn after_call(&self, evaluator: &mut Evaluator<'_>, target: Option<u64>, next: u64) {
+    /// Updates the evaluator for the effects of a call. `change` is the
+    /// stack change of the callee, when it's known and differs from the
+    /// default.
+    fn after_call(
+        &self,
+        evaluator: &mut Evaluator<'_>,
+        target: Option<u64>,
+        next: u64,
+        change: Option<u64>,
+    ) {
         let size = self.image.arch.pointer_size();
         if let Some(Some(register)) = target.and_then(|target| self.pc_thunks.get(&target)) {
             // The thunk loads the return address and returns, so only the
@@ -879,7 +917,7 @@ impl<'a> Recovery<'a> {
         let before = sp.map(|sp| evaluator.read(&sp));
         evaluator.clobber();
         if let (Some(sp), Some(before)) = (sp, before) {
-            match self.call_stack_change {
+            match change.or(self.call_stack_change) {
                 Some(change) => evaluator.set(&sp, add(before, change, size)),
                 None => evaluator.renew(&sp),
             }

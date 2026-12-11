@@ -2,7 +2,7 @@
 
 use std::path::PathBuf;
 
-use capibara_disasm::{Options, Program, call_model, recover};
+use capibara_disasm::{CallTarget, Options, Program, call_model, recover};
 use capibara_ir::{Definition, Lifter, Opcode, Operand, Ssa, ValueId};
 use capibara_loader::{Arch, Image, load, load_raw};
 use capibara_sleigh::{Language, Sleigh};
@@ -217,7 +217,7 @@ fn builds_valid_ssa_for_every_corpus_function() {
         let mut sleigh =
             Sleigh::new(Language::by_id(image.arch.sleigh_language()).unwrap()).unwrap();
         let program = recover(&image, &mut sleigh, &Options::default());
-        let model = call_model(&image, sleigh.language());
+        let model = program.call_model(&image, sleigh.language());
         for function in program.functions.values() {
             let (graph, _) = function.graph();
             let ssa = program.ssa(function, sleigh.language(), &model);
@@ -245,4 +245,46 @@ fn builds_valid_ssa_for_every_corpus_function() {
             );
         }
     }
+}
+
+#[test]
+fn calls_remove_the_arguments_that_prototypes_say() {
+    let path =
+        PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../testdata/bin/features-pe-i386.exe");
+    let image = load(&std::fs::read(path).unwrap()).unwrap();
+    let mut sleigh = Sleigh::new(Language::by_id(Language::X86).unwrap()).unwrap();
+    let program = recover(&image, &mut sleigh, &Options::default());
+    let model = program.call_model(&image, sleigh.language());
+    // 32-bit Windows functions usually remove their own arguments, so
+    // there's no change that holds for every call.
+    assert_eq!(model.stack_change, None);
+    let mut changes = std::collections::BTreeMap::new();
+    let mut virtual_alloc = None;
+    for function in program.functions.values() {
+        for call in &function.calls {
+            if let CallTarget::Import(slot) = call.target {
+                let name = image.import_at(slot).unwrap().name.to_string();
+                if name == "VirtualAlloc" {
+                    virtual_alloc = Some((function.entry, call.address));
+                }
+                changes.insert(name, model.stack_changes.get(&call.address).copied());
+            }
+        }
+    }
+    // The return address plus four bytes per argument.
+    assert_eq!(changes["VirtualAlloc"], Some(4 + 16), "{changes:?}");
+    assert_eq!(changes["LoadLibraryA"], Some(4 + 4), "{changes:?}");
+    assert_eq!(changes["GetProcAddress"], Some(4 + 8), "{changes:?}");
+    // SSA form adds the change to the stack pointer after the call.
+    let (entry, address) = virtual_alloc.unwrap();
+    let ssa = program.ssa(&program.functions[&entry], sleigh.language(), &model);
+    let adds_twenty = ssa.blocks.iter().flat_map(|block| &block.ops).any(|op| {
+        op.address == address
+            && op.opcode == Opcode::IntAdd
+            && op
+                .inputs
+                .iter()
+                .any(|input| matches!(input, Operand::Constant { value: 20, .. }))
+    });
+    assert!(adds_twenty);
 }
