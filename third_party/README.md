@@ -19,7 +19,8 @@ This project provides the CMake build for Ghidra's C++ Sleigh library and the Sl
 - **License:** Apache License 2.0. See `ghidra/LICENSE` and `ghidra/NOTICE`.
 - **Contents:**
   - `Ghidra/Features/Decompiler/src/decompile/cpp`: the C++ sources of the Sleigh library and of Ghidra's decompiler. The CMake build expects every file in this directory, even though Capibara compiles only the Sleigh library and the specification compiler.
-  - `Ghidra/Processors/x86`: the x86 processor specifications and the x86 function start patterns.
+  - `Ghidra/Processors/x86`: the x86 processor specifications, the compiler specifications that describe calling conventions, and the x86 function start patterns.
+  - `Ghidra/Features/Base/data`: the lists of functions that never return in PE and ELF files, and the Linux system call numbers for x86 and x86-64. `Ghidra/Features/Base/certification.manifest` records that these files are under Ghidra's license.
 - **Local changes:** The ten patches in `sleigh/src/patches/stable`, which the vendor script applies. They fix undefined behavior and portability problems. They don't change the Sleigh language or the specifications.
 
 ## How the build uses these sources
@@ -30,6 +31,8 @@ The build script of the `capibara-sleigh` crate configures the `lifting-bits/sle
 - `FETCHCONTENT_FULLY_DISCONNECTED` is on, so that CMake fails instead of downloading anything.
 
 CMake doesn't apply patches to a source directory given this way, which is why the vendor script applies them before copying the sources.
+
+The `capibara-platform` crate embeds the x86 compiler specifications and the files under `Ghidra/Features/Base/data` in the executable, and reads them at run time.
 
 ## Updating
 
