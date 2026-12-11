@@ -31,6 +31,8 @@ pub enum Format {
     Pe,
     /// Executable and Linkable Format, used by Linux and other systems.
     Elf,
+    /// Raw code without headers, such as shellcode.
+    Raw,
 }
 
 /// The processor architecture of a file.
@@ -50,6 +52,25 @@ impl Arch {
             Arch::X86 => "x86:LE:32:default",
             Arch::X86_64 => "x86:LE:64:default",
         }
+    }
+}
+
+impl std::fmt::Display for Format {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(match self {
+            Format::Pe => "PE",
+            Format::Elf => "ELF",
+            Format::Raw => "raw",
+        })
+    }
+}
+
+impl std::fmt::Display for Arch {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(match self {
+            Arch::X86 => "x86",
+            Arch::X86_64 => "x86-64",
+        })
     }
 }
 
@@ -176,6 +197,38 @@ pub fn load(data: &[u8]) -> Result<Image, LoadError> {
     }
 }
 
+/// Treats `data` as raw code for `arch`, loaded at `base`.
+///
+/// The whole file becomes one readable, writable, and executable region and
+/// one code section. The entry point is the first byte.
+pub fn load_raw(data: &[u8], arch: Arch, base: u64) -> Image {
+    let room = (u64::MAX - base).saturating_add(1);
+    let size = (data.len() as u64).min(room);
+    let data = data[..data.len().min(usize::try_from(size).unwrap_or(usize::MAX))].to_vec();
+    Image {
+        format: Format::Raw,
+        arch,
+        entry: Some(base),
+        base,
+        regions: vec![Region {
+            name: "raw".into(),
+            address: base,
+            size,
+            data,
+            permissions: Permissions {
+                read: true,
+                write: true,
+                execute: true,
+            },
+        }],
+        code_sections: vec![CodeSection {
+            name: "raw".into(),
+            address: base,
+            size,
+        }],
+    }
+}
+
 /// Returns the bytes of `data` in `offset..offset + size`, cut short at the
 /// end of the file. Damaged files often claim more bytes than they have.
 fn file_bytes(data: &[u8], offset: u64, size: u64) -> Vec<u8> {
@@ -243,6 +296,19 @@ mod tests {
             Err(LoadError::UnsupportedFormat(_))
         ));
         assert!(matches!(load(&[]), Err(LoadError::UnsupportedFormat(_))));
+    }
+
+    #[test]
+    fn loads_raw_code() {
+        let image = load_raw(&[0x55, 0xc3], Arch::X86_64, 0x1000);
+        assert_eq!(image.format, Format::Raw);
+        assert_eq!(image.entry, Some(0x1000));
+        assert_eq!(image.code_bytes(&image.code_sections[0]), &[0x55, 0xc3]);
+        assert!(image.regions[0].permissions.execute);
+        // A file that would run past the top of memory is cut short.
+        let image = load_raw(&[1, 2, 3], Arch::X86, u64::MAX - 1);
+        assert_eq!(image.regions[0].data, vec![1, 2]);
+        assert!(image.region_containing(u64::MAX).is_some());
     }
 
     #[test]
