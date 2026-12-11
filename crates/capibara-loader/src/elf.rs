@@ -3,7 +3,9 @@
 use object::elf;
 use object::read::elf::{FileHeader, ProgramHeader, SectionHeader};
 
-use crate::{Arch, CodeSection, Format, Image, LoadError, Permissions, Region, file_bytes};
+use crate::{
+    Arch, CodeSection, Format, Image, LoadError, Permissions, Region, clamp_size, file_bytes,
+};
 
 pub(crate) fn load<Elf>(data: &[u8]) -> Result<Image, LoadError>
 where
@@ -168,28 +170,4 @@ where
         });
     }
     regions
-}
-
-/// Returns the size of a region, cut short so that it ends at the top of the
-/// address space. Returns `None` for empty regions.
-fn clamp_size(address: u64, size: u64) -> Option<u64> {
-    if size == 0 {
-        return None;
-    }
-    let room = u64::MAX - address;
-    Some(size.min(room.saturating_add(1)).max(1))
-}
-
-#[cfg(test)]
-mod tests {
-    use super::clamp_size;
-
-    #[test]
-    fn clamp_size_stops_at_the_top_of_memory() {
-        assert_eq!(clamp_size(0x1000, 0), None);
-        assert_eq!(clamp_size(0x1000, 0x10), Some(0x10));
-        assert_eq!(clamp_size(u64::MAX, 0x10), Some(1));
-        assert_eq!(clamp_size(u64::MAX - 1, u64::MAX), Some(2));
-        assert_eq!(clamp_size(0, u64::MAX), Some(u64::MAX));
-    }
 }

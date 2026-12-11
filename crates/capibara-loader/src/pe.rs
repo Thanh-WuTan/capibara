@@ -9,7 +9,9 @@ use object::LittleEndian as LE;
 use object::pe;
 use object::read::pe::{ImageNtHeaders, ImageOptionalHeader};
 
-use crate::{Arch, CodeSection, Format, Image, LoadError, Permissions, Region, file_bytes};
+use crate::{
+    Arch, CodeSection, Format, Image, LoadError, Permissions, Region, clamp_size, file_bytes,
+};
 
 /// Windows rounds raw data offsets down to this size.
 const SECTOR_SIZE: u32 = 0x200;
@@ -34,11 +36,11 @@ pub(crate) fn load<Pe: ImageNtHeaders>(data: &[u8]) -> Result<Image, LoadError> 
 
     let mut regions = Vec::new();
     let headers_size = u64::from(optional.size_of_headers());
-    if headers_size > 0 {
+    if let Some(size) = clamp_size(image_base, align_up(headers_size, section_alignment)) {
         regions.push(Region {
             name: "headers".into(),
             address: image_base,
-            size: align_up(headers_size, section_alignment),
+            size,
             data: file_bytes(data, 0, headers_size),
             permissions: Permissions {
                 read: true,
@@ -71,7 +73,12 @@ pub(crate) fn load<Pe: ImageNtHeaders>(data: &[u8]) -> Result<Image, LoadError> 
             u64::from(raw_offset),
             u64::from(raw_size.min(virtual_size)),
         );
-        let size = align_up(u64::from(virtual_size), section_alignment).min(u64::MAX - address);
+        let Some(size) = clamp_size(
+            address,
+            align_up(u64::from(virtual_size), section_alignment),
+        ) else {
+            continue;
+        };
         let characteristics = section.characteristics.get(LE);
         let permissions = Permissions {
             read: characteristics.contains(pe::IMAGE_SCN_MEM_READ),
