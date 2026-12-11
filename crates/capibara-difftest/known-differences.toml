@@ -238,11 +238,27 @@ AVX512_4VNNIW and AVX512_4FMAPS, which only Xeon Phi processors had.
 Sleigh's specification doesn't have them."""
 
 [[difference]]
-classes = ["*:length:vgetmantsd@evex"]
+classes = ["*:length:vgetmantsd@evex", "*:length:vrndscaless@evex"]
 reason = """
-Sleigh bug that changes the length. With suppressed exceptions ({sae}),
-Sleigh's VGETMANTSD reads no immediate byte, so the instruction is one byte
-too short."""
+Sleigh bug that changes the length. Sleigh's VGETMANTSD with suppressed
+exceptions ({sae}) and its register form of VRNDSCALESS read no immediate
+byte, so the instruction is one byte too short and the instructions after
+it are decoded from the wrong offset. Compilers emit VRNDSCALESS for
+rounding with AVX-512."""
+
+[[difference]]
+classes = ["*:operands:v*gather*@evex"]
+reason = """
+Sleigh bug that changes semantics. Sleigh's AVX-512 gather instructions,
+such as VGATHERDPS and VPGATHERDQ, use the general-purpose register that the
+index field names instead of the vector register, and their p-code loads
+one element from that single address."""
+
+[[difference]]
+classes = ["*:sleigh_rejects:vpclmul*@vex"]
+reason = """
+VEX-encoded VPCLMULQDQ with 256-bit vectors, from the VPCLMULQDQ
+extension. Sleigh rejects it."""
 
 [[difference]]
 classes = ["*:mnemonic:cmp*xadd/cmp*xadd@vex"]
@@ -297,6 +313,27 @@ reason = """
 Sleigh bug that changes the length. Sleigh's GF2P8MULB and VGF2P8MULB read
 an immediate byte that the instructions don't have, so Sleigh's instruction
 is one byte too long and the instructions after it lose alignment."""
+
+[[difference]]
+classes = [
+  "*:operands:vpbroadcastb@evex",
+  "*:operands:vpbroadcastw@evex",
+  "*:operands:vpbroadcastd@evex",
+  "*:operands:vpbroadcastq@evex",
+]
+reason = """
+Sleigh bug that loses data flow. For the EVEX forms of VPBROADCASTB, W, D,
+and Q whose source is a general-purpose register, Sleigh's p-code calls a
+user operation with no inputs, so the value from the register doesn't
+reach the result. Sleigh also doesn't show the register. AVX-512 code in
+system libraries uses these forms."""
+
+[[difference]]
+classes = ["*:mnemonic:vpcmpneq*/vpcmpeq*@evex"]
+reason = """
+Sleigh's name table for the EVEX VPCMP instructions maps predicate 4, not
+equal, to the name for predicate 0, so VPCMPNEQD shows as VPCMPEQD. The
+p-code passes the right predicate, so only the name is wrong."""
 
 [[difference]]
 classes = ["*:operands:invpcid"]
@@ -577,6 +614,14 @@ reason = """
 REX.W forms that Sleigh names without the Q suffix. Their p-code uses the
 64-bit operand size where it matters; for example, CMPSQ compares 8
 bytes."""
+
+[[difference]]
+classes = ["*:mnemonic:*pclmul*/*pclmulqdq*"]
+reason = """
+PCLMULQDQ and VPCLMULQDQ, which iced-x86 names with a pseudo-op that
+encodes the immediate, such as VPCLMULLQLQDQ, where Sleigh shows the plain
+name and the immediate for some forms. Both decode the same
+instruction."""
 
 [[difference]]
 classes = ["*:mnemonic:fnsetpm/fsetpm"]
