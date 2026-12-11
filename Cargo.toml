@@ -11,6 +11,7 @@ publish = false
 
 [workspace.dependencies]
 capibara-disasm = { path = "crates/capibara-disasm" }
+capibara-engine = { path = "crates/capibara-engine" }
 capibara-facts = { path = "crates/capibara-facts" }
 capibara-ir = { path = "crates/capibara-ir" }
 capibara-loader = { path = "crates/capibara-loader" }
@@ -25,6 +26,7 @@ gimli = { version = "0.34", default-features = false, features = ["read", "std"]
 iced-x86 = { version = "1.22", default-features = false, features = ["std", "decoder", "intel", "instr_info"] }
 libz-sys = { version = "1.1.33", default-features = false, features = ["static"] }
 object = { version = "0.41", default-features = false, features = ["read_core", "elf", "pe", "std"] }
+regex = "1.13"
 roxmltree = "0.21"
 serde = { version = "1.0.228", features = ["derive"] }
 serde_json = "1.0.145"

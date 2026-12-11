@@ -1,0 +1,15 @@
+[package]
+name = "capibara-engine"
+description = "Evaluates Capibara's Datalog rules over facts."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[dependencies]
+regex.workspace = true
+thiserror.workspace = true
+
+[lints]
+workspace = true
