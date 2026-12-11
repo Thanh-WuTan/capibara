@@ -494,6 +494,24 @@ fn instruction_facts(
                             "operand_offset",
                             vec![site.into(), u64::from(operand).into(), displacement.into()],
                         );
+                        // lea computes base + displacement, so a displacement
+                        // that isn't an address is also a number, as capa
+                        // treats it.
+                        if decoded.mnemonic() == Mnemonic::Lea
+                            && operand == 1
+                            && image.region_containing(displacement).is_none()
+                        {
+                            let size = decoded.op0_register().size();
+                            let value = if size == 8 {
+                                displacement
+                            } else {
+                                displacement & ((1u64 << (8 * size)) - 1)
+                            };
+                            facts.add(
+                                "operand_number",
+                                vec![site.into(), 1u64.into(), value.into()],
+                            );
+                        }
                     }
                 }
                 _ => {
@@ -508,6 +526,15 @@ fn instruction_facts(
                             "operand_number",
                             vec![site.into(), u64::from(operand).into(), value.into()],
                         );
+                        // Adding a small constant to a register often steps a
+                        // pointer to a field, so it's also an offset, as capa
+                        // treats it.
+                        if decoded.mnemonic() == Mnemonic::Add && (1..0x10000).contains(&value) {
+                            facts.add(
+                                "operand_offset",
+                                vec![site.into(), u64::from(operand).into(), value.into()],
+                            );
+                        }
                     }
                 }
             }
