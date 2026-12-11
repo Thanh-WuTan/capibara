@@ -1,0 +1,35 @@
+[workspace]
+resolver = "3"
+members = ["crates/capibara-ir"]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.97"
+repository = "https://github.com/namberino/capibara"
+publish = false
+
+[workspace.dependencies]
+capibara-ir = { path = "crates/capibara-ir" }
+capibara-loader = { path = "crates/capibara-loader" }
+capibara-sleigh = { path = "crates/capibara-sleigh" }
+
+anyhow = "1.0.100"
+clap = { version = "4.6", features = ["derive"] }
+cxx = "1.0.206"
+cxx-build = "1.0.206"
+iced-x86 = { version = "1.22", default-features = false, features = ["std", "decoder", "intel", "instr_info"] }
+libz-sys = { version = "1.1.33", default-features = false, features = ["static"] }
+object = { version = "0.41", default-features = false, features = ["read_core", "elf", "pe", "std"] }
+roxmltree = "0.21"
+serde = { version = "1.0.228", features = ["derive"] }
+serde_json = "1.0.145"
+thiserror = "2.0.17"
+
+[workspace.lints.rust]
+unsafe_code = "deny"
+missing_docs = "warn"
+unreachable_pub = "warn"
+
+[workspace.lints.clippy]
+all = { level = "warn", priority = -1 }
