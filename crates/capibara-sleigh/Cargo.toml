@@ -1,0 +1,25 @@
+[package]
+name = "capibara-sleigh"
+description = "A bridge to Ghidra's C++ Sleigh library, with embedded processor specifications."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[dependencies]
+capibara-ir.workspace = true
+cxx.workspace = true
+libz-sys.workspace = true
+thiserror.workspace = true
+
+[build-dependencies]
+cc = "1"
+cxx-build.workspace = true
+roxmltree.workspace = true
+
+[dev-dependencies]
+iced-x86.workspace = true
+
+[lints]
+workspace = true
