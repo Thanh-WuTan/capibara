@@ -29,6 +29,12 @@ readonly GHIDRA_PATHS=(
   "licenses/Apache_License_2.0.txt"
   "Ghidra/application.properties"
   "Ghidra/Features/Decompiler/src/decompile/cpp"
+  # Platform data: functions that never return and Linux system call numbers.
+  "Ghidra/Features/Base/certification.manifest"
+  "Ghidra/Features/Base/data/ElfFunctionsThatDoNotReturn"
+  "Ghidra/Features/Base/data/PEFunctionsThatDoNotReturn"
+  "Ghidra/Features/Base/data/x64_linux_syscall_numbers"
+  "Ghidra/Features/Base/data/x86_linux_syscall_numbers"
 )
 
 # Paths in the lifting-bits/sleigh repository that Capibara doesn't need.
