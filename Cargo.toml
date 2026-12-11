@@ -1,6 +1,6 @@
 [workspace]
 resolver = "3"
-members = ["crates/capibara-ir", "crates/capibara-loader", "crates/capibara-sleigh"]
+members = ["crates/capibara-cli", "crates/capibara-ir", "crates/capibara-loader", "crates/capibara-sleigh"]
 
 [workspace.package]
 version = "0.1.0"
