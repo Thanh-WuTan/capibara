@@ -183,6 +183,8 @@ Capibara is a Rust workspace. Each component is a crate.
 | `capibara-cli` | Provides the `capibara` command. |
 | `capibara-difftest` | Compares Sleigh's decoding with the `iced-x86` decoder. A development tool, not part of the `capibara` command. |
 
+Milestones M0 and M1 built every crate except `capibara-interp` and `capibara-normalize`, which arrive with M2 and M3.
+
 The repository has the following layout:
 
 ```
@@ -194,6 +196,7 @@ capibara/
     sleigh/          lifting-bits/sleigh at a pinned commit
     ghidra/          Ghidra decompiler sources at a pinned release
   schema/            fact schema and report schema
+  examples/          example rule packs
   testdata/          sources and built files of the test corpus
   fuzz/              fuzz targets
   scripts/           scripts to vendor sources, build the corpus, and fuzz
@@ -292,6 +295,8 @@ The first release uses recursive descent:
 
 The instruction graph is keyed by address, so overlapping instructions at different offsets can coexist. A later release can move this work into Datalog, following the approach of the `ddisasm` disassembler. That would let the same engine run both code recovery and rules.
 
+[core-pipeline.md](core-pipeline.md) describes the code recovery that M1 built and compares it with Ghidra and with symbols.
+
 ### Library functions
 
 Statically linked library code, such as the C runtime, can make up most of a file. Rules that match inside library code produce noise, and analyzing that code uses budget. Capibara identifies library functions in two ways:
@@ -310,7 +315,7 @@ Several analyses need data about the operating system and its libraries:
 - **Functions that never return,** for code recovery.
 - **Export name lists** for common Windows and Linux system libraries, for API hash resolution.
 
-Capibara ships this data as versioned data files, not as code. The source of the prototype data is an open question.
+Capibara ships this data as versioned data files, not as code. M1 ships the calling conventions, read from Ghidra's compiler specifications, and Ghidra's lists of functions that never return. The source of the prototype data is an open question.
 
 ### Intermediate representation
 
@@ -361,9 +366,9 @@ The fact schema is the contract between Capibara and the rules. Rules depend onl
 
 The schema follows semantic versioning. Adding a predicate is a minor version change. Changing the meaning or the arguments of a predicate is a major version change. Each rule pack declares the schema versions it supports. The schema stays at version 0 while the design settles, and version 1.0 is published in milestone M5.
 
-Every fact carries a source tag that names the stage or pass that produced it. Rules can restrict a match to facts from a given source, and the metrics use the tags to compare the program before and after normalization.
+From milestone M3, every fact carries a source tag that names the stage or pass that produced it. Rules can restrict a match to facts from a given source, and the metrics use the tags to compare the program before and after normalization.
 
-The following table shows a first draft of the extracted predicates. Argument positions start at zero. Library names are stored in lowercase.
+The following table shows a first draft of the extracted predicates. Argument positions start at zero. Library names are stored in lowercase. Schema 0.1, which M1 defines in `schema/facts.toml`, has the predicates that don't need data flow, with more detail than this draft. The predicates for data flow, reachability, library functions, and the formal metrics arrive with the milestones that compute them.
 
 | Predicate | Meaning |
 |---|---|
@@ -469,13 +474,13 @@ The engine must meet the following requirements:
 - It records derivations so that it can explain matches.
 - It respects work budgets.
 
-Two existing Rust engines are candidates: Nemo, from TU Dresden, and Scallop. Scallop can record the most likely derivations of each fact, which suits explanations. Milestone M1 benchmarks both on fact databases from real samples. If neither meets the requirements, Capibara implements its own engine. The rest of the system depends only on an `Engine` trait.
+M1 considered two existing Rust engines: Nemo, from TU Dresden, and Scallop. Both need the nightly Rust toolchain, and neither is published on crates.io as a library, so neither can be a dependency of a stable release. Capibara therefore has its own engine, which meets these requirements. Its budget counts join steps and charges extra for each derived fact, so that it bounds memory as well as time, and it evaluates only the clauses that some rule needs. [core-pipeline.md](core-pipeline.md) reports its performance.
 
 Engines that compile rules into Rust or C++ at build time, such as `ascent`, `crepe`, or Souffle in compiled mode, don't meet the requirement to load rules at run time.
 
 #### Importing capa rules
 
-The `capibara pack import-capa` command translates capa rules into Capibara rules. It translates features such as API names, strings, numbers, and characteristics, and maps capa scopes to Capibara scopes. It lists every rule it can't translate, with the reason. The translated pack keeps the capa license notice and attribution.
+The `capibara pack import-capa` command translates capa rules into Capibara rules. It translates features such as API names, strings, numbers, and characteristics, and maps capa scopes to Capibara scopes. It lists every rule it can't translate, with the reason. The translated pack keeps the capa license notice and attribution. Library rules, which capa marks with `lib: true`, stay out of reports, as in capa.
 
 ### Rule packs
 
@@ -531,7 +536,7 @@ expect = ["example_net.host.process.download_and_execute"]
 expect_not = ["example_net.host.process.inject"]
 ```
 
-Snapshots have two benefits. Rule authors can share tests without sharing live malware, and pack tests run in seconds. The `sha256` field lets people who have the original sample regenerate the snapshot after a schema change.
+A snapshot is text: one fact per line in the syntax of the rule language, with metadata such as the schema version and the sample's hash in comments. Snapshots have two benefits. Rule authors can share tests without sharing live malware, and pack tests run in seconds. The `sha256` field lets people who have the original sample regenerate the snapshot after a schema change.
 
 ### Plugins
 
@@ -579,7 +584,7 @@ These metrics are well known and inexpensive. Capibara reports them as a baselin
 - Cyclomatic complexity per function.
 - Share of indirect jumps and calls.
 - Number of imports relative to code size.
-- Flattening score: the share of basic blocks whose immediate dominator is a single dispatcher block that they all jump back to.
+- Flattening score: for each loop, the share of its blocks that jump back to the loop header, directly or through a block that only jumps to the header. A dispatcher loop from control-flow flattening scores close to 1.
 - Number of overlapping instructions and decoder disagreements.
 
 #### Hidden feature ratio
@@ -814,6 +819,8 @@ Exit criteria:
 
 ### M1: Core pipeline and rules
 
+Status: complete except for the comparison with capa, which needs the capa test files, and the function prototypes. [core-pipeline.md](core-pipeline.md) reports the results.
+
 Deliverables:
 
 - Full PE and ELF loader with entry points, imports, exports, signs of packing, and .NET detection.
@@ -920,13 +927,10 @@ Exit criteria:
 
 ## Open questions
 
-- Which evaluation engine meets the requirements: Nemo, Scallop, or a new engine?
-- M0 uses the low-level header parsers of the `object` crate with Capibara's own mapping rules, which follow the operating system loaders. Does that tolerate enough malformed headers, or does M1 need its own parser?
 - Should Capibara patch the vendored x86 specification for the bugs that M0 found, or only report them upstream and work around them?
 - Where should the function prototype data come from?
 - What format should library function signatures use?
-- Which file format should fact snapshots use?
-- Should some expensive predicates be computed on demand while rules run, instead of in advance?
+- How should derived predicates such as `within` be evaluated? Bottom-up evaluation computes them for every function, which exhausts the budget on large files. Goal-directed evaluation, such as the magic sets transformation, or computing them on demand while rules run, would avoid that.
 - Which API functions does the operating system model need for the first release?
 - Which project license should Capibara use?
 - How should Capibara use GMP, which Bitwuzla and ApproxMC need, given its license?

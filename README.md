@@ -6,16 +6,20 @@ The design is in [docs/design.md](docs/design.md).
 
 ## Status
 
-Capibara is in early development. Milestone M0, the Sleigh bridge, is complete:
+Capibara is in early development. Two milestones are complete.
 
-- Ghidra's C++ Sleigh library, built from vendored sources without network access.
-- Embedded x86 and x86-64 specifications.
-- A minimal loader for PE and ELF files and for raw code.
-- The `capibara lift` command.
-- A differential test against the iced-x86 decoder, with every disagreement explained.
-- Fuzz targets for the loader and the bridge.
+Milestone M0 built the Sleigh bridge: Ghidra's C++ Sleigh library, built from vendored sources without network access, with embedded x86 and x86-64 specifications and a differential test against the iced-x86 decoder. [docs/sleigh-bridge.md](docs/sleigh-bridge.md) reports what it built and measured.
 
-[docs/sleigh-bridge.md](docs/sleigh-bridge.md) reports what M0 built and measured. Capability rules arrive in milestone M1.
+Milestone M1 built the core pipeline:
+
+- A PE and ELF loader that reads imports, exports, relocations, entry points, exception data, and signs of packing.
+- Code recovery with jump tables and exception data, SSA form, and loops.
+- Fact schema 0.1, fact extraction, and fact snapshots.
+- The rule language, its checker and compiler, and a Datalog engine.
+- Rule packs with a lock file, tests against snapshots, and import of capa rules.
+- JSON and text reports with the classical obfuscation metrics.
+
+[docs/core-pipeline.md](docs/core-pipeline.md) reports what M1 built and measured. The comparison with capa on its test files is still to come. Data flow, verdicts backed by execution witnesses, and deobfuscation arrive in later milestones.
 
 ## Building
 
@@ -33,6 +37,48 @@ cargo build --release
 ```
 
 The first build compiles the Sleigh library and the processor specifications, which takes about half a minute. The build doesn't download anything after Cargo fetches the Rust crates.
+
+## Analyzing a file
+
+`capibara analyze` finds the capabilities of a file with the rules of the installed rule packs and of `--pack` directories, and measures its obfuscation:
+
+```sh
+capibara analyze --pack examples/packs/starter testdata/bin/features-pe-x86_64.exe
+```
+
+```
+capabilities (6)
+  query the processor with CPUID
+    starter.anti_analysis.cpuid [instruction] T1497.001
+    at 0x140001635 in 0x140001630
+  ...
+```
+
+With `--json`, it writes the report as JSON, for scripts and agents. The same file, rules, and version always give the same report.
+
+`capibara extract file -o file.cfacts` writes the facts that rules match against to a snapshot.
+
+## Rule packs
+
+A rule pack is a directory, usually a Git repository, with rules and tests. [examples/packs/starter](examples/packs/starter) is a small example.
+
+```sh
+capibara pack add https://example.com/rules.git@^1.0   # install a pack and its dependencies
+capibara pack list                                      # list the installed packs
+capibara pack update                                    # update within version requirements
+capibara pack lint examples/packs/starter               # check a pack's rules
+capibara pack test examples/packs/starter               # run a pack's tests
+```
+
+To use capa's rules, translate them into a pack and install it:
+
+```sh
+git clone https://github.com/mandiant/capa-rules
+capibara pack import-capa capa-rules capa-pack
+capibara pack add capa-pack
+```
+
+The import lists the rules it can't translate, such as rules for .NET or for dynamic analysis, with the reason.
 
 ## Lifting code
 
@@ -74,17 +120,28 @@ To fuzz, with the nightly toolchain and Clang installed:
 ```sh
 scripts/fuzz.sh lift 600
 scripts/fuzz.sh load 300
+scripts/fuzz.sh recover 600 -timeout=10
 ```
 
 ## Repository layout
 
 | Path | Contents |
 |---|---|
-| `crates/capibara-ir` | P-code operations, address spaces, and the `Lifter` trait. |
+| `crates/capibara-ir` | P-code, control-flow graphs, dominators, loops, and SSA form. |
 | `crates/capibara-sleigh` | The bridge to Ghidra's Sleigh library. |
 | `crates/capibara-loader` | The PE and ELF loader. |
+| `crates/capibara-platform` | Calling conventions and other platform data. |
+| `crates/capibara-disasm` | Code recovery. |
+| `crates/capibara-facts` | The fact schema, fact extraction, and snapshots. |
+| `crates/capibara-rules` | The rule language, rule packs, and capa import. |
+| `crates/capibara-engine` | The Datalog engine. |
+| `crates/capibara-metrics` | The classical obfuscation metrics. |
+| `crates/capibara-report` | The report and its JSON and text forms. |
 | `crates/capibara-cli` | The `capibara` command. |
 | `crates/capibara-difftest` | The differential test against iced-x86. |
+| `schema/` | The fact schema and its derived predicates. |
+| `data/` | Platform data files. |
+| `examples/` | Example rule packs. |
 | `fuzz/` | Fuzz targets. |
 | `testdata/` | The sources and built files of the test corpus. |
 | `third_party/` | Vendored `lifting-bits/sleigh` and Ghidra sources. |
