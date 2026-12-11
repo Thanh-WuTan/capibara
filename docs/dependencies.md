@@ -28,6 +28,8 @@ These are the crates that Capibara's own crates name directly. Star counts are a
 | `libz-sys` | zlib, which Sleigh uses to read compressed specifications | MIT or Apache 2.0 | The Rust project | An official Rust project crate, used by most Rust programs that need zlib. About 130 stars. |
 | `roxmltree` | Reading Ghidra's language and processor files at build time | MIT or Apache 2.0 | RazrFalcon, the author of resvg | About 535 stars. Used only by the build script. |
 | `object` | Parsing PE and ELF files | MIT or Apache 2.0 | The gimli-rs project | About 730 stars. Widely used for reading object files in Rust. |
+| `gimli` | Reading function starts from the `.eh_frame` unwind data of ELF files | MIT or Apache 2.0 | The gimli-rs project | About 1,000 stars. The DWARF parser that the Rust standard library uses to print backtraces, by the maintainers of `object`. Only its reading support is enabled. |
+| `sha2` | SHA-256 hashes of samples | MIT or Apache 2.0 | The RustCrypto project | About 2,500 stars for the RustCrypto hashes repository, and 1.4 billion downloads. The standard pure-Rust SHA-2 implementation. |
 | `iced-x86` | Reference decoder for the differential tests | MIT | The icedland project | About 3,500 stars. A mature x86 decoder with bindings for several languages. Used only in tests and in `capibara-difftest`. |
 | `toml` | Reading `known-differences.toml` | MIT or Apache 2.0 | The toml-rs project | About 800 stars. The crate that Cargo itself uses. |
 | `clap` | Command-line parsing | MIT or Apache 2.0 | The clap-rs project | The most widely used command-line parser for Rust. |
@@ -35,7 +37,7 @@ These are the crates that Capibara's own crates name directly. Star counts are a
 | `thiserror`, `anyhow` | Error types | MIT or Apache 2.0 | David Tolnay | Standard error-handling crates. |
 | `libfuzzer-sys` | Fuzz targets in `fuzz/` | MIT or Apache 2.0, and NCSA for libFuzzer | The rust-fuzz project | About 200 to 250 stars. The standard libFuzzer binding, which `cargo-fuzz` uses. Not part of the main build. |
 
-In total, the workspace depends on 61 third-party crates, counting every platform and test dependency. All of them are under MIT, Apache 2.0, Unlicense, zlib, or Unicode 3.0 terms, alone or as alternatives.
+In total, the workspace depends on 73 third-party crates, counting every platform and test dependency. All of them are under MIT, Apache 2.0, Unlicense, zlib, or Unicode 3.0 terms, alone or as alternatives.
 
 ## Libraries planned for later milestones
 
