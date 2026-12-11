@@ -639,6 +639,18 @@ fn api_names(symbol: &str) -> Vec<String> {
     names
 }
 
+/// Returns the library and symbol that a capa `api` feature matches. capa
+/// ignores the library of an API name, as in kernel32.CreateFile, except
+/// for ordinals, as in ws2_32.#1, so the library is kept only for those.
+fn split_api_feature(name: &str) -> (Option<String>, String) {
+    let (library, symbol) = split_api(name);
+    if symbol.starts_with('#') || name.matches('.').count() != 1 {
+        (library, symbol)
+    } else {
+        (None, symbol)
+    }
+}
+
 /// Splits a capa API or import name into its library and symbol.
 fn split_api(name: &str) -> (Option<String>, String) {
     match name.split_once('.') {
@@ -918,7 +930,7 @@ impl Translator<'_> {
                 if name.contains("::") {
                     return Some(self.never(format!("api {name} is a .NET method")));
                 }
-                let (library, symbol) = split_api(name);
+                let (library, symbol) = split_api_feature(name);
                 let mut parts = Vec::new();
                 for symbol in api_names(&symbol) {
                     match &library {
