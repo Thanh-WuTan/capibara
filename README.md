@@ -124,6 +124,8 @@ scripts/fuzz.sh load 300
 scripts/fuzz.sh recover 600 -timeout=10
 ```
 
+To compare Capibara's matches with capa's, run `capa -j` and `capibara analyze --json` with the same rules on the same files, write each report to a file named after the input in one directory per tool, and pass both directories to `scripts/compare-capa.py`. [docs/core-pipeline.md](docs/core-pipeline.md#comparison-with-capa) describes the setup that M1 used.
+
 ## Repository layout
 
 | Path | Contents |
@@ -146,7 +148,7 @@ scripts/fuzz.sh recover 600 -timeout=10
 | `fuzz/` | Fuzz targets. |
 | `testdata/` | The sources and built files of the test corpus. |
 | `third_party/` | Vendored `lifting-bits/sleigh` and Ghidra sources. |
-| `scripts/` | Scripts to vendor sources, build the corpus, and fuzz. |
+| `scripts/` | Scripts to vendor sources, build the corpus, fuzz, generate the function prototypes, export Ghidra's analysis for comparison, and compare matches with capa. |
 | `docs/` | The design document and other documentation. |
 
 ## License

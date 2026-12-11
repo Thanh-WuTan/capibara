@@ -199,7 +199,8 @@ capibara/
   examples/          example rule packs
   testdata/          sources and built files of the test corpus
   fuzz/              fuzz targets
-  scripts/           scripts to vendor sources, build the corpus, and fuzz
+  scripts/           scripts to vendor sources, build the corpus, fuzz, generate
+                     platform data, export Ghidra's analysis, and compare with capa
   docs/              design and user documentation
 ```
 

@@ -148,13 +148,13 @@ With the 957 rules translated from capa's repository, a full analysis of these f
 
 | File | Instructions | Total time | Peak memory | Share of the budget | Capabilities |
 |---|---|---|---|---|---|
-| A test program, x86-64 PE | 512 | 0.35 seconds | 91 MB | 0.01% | 7 |
-| `_socket.pyd`, x86-64 PE | 7,313 | 0.51 seconds | 95 MB | 0.2% | 16 |
-| `gzip`, x86-64 ELF | 12,430 | 0.53 seconds | 105 MB | 0.8% | 11 |
-| `curl`, x86-64 ELF | 27,965 | 0.79 seconds | 149 MB | 1.6% | 13 |
-| `python313.dll`, x86-64 PE | 729,123 | 17 seconds | 2.0 GB | 21% | 75 |
-| `python313.dll`, x86 PE | 970,917 | 25 seconds | 2.8 GB | 30% | 70 |
-| python3, x86-64 ELF | 912,327 | 23 seconds | 2.8 GB | 57% | 49 |
+| A test program, x86-64 PE | 512 | 0.35 seconds | 96 MB | 0.02% | 7 |
+| `_socket.pyd`, x86-64 PE | 7,313 | 0.51 seconds | 103 MB | 0.2% | 17 |
+| `gzip`, x86-64 ELF | 12,430 | 0.52 seconds | 102 MB | 0.8% | 12 |
+| `curl`, x86-64 ELF | 27,965 | 0.80 seconds | 146 MB | 1.6% | 17 |
+| `python313.dll`, x86-64 PE | 729,123 | 17 seconds | 2.0 GB | 22% | 76 |
+| `python313.dll`, x86 PE | 970,917 | 25 seconds | 2.8 GB | 31% | 70 |
+| python3, x86-64 ELF | 912,327 | 23 seconds | 2.8 GB | 58% | 54 |
 
 For the 32-bit `python313.dll`, loading the 4.3 million facts into the engine takes about 2 seconds and evaluating the rules about 11 seconds; recovery and extraction take the rest. The share of the budget for python3 is high enough that larger files may run out, so the engine needs profiling. The `profile` example in `capibara-rules` lists the rules that cost the most on a snapshot.
 
