@@ -690,6 +690,13 @@ fn op_folded(opcode: Opcode, inputs: Vec<Rc<Expr>>, size: u8) -> Rc<Expr> {
     if opcode == Opcode::Copy && inputs.len() == 1 {
         return inputs[0].clone();
     }
+    // The idioms that clear a register: x ^ x and x - x.
+    if matches!(opcode, Opcode::IntXor | Opcode::IntSub)
+        && inputs.len() == 2
+        && inputs[0] == inputs[1]
+    {
+        return Rc::new(Expr::Const(0, size));
+    }
     Rc::new(Expr::Op(opcode, inputs, size))
 }
 

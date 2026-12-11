@@ -283,16 +283,19 @@ impl Function {
         find_loops(&graph, &Dominators::new(&graph))
     }
 
-    /// Returns the cyclomatic complexity: edges minus blocks plus two, over
-    /// the blocks that the entry reaches.
+    /// Returns the cyclomatic complexity: one more than the number of
+    /// decisions, where a block with n successors makes n - 1 decisions,
+    /// over the blocks that the entry reaches. This equals edges minus
+    /// blocks plus two for a function with a single exit, and stays right
+    /// for functions that leave from several blocks.
     pub fn cyclomatic_complexity(&self) -> usize {
         let (graph, _) = self.graph();
-        let reachable = graph.reverse_postorder();
-        let edges: usize = reachable
+        let decisions: usize = graph
+            .reverse_postorder()
             .iter()
-            .map(|&block| graph.successors(block).len())
+            .map(|&block| graph.successors(block).len().saturating_sub(1))
             .sum();
-        (edges + 2).saturating_sub(reachable.len())
+        decisions + 1
     }
 }
 

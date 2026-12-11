@@ -8,6 +8,7 @@ publish = false
 cargo-fuzz = true
 
 [dependencies]
+capibara-disasm = { path = "../crates/capibara-disasm" }
 capibara-ir = { path = "../crates/capibara-ir" }
 capibara-loader = { path = "../crates/capibara-loader" }
 capibara-sleigh = { path = "../crates/capibara-sleigh" }
@@ -28,6 +29,13 @@ bench = false
 [[bin]]
 name = "load"
 path = "fuzz_targets/load.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "recover"
+path = "fuzz_targets/recover.rs"
 test = false
 doc = false
 bench = false
