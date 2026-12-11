@@ -100,7 +100,7 @@ struct Recovery<'a> {
     landing_pads: Vec<capibara_loader::LandingPad>,
     /// Resolved indirect jumps and calls, by address and the path that the
     /// value analysis followed. Later rounds usually see the same paths.
-    resolutions: HashMap<(u64, Vec<u64>), Resolution>,
+    resolutions: HashMap<(u64, u64, Vec<u64>), Resolution>,
     drafts: BTreeMap<u64, Draft>,
     sources: BTreeMap<u64, BTreeSet<FunctionSource>>,
     rounds: usize,
@@ -917,11 +917,15 @@ impl<'a> Recovery<'a> {
     /// round when the path is the same.
     fn resolve(&mut self, address: u64, draft: &Draft, call: bool) -> Resolution {
         let path = self.path_to(address, draft);
-        let key = (address, path);
+        // The analysis depends on the function as well as the path, since
+        // it substitutes registers that hold a constant on every path into
+        // the function's code. Functions can share code, so the key holds
+        // the function's entry.
+        let key = (draft.entry, address, path);
         if let Some(resolution) = self.resolutions.get(&key) {
             return resolution.clone();
         }
-        let resolution = self.analyze(draft, &key.1, address, call);
+        let resolution = self.analyze(draft, &key.2, address, call);
         self.resolutions.insert(key, resolution.clone());
         resolution
     }
