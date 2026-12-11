@@ -9,10 +9,10 @@ This document describes the pipeline that milestone M1 built, from loading a fil
 - Fact schema 0.1 has 40 predicates and two derived predicates. Fact snapshots are text in the syntax of the rule language.
 - Capibara has its own Datalog engine. The candidates, Nemo and Scallop, need the nightly Rust toolchain and aren't published as libraries on crates.io.
 - Rule packs install from Git repositories or directories, with a lock file, and their tests run against fact snapshots. A pack can be added and tested without rebuilding Capibara.
-- `capibara pack import-capa` translates capa rules into a pack, and lists every rule it can't translate with the reason.
+- `capibara pack import-capa` translates capa rules into a pack, and lists every rule it can't translate with the reason. Of the 1,056 rules in capa's repository, 957 translate and compile without warnings; 94 of the others need .NET features. With them, analyzing the largest files measured, of about a million instructions, takes 17 to 25 seconds.
 - The report includes the classical obfuscation metrics: entropy, cyclomatic complexity, indirection, imports per KiB, anti-disassembly counts, and a flattening score.
 - Fuzzing the loader and code recovery found integer overflows and an expression blowup that took exponential time. Comparing with Ghidra found a cache that leaked results between functions. All are fixed, with regression tests.
-- The comparison with capa on capa's test files, the first exit criterion, hasn't run yet. It needs the capa rules and test files, which this repository doesn't include.
+- The comparison with capa on capa's test files, the first exit criterion, hasn't run. The test files are malware, and M1 doesn't download them.
 
 ## Pipeline
 
@@ -124,14 +124,19 @@ The design planned to choose between Nemo and Scallop by benchmark. Neither can 
 
 Two limits keep evaluation bounded. Every join step costs one step of the budget, and every derived fact costs 200 steps, so the default budget of two billion steps allows ten million derived facts. Only the clauses that some rule needs are evaluated.
 
-To measure the engine at the scale of capa's rule set, 100 copies of 10 translated capa rules, 1,000 rules in all, ran on two large files:
+With the 957 rules translated from capa's repository, a full analysis of these files took:
 
-| File | Instructions | Facts | Join steps | Total time | Peak memory |
+| File | Instructions | Total time | Peak memory | Share of the budget | Capabilities |
 |---|---|---|---|---|---|
-| python3, x86-64 ELF | 912,327 | 3.9 million | 592 million | 41 seconds | 2.0 GB |
-| `python313.dll`, x86 PE | 970,917 | 4.3 million | 507 million | 27 seconds | 2.3 GB |
+| A test program, x86-64 PE | 512 | 0.35 seconds | 91 MB | 0.01% | 7 |
+| `_socket.pyd`, x86-64 PE | 7,313 | 0.51 seconds | 95 MB | 0.2% | 16 |
+| `gzip`, x86-64 ELF | 12,430 | 0.53 seconds | 105 MB | 0.8% | 11 |
+| `curl`, x86-64 ELF | 27,965 | 0.79 seconds | 149 MB | 1.6% | 13 |
+| `python313.dll`, x86-64 PE | 729,123 | 17 seconds | 2.0 GB | 21% | 75 |
+| `python313.dll`, x86 PE | 970,917 | 25 seconds | 2.8 GB | 30% | 70 |
+| python3, x86-64 ELF | 912,327 | 23 seconds | 2.8 GB | 57% | 49 |
 
-The join steps include the cost of derived facts. The same files take 11 and 12 seconds without rules. Without the rule that counts the exclusive-or instructions of every function, the other 900 rules take 33 and 16 seconds. The engine hasn't been profiled yet, and the real capa rules may cost more or less than these copies.
+For the 32-bit `python313.dll`, loading the 4.3 million facts into the engine takes about 2 seconds and evaluating the rules about 11 seconds; recovery and extraction take the rest. The share of the budget for python3 is high enough that larger files may run out, so the engine needs profiling. The `profile` example in `capibara-rules` lists the rules that cost the most on a snapshot.
 
 A rule that uses `within` on python3 reaches the budget after 14 seconds, because bottom-up evaluation computes `within` for every function before the rule can use it. Goal-directed evaluation would compute it only for the functions that the rule asks about.
 
@@ -165,7 +170,15 @@ Packs install into `CAPIBARA_HOME`, or `~/.local/share/capibara` by default. The
 
 Parts of a rule with several alternatives become helper predicates, so clauses stay short. Features that the schema can't express, such as .NET features, COM features, and dynamic features, never hold. Rules that can then never match are skipped, as are rules that capa runs only in dynamic analysis and rules whose regular expressions use features that the `regex` crate doesn't support, such as lookaround. Every skipped rule is listed with the reason in the command's output and in `skipped.txt`. The pack keeps the license file of the rules.
 
-The tests translate hand-written rules in capa's format and run them against snapshots of the test programs.
+The tests translate hand-written rules in capa's format and run them against snapshots of the test programs. Another test translates a checkout of capa's rules when the `CAPA_RULES` environment variable names one.
+
+### Results with capa's rules
+
+Of the 1,056 rules in capa's rule repository, at commit `ffd03fc`, 957 translate and compile without errors or warnings. Of the 99 that don't, 94 need .NET features. The other five need COM features, a dynamic scope, counts of repeated strings, or the match of a function rule inside a basic block, which capa doesn't allow either.
+
+The first import ran out of budget after three minutes on `python313.dll`, because a clause that required several numbers in a function joined every combination of the instructions that held them. capa only asks whether each feature occurs, so each part of a conjunction that has its own variables now becomes a helper predicate of the function or block alone.
+
+On benign files, the matches agree with what the programs do. The test programs match XOR encoding, AES and SHA-256 through the x86 extensions, FNV hashing, memory that can be written and executed, run-time linking, and process termination, and the ELF build matches only the platform-independent ones. Python's `_socket.pyd` matches DNS resolution, Winsock initialization, and sending and receiving data on sockets. Where a match looks wrong, the evidence explains it: `curl` matches "run PowerShell expression" because one alternative of that rule matches any string with the word curl, which capa would report too.
 
 ## Reports
 
@@ -213,14 +226,14 @@ The inputs are regression tests in `crates/capibara-loader/tests/regressions` an
 
 | Criterion | Result |
 |---|---|
-| On the capa test files, with the imported capa rules, Capibara finds at least 90 percent of the matches that capa finds. | Not measured yet. The capa rules and test files aren't part of the repository, and the test files are malware, so they're downloaded only with approval. The importer and the report are ready for the comparison. |
+| On the capa test files, with the imported capa rules, Capibara finds at least 90 percent of the matches that capa finds. | Not measured. The test files are malware, and M1 doesn't download them. capa's rules translate, compile without warnings, and give matches on benign files that agree with what the programs do. |
 | A rule pack can be added and tested without rebuilding Capibara. | Met. With the same `capibara` executable, tests run the starter pack's tests with `capibara pack test`, install it with `capibara pack add`, and analyze a file with the installed pack. |
 
 ## Follow-up work
 
-- Run the comparison with capa on its test files, and fix the differences that it finds.
+- Compare the matches with capa's own on the same files. capa's test files are malware, so a comparison on benign files, with capa run locally, is the safer first step.
 - Decide where function prototypes come from. M1 ships calling conventions and functions that never return, but no prototypes, which M2 needs for argument facts.
 - Evaluate derived predicates such as `within` goal-directed, for example with the magic sets transformation, so that rules that use them finish on large files.
 - Translate COM features of capa rules into the bytes of their GUIDs.
-- Profile the engine on the full capa rule set.
+- Profile the engine with capa's rules, so that large files stay well within the budget.
 - Extend the report with the fields that later milestones add: profiles, separate evidence, and hidden features.

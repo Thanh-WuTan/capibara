@@ -19,7 +19,7 @@ Milestone M1 built the core pipeline:
 - Rule packs with a lock file, tests against snapshots, and import of capa rules.
 - JSON and text reports with the classical obfuscation metrics.
 
-[docs/core-pipeline.md](docs/core-pipeline.md) reports what M1 built and measured. The comparison with capa on its test files is still to come. Data flow, verdicts backed by execution witnesses, and deobfuscation arrive in later milestones.
+[docs/core-pipeline.md](docs/core-pipeline.md) reports what M1 built and measured. capa's rules translate and run; the comparison with capa's own results is still to come. Data flow, verdicts backed by execution witnesses, and deobfuscation arrive in later milestones.
 
 ## Building
 

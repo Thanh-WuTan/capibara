@@ -819,7 +819,7 @@ Exit criteria:
 
 ### M1: Core pipeline and rules
 
-Status: complete except for the comparison with capa, which needs the capa test files, and the function prototypes. [core-pipeline.md](core-pipeline.md) reports the results.
+Status: complete except for the comparison with capa and the function prototypes. capa's test files are malware and aren't downloaded; capa's rules translate and run, and their matches on benign files agree with what the programs do. [core-pipeline.md](core-pipeline.md) reports the results.
 
 Deliverables:
 
