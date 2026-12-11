@@ -49,6 +49,30 @@ impl Expr {
         }
     }
 
+    /// Returns the number of nodes in the expression as a tree, counting a
+    /// shared subexpression once for each use, or `limit + 1` if that is
+    /// more than `limit`. Walks stop early, so this takes at most `limit`
+    /// steps.
+    pub(crate) fn tree_size(&self, limit: usize) -> usize {
+        fn walk(expr: &Expr, budget: &mut usize) -> bool {
+            if *budget == 0 {
+                return false;
+            }
+            *budget -= 1;
+            match expr {
+                Expr::Load(address, _) => walk(address, budget),
+                Expr::Op(_, inputs, _) => inputs.iter().all(|input| walk(input, budget)),
+                _ => true,
+            }
+        }
+        let mut budget = limit;
+        if walk(self, &mut budget) {
+            limit - budget
+        } else {
+            limit + 1
+        }
+    }
+
     /// Returns true if the expression contains an unknown value.
     pub(crate) fn has_unknown(&self) -> bool {
         match self {
@@ -535,6 +559,9 @@ impl<'a> Evaluator<'a> {
         // Loads stay loads: fixed addresses read the file's data when
         // evaluated, and computed addresses can become concrete once an
         // input has a value.
+        if address.tree_size(MAX_TREE_SIZE) >= MAX_TREE_SIZE {
+            return Rc::new(Expr::Unknown);
+        }
         Rc::new(Expr::Load(address, size))
     }
 
@@ -697,8 +724,22 @@ fn op_folded(opcode: Opcode, inputs: Vec<Rc<Expr>>, size: u8) -> Rc<Expr> {
     {
         return Rc::new(Expr::Const(0, size));
     }
+    let mut total = 1;
+    for input in &inputs {
+        total += input.tree_size(MAX_TREE_SIZE);
+        if total > MAX_TREE_SIZE {
+            return Rc::new(Expr::Unknown);
+        }
+    }
     Rc::new(Expr::Op(opcode, inputs, size))
 }
+
+/// The most nodes that an expression may have as a tree. Expressions share
+/// subexpressions, so code such as a run of `add eax, eax` doubles the tree
+/// with each instruction, and every walk over the tree would take
+/// exponential time. Larger expressions become unknown; jump table
+/// addresses take a few dozen nodes.
+const MAX_TREE_SIZE: usize = 128;
 
 /// Returns `count` bytes of `value` starting at byte `start`.
 fn subpiece(value: Rc<Expr>, start: u8, count: u8) -> Rc<Expr> {
@@ -775,6 +816,23 @@ mod tests {
         assert_eq!(apply(Opcode::LzCount, &[1], &[4], 4), Some(31));
         assert_eq!(apply(Opcode::IntLeft, &[1, 40], &[4, 4], 4), Some(0));
         assert_eq!(apply(Opcode::FloatAdd, &[1, 1], &[4, 4], 4), None);
+    }
+
+    #[test]
+    fn bounds_expressions_that_double() {
+        // Each step adds the value to itself, as `add eax, eax` does, which
+        // shares the previous value twice.
+        let mut value = Rc::new(Expr::Input(0, 4));
+        for _ in 0..64 {
+            value = op(Opcode::IntAdd, vec![value.clone(), value], 4);
+        }
+        assert_eq!(*value, Expr::Unknown);
+        let small = op(
+            Opcode::IntAdd,
+            vec![Rc::new(Expr::Input(0, 4)), Rc::new(Expr::Const(1, 4))],
+            4,
+        );
+        assert_eq!(small.tree_size(MAX_TREE_SIZE), 3);
     }
 
     #[test]
