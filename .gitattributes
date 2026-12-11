@@ -1,1 +1,2 @@
 third_party/** linguist-vendored
+testdata/bin/** binary
