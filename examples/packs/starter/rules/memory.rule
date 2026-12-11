@@ -1,0 +1,18 @@
+# Rules about memory.
+
+rule host.memory.allocate_rwx {
+  meta {
+    name = "allocate memory that can be written and executed"
+    scope = function
+    mbc = ["C0007"]
+    description = "Calls VirtualAlloc with PAGE_EXECUTE_READWRITE (0x40), which code that loads or injects other code needs."
+  }
+
+  match(F) :-
+    in_function(Call, F),
+    call_api(Call, Library, Name),
+    iequal(Library, "kernel32.dll"),
+    prefix(Name, "VirtualAlloc"),
+    in_function(Site, F),
+    operand_number(Site, _, 0x40).
+}

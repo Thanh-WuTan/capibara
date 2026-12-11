@@ -1,0 +1,32 @@
+# Rules about transforming data.
+
+# The offset basis and the prime of 32-bit FNV hashes.
+fnv_constants(F) :-
+  in_function(Basis, F),
+  operand_number(Basis, _, 0x811c9dc5),
+  in_function(Prime, F),
+  operand_number(Prime, _, 0x01000193).
+
+rule data.hash.fnv {
+  meta {
+    name = "hash data with FNV"
+    scope = function
+    description = "Uses the constants of 32-bit FNV hashes, which malware often uses to find functions by the hash of their name."
+  }
+
+  match(F) :- fnv_constants(F).
+}
+
+rule data.encode.xor_loop {
+  meta {
+    name = "encode data with exclusive or in a loop"
+    scope = function
+    mbc = ["E1027.m02"]
+  }
+
+  match(F) :-
+    loop(Header, F),
+    in_loop(Block, Header),
+    in_block(Site, Block),
+    insn_characteristic(Site, "nzxor").
+}

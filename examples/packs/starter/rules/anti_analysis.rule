@@ -1,0 +1,22 @@
+# Rules about detecting analysis environments.
+
+rule anti_analysis.cpuid {
+  meta {
+    name = "query the processor with CPUID"
+    scope = instruction
+    attack = ["T1497.001"]
+    description = "Virtual machine detection often reads the hypervisor bit or the vendor string with CPUID."
+  }
+
+  match(S) :- callother(S, "cpuid").
+}
+
+rule anti_analysis.timestamp_counter {
+  meta {
+    name = "read the time stamp counter"
+    scope = instruction
+    attack = ["T1497.003"]
+  }
+
+  match(S) :- callother(S, "rdtsc").
+}

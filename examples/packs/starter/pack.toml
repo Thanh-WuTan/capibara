@@ -1,0 +1,6 @@
+[pack]
+name = "starter"
+version = "0.1.0"
+schema = "^0.1"
+authors = ["Capibara contributors"]
+description = "Example rules that show the rule language and the pack format."

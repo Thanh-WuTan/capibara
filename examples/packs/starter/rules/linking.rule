@@ -1,0 +1,16 @@
+# Rules about loading code and finding functions at run time.
+
+rule host.linking.runtime_windows {
+  meta {
+    name = "link a function at run time on Windows"
+    scope = function
+    attack = ["T1129"]
+  }
+
+  match(F) :-
+    in_function(Load, F),
+    call_api(Load, _, Loader),
+    regex(Loader, "^LoadLibrary(Ex)?[AW]$"),
+    in_function(Find, F),
+    call_api(Find, _, "GetProcAddress").
+}

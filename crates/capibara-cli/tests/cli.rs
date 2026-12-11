@@ -124,3 +124,222 @@ fn reports_failures() {
     assert!(!unmapped.status.success());
     assert!(String::from_utf8_lossy(&unmapped.stderr).contains("isn't mapped"));
 }
+
+fn starter_pack() -> PathBuf {
+    PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../examples/packs/starter")
+}
+
+/// A directory for a test, removed when dropped.
+struct Scratch(PathBuf);
+
+impl Scratch {
+    fn new(name: &str) -> Scratch {
+        let path = std::env::temp_dir().join(format!("capibara-cli-{name}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&path);
+        std::fs::create_dir_all(&path).unwrap();
+        Scratch(path)
+    }
+}
+
+impl Drop for Scratch {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.0);
+    }
+}
+
+#[test]
+fn analyze_writes_a_json_report() {
+    let file = corpus("features-pe-x86_64.exe");
+    let home = Scratch::new("analyze-home");
+    let pack = starter_pack();
+    let arguments = [
+        "analyze",
+        "--json",
+        "--home",
+        home.0.to_str().unwrap(),
+        "--pack",
+        pack.to_str().unwrap(),
+        file.to_str().unwrap(),
+    ];
+    let output = capibara(&arguments);
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    let report: serde_json::Value = serde_json::from_str(&stdout(&output)).unwrap();
+    assert_eq!(report["schema_version"], "0.1.0");
+    assert_eq!(report["sample"]["format"], "pe");
+    assert_eq!(report["analysis"]["packs"][0]["name"], "starter");
+    let rules: Vec<&str> = report["capabilities"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|capability| capability["rule"].as_str().unwrap())
+        .collect();
+    assert!(
+        rules.contains(&"starter.host.memory.allocate_rwx"),
+        "{rules:?}"
+    );
+    let allocate = report["capabilities"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|capability| capability["rule"] == "starter.host.memory.allocate_rwx")
+        .unwrap();
+    assert_eq!(allocate["verdict"], "possible");
+    assert_eq!(allocate["mbc"], serde_json::json!(["C0007"]));
+    assert!(
+        allocate["locations"][0]["address"]
+            .as_str()
+            .unwrap()
+            .starts_with("0x1400")
+    );
+    assert!(!allocate["evidence"].as_array().unwrap().is_empty());
+    assert!(report["metrics"]["file"]["functions"].as_u64().unwrap() > 20);
+    let function = &report["metrics"]["functions"][0];
+    assert!(
+        function["entry"].as_str().unwrap().starts_with("0x"),
+        "{function}"
+    );
+    // Each function has one entry key, written as a string.
+    let text = stdout(&output);
+    assert_eq!(
+        text.matches("\"entry\":").count(),
+        report["metrics"]["functions"].as_array().unwrap().len(),
+        "{text}"
+    );
+    // The same input gives the same report.
+    assert_eq!(stdout(&capibara(&arguments)), stdout(&output));
+}
+
+#[test]
+fn analyze_warns_without_packs() {
+    let home = Scratch::new("empty-home");
+    let file = corpus("hello-elf-x86_64");
+    let output = capibara(&[
+        "analyze",
+        "--home",
+        home.0.to_str().unwrap(),
+        file.to_str().unwrap(),
+    ]);
+    assert!(output.status.success());
+    let text = stdout(&output);
+    assert!(text.contains("capabilities (0)"), "{text}");
+    assert!(text.contains("no rule packs are installed"), "{text}");
+}
+
+#[test]
+fn the_example_pack_passes_lint_and_tests() {
+    let pack = starter_pack();
+    let output = capibara(&["pack", "lint", pack.to_str().unwrap()]);
+    assert!(output.status.success(), "{}", stdout(&output));
+    assert!(stdout(&output).contains("starter 0.1.0: 7 rules, 0 warnings."));
+    let output = capibara(&["pack", "test", pack.to_str().unwrap()]);
+    assert!(output.status.success(), "{}", stdout(&output));
+    assert!(stdout(&output).contains("2 tests passed."));
+}
+
+#[test]
+fn the_example_snapshots_are_current() {
+    // If this fails after a change to fact extraction, make the snapshots
+    // again, as examples/packs/starter/README.md describes.
+    for (sample, snapshot) in [
+        ("features-pe-x86_64.exe", "features-pe-x86_64.cfacts"),
+        ("features-elf-x86_64", "features-elf-x86_64.cfacts"),
+    ] {
+        let output = capibara(&["extract", corpus(sample).to_str().unwrap()]);
+        assert!(output.status.success());
+        let expected =
+            std::fs::read_to_string(starter_pack().join("tests/snapshots").join(snapshot)).unwrap();
+        assert!(stdout(&output) == expected, "{snapshot} is out of date");
+    }
+}
+
+#[test]
+fn pack_lint_reports_errors() {
+    let scratch = Scratch::new("bad-pack");
+    std::fs::create_dir_all(scratch.0.join("rules")).unwrap();
+    std::fs::write(
+        scratch.0.join("pack.toml"),
+        "[pack]\nname = \"bad\"\nversion = \"0.1.0\"\nschema = \"^0.1\"\n",
+    )
+    .unwrap();
+    std::fs::write(
+        scratch.0.join("rules/bad.rule"),
+        "rule a {\n  meta { name = \"a\" scope = function }\n  match(F) :- no_such_thing(F).\n}\n",
+    )
+    .unwrap();
+    let output = capibara(&["pack", "lint", scratch.0.to_str().unwrap()]);
+    assert!(!output.status.success());
+    let text = stdout(&output);
+    assert!(
+        text.contains("bad.rule:3:15: error: unknown predicate no_such_thing"),
+        "{text}"
+    );
+}
+
+#[test]
+fn installs_packs_and_uses_them() {
+    let home = Scratch::new("install-home");
+    let home_path = home.0.to_str().unwrap();
+    let output = capibara(&[
+        "pack",
+        "add",
+        "--home",
+        home_path,
+        starter_pack().to_str().unwrap(),
+    ]);
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    assert!(stdout(&output).contains("Installed starter 0.1.0"));
+    let output = capibara(&["pack", "list", "--home", home_path]);
+    assert!(stdout(&output).starts_with("starter 0.1.0 from "));
+    let file = corpus("features-elf-i386");
+    let output = capibara(&["analyze", "--home", home_path, file.to_str().unwrap()]);
+    let text = stdout(&output);
+    assert!(
+        text.contains("terminate the process with a system call"),
+        "{text}"
+    );
+}
+
+#[test]
+fn pack_test_reports_failures() {
+    let scratch = Scratch::new("failing-pack");
+    let pack = starter_pack();
+    for directory in ["rules", "tests/snapshots"] {
+        std::fs::create_dir_all(scratch.0.join(directory)).unwrap();
+    }
+    for file in [
+        "pack.toml",
+        "rules/process.rule",
+        "tests/snapshots/features-elf-x86_64.cfacts",
+    ] {
+        std::fs::copy(pack.join(file), scratch.0.join(file)).unwrap();
+    }
+    std::fs::write(
+        scratch.0.join("tests/tests.toml"),
+        "[[test]]\nsnapshot = \"snapshots/features-elf-x86_64.cfacts\"\nexpect_not = [\"starter.host.process.exit_syscall\", \"starter.host.process.typo\"]\n",
+    )
+    .unwrap();
+    let output = capibara(&["pack", "test", scratch.0.to_str().unwrap()]);
+    assert!(!output.status.success());
+    let text = stdout(&output);
+    assert!(
+        text.contains(
+            "FAIL snapshots/features-elf-x86_64.cfacts: no rule is named starter.host.process.typo"
+        ),
+        "{text}"
+    );
+    assert!(
+        text.contains(
+            "FAIL snapshots/features-elf-x86_64.cfacts: starter.host.process.exit_syscall matched"
+        ),
+        "{text}"
+    );
+    assert!(!text.contains("ok "), "{text}");
+}
