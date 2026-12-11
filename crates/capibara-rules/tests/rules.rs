@@ -395,9 +395,18 @@ fn computes_only_the_predicates_that_rules_need() {
         .iter()
         .map(|rule| rule.label.as_str())
         .collect();
-    // The rule, two clauses of within, and two of calls_transitively, but
-    // not the unused helper.
-    assert_eq!(labels.len(), 5, "{labels:?}");
+    // The rule, two clauses of within and two of calls_transitively, each
+    // computed only for the sites and functions that the rule asks about,
+    // and the rules that pass on the demand, but not the unused helper.
+    assert_eq!(labels.len(), 8, "{labels:?}");
+    for label in [
+        "core.nested clause 1",
+        "demand of within from core.nested clause 1",
+        "within for magic:within:bf",
+        "calls_transitively for magic:calls_transitively:fb",
+    ] {
+        assert!(labels.contains(&label), "{labels:?}");
+    }
     assert!(
         !labels.iter().any(|label| label.contains("unused")),
         "{labels:?}"

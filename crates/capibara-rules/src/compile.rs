@@ -539,6 +539,17 @@ pub fn compile(packs: &[PackSource]) -> (Option<Compiled>, Vec<Diagnostic>) {
         }
     }
     program.rules.retain(|rule| needed.contains(&rule.head));
+    // Compute the derived predicates only for the arguments that rules ask
+    // about.
+    let demand: BTreeSet<RelationId> = predicates
+        .values()
+        .filter(|entry| entry.kind == Kind::Derived)
+        .map(|entry| entry.relation)
+        .collect();
+    let program = engine::magic_sets(&program, &demand);
+    for relation in &program.relations[database.relation_count()..] {
+        database.add_relation(relation.arity);
+    }
     diagnostics
         .sort_by(|a, b| (&a.file, a.position, &a.message).cmp(&(&b.file, b.position, &b.message)));
     diagnostics.dedup();

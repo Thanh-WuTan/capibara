@@ -163,6 +163,12 @@ impl Database {
         self.relations.len()
     }
 
+    /// Adds an empty relation with `arity` columns and returns its index.
+    pub fn add_relation(&mut self, arity: usize) -> usize {
+        self.relations.push(Relation::new(arity));
+        self.relations.len() - 1
+    }
+
     /// Adds a fact to a relation. Returns true if it is new.
     pub fn insert(&mut self, relation: usize, values: &[Value]) -> bool {
         self.relations[relation].insert(values).1
