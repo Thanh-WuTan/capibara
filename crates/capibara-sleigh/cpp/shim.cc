@@ -88,12 +88,29 @@ bool Guard(Body&& body, Failure& failure) {
   return false;
 }
 
-// Checks the length of a decoded instruction against the bytes that remain
-// and the room left in the address space. Returns a failure with an empty
-// message if the length is valid.
-Failure CheckLength(ghidra::int4 length, size_t remaining, uint64_t room) {
+// Sleigh copies this many bytes of each instruction into a buffer, and
+// decodes from that buffer only.
+constexpr size_t kSleighBuffer = ghidra::ParserContext::MAX_INSTRUCTION_LEN;
+
+// Checks the length of a decoded instruction against the language's limit,
+// the bytes that remain, and the room left in the address space. Returns a
+// failure with an empty message if the length is valid.
+//
+// The limit matters for correctness, not only for faithfulness to the
+// processor. Sleigh checks only where a field starts against its 16-byte
+// buffer, so a field that starts near the end of the buffer reads past it,
+// into other members of the parser object. An instruction longer than the
+// buffer therefore decodes differently from run to run. The limit is never
+// more than the buffer.
+Failure CheckLength(ghidra::int4 length, size_t limit, size_t remaining,
+                    uint64_t room) {
   if (length <= 0) {
     return {kErrorInternal, "instruction has no length"};
+  }
+  if (static_cast<size_t>(length) > limit) {
+    return {kErrorInvalidInstruction,
+            "instruction is longer than " + std::to_string(limit) +
+                " bytes, the limit for this processor"};
   }
   if (static_cast<size_t>(length) > remaining) {
     return {kErrorTruncated, "instruction continues past the end of the bytes"};
@@ -341,6 +358,12 @@ class Context::Impl {
 
   void Finish() { image_.Clear(); }
 
+  size_t max_length() const { return max_length_; }
+
+  void SetMaxLength(size_t length) {
+    max_length_ = std::min(std::max<size_t>(length, 1), kSleighBuffer);
+  }
+
   // Counts full resets, for tests.
   uint64_t resets() const { return resets_; }
 
@@ -366,6 +389,7 @@ class Context::Impl {
   std::vector<std::pair<std::string, uint32_t>> defaults_;
   bool needs_reset_ = false;
   uint64_t resets_ = 0;
+  size_t max_length_ = kSleighBuffer;
 };
 
 Context::Context(std::unique_ptr<Impl> impl) : impl_(std::move(impl)) {}
@@ -526,8 +550,9 @@ void Context::lift(uint64_t address, rust::Slice<const uint8_t> bytes,
       fail(at, failure.kind, failure.message);
       break;
     }
-    const Failure bad_length = CheckLength(length, bytes.size() - offset,
-                                           highest - at);
+    const Failure bad_length =
+        CheckLength(length, impl_->max_length(), bytes.size() - offset,
+                    highest - at);
     if (!bad_length.message.empty()) {
       out.ops.truncate(op_start);
       out.inputs.truncate(input_start);
@@ -598,8 +623,8 @@ void Context::disassemble(uint64_t address, rust::Slice<const uint8_t> bytes,
     fail(failure.kind, failure.message);
     return;
   }
-  const Failure bad_length =
-      CheckLength(length, bytes.size(), highest - address);
+  const Failure bad_length = CheckLength(length, impl_->max_length(),
+                                         bytes.size(), highest - address);
   if (!bad_length.message.empty()) {
     fail(bad_length.kind, bad_length.message);
     return;
@@ -611,6 +636,8 @@ void Context::disassemble(uint64_t address, rust::Slice<const uint8_t> bytes,
 }
 
 uint64_t Context::reset_count() const { return impl_->resets(); }
+
+void Context::set_max_length(uint32_t length) { impl_->SetMaxLength(length); }
 
 rust::String opcode_name(uint32_t opcode) {
   // Ghidra's name table stops before the last operation code.

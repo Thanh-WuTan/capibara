@@ -208,6 +208,29 @@ fn reports_truncated_instructions() {
 }
 
 #[test]
+fn rejects_instructions_longer_than_the_processor_allows() {
+    for language in Language::all() {
+        assert_eq!(language.max_instruction_length(), 15);
+        let mut sleigh = Sleigh::new(language).unwrap();
+        // 14 operand-size prefixes and NOP make 15 bytes, which is allowed.
+        let mut bytes = vec![0x66; 14];
+        bytes.push(0x90);
+        let lifted = sleigh.lift(0x1000, &bytes, 1);
+        assert_eq!(lifted.instructions.len(), 1, "{}", language.id());
+        assert_eq!(lifted.instructions[0].length, 15);
+        // One more prefix makes 16 bytes, which processors reject.
+        bytes.insert(0, 0x66);
+        let lifted = sleigh.lift(0x1000, &bytes, 1);
+        match &lifted.stop {
+            Stop::Error(error) => assert_eq!(error.kind, LiftErrorKind::InvalidInstruction),
+            other => panic!("unexpected stop {other:?}"),
+        }
+        let error = sleigh.disassemble(0x1000, &bytes).unwrap_err();
+        assert_eq!(error.kind, LiftErrorKind::InvalidInstruction);
+    }
+}
+
+#[test]
 fn respects_limits_and_empty_input() {
     let mut sleigh = x86_64();
     let nops = [0x90; 4];

@@ -38,6 +38,7 @@ class Context {
   void disassemble(uint64_t address, rust::Slice<const uint8_t> bytes,
                    RawDisassembly& out);
   uint64_t reset_count() const;
+  void set_max_length(uint32_t length);
 
  private:
   std::unique_ptr<Impl> impl_;

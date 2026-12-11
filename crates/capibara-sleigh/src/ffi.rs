@@ -134,6 +134,11 @@ pub(crate) mod bridge {
             out: &mut RawDisassembly,
         );
 
+        /// Sets the longest instruction to accept, in bytes. Longer ones
+        /// are invalid. The shim never accepts more than the 16 bytes that
+        /// Sleigh buffers.
+        fn set_max_length(self: Pin<&mut Context>, length: u32);
+
         /// Returns how many times the context has discarded Sleigh's caches.
         fn reset_count(self: &Context) -> u64;
 
