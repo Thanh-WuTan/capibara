@@ -18,12 +18,14 @@ anyhow = "1.0.100"
 clap = { version = "4.6", features = ["derive"] }
 cxx = "1.0.206"
 cxx-build = "1.0.206"
+gimli = { version = "0.34", default-features = false, features = ["read", "std"] }
 iced-x86 = { version = "1.22", default-features = false, features = ["std", "decoder", "intel", "instr_info"] }
 libz-sys = { version = "1.1.33", default-features = false, features = ["static"] }
 object = { version = "0.41", default-features = false, features = ["read_core", "elf", "pe", "std"] }
 roxmltree = "0.21"
 serde = { version = "1.0.228", features = ["derive"] }
 serde_json = "1.0.145"
+sha2 = "0.11"
 thiserror = "2.0.17"
 toml = "1"
 
