@@ -222,7 +222,10 @@ fn parse_feature(key: &str, value: &Yaml) -> Result<Node, String> {
                 .filter(|c| !c.is_whitespace())
                 .collect::<String>()
                 .to_ascii_lowercase();
-            if hex.is_empty() || !hex.len().is_multiple_of(2) || !hex.chars().all(|c| c.is_ascii_hexdigit()) {
+            if hex.is_empty()
+                || !hex.len().is_multiple_of(2)
+                || !hex.chars().all(|c| c.is_ascii_hexdigit())
+            {
                 return Err(format!("bad bytes {text}"));
             }
             Feature::Bytes(hex)
