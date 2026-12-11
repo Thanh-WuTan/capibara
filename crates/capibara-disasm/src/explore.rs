@@ -1488,7 +1488,10 @@ fn build_blocks(draft: &Draft, cache: &BTreeMap<u64, Insn>) -> Vec<Block> {
     // than a single fall-through from the previous instruction reaches it,
     // or if nothing reaches it.
     let mut leaders = BTreeSet::new();
-    leaders.insert(draft.entry);
+    // An entry that doesn't decode has no block.
+    if draft.instructions.contains(&draft.entry) {
+        leaders.insert(draft.entry);
+    }
     let mut instructions: Vec<u64> = draft.instructions.iter().copied().collect();
     instructions.sort_unstable();
     for &address in &instructions {

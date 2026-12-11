@@ -496,3 +496,43 @@ fn finds_functions_from_constants_in_code() {
     // The return address of the call isn't taken for a function.
     assert!(!program.functions.contains_key(&0x100a));
 }
+
+/// Inputs that once broke code recovery, found by the fuzzer in fuzz/. The
+/// first byte selects the architecture, as in the fuzz target, and the
+/// rest is code at 0x1000.
+#[test]
+fn fuzz_regressions_recover_consistently() {
+    let dir = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/regressions");
+    let mut count = 0;
+    for entry in std::fs::read_dir(&dir).unwrap() {
+        let data = std::fs::read(entry.unwrap().path()).unwrap();
+        let Some((&selector, code)) = data.split_first() else {
+            continue;
+        };
+        count += 1;
+        let arch = if selector & 1 == 0 {
+            Arch::X86
+        } else {
+            Arch::X86_64
+        };
+        let image = load_raw(code, arch, 0x1000);
+        let options = Options {
+            max_instructions: 20_000,
+            ..Options::default()
+        };
+        let program = recover(&image, &mut sleigh(arch), &options);
+        for function in program.functions.values() {
+            let starts: Vec<u64> = function.blocks.iter().map(|block| block.start).collect();
+            for block in &function.blocks {
+                assert_eq!(block.instructions.first(), Some(&block.start));
+                for address in &block.instructions {
+                    assert!(program.instructions.contains_key(address));
+                }
+                for edge in &block.successors {
+                    assert!(starts.contains(&edge.target));
+                }
+            }
+        }
+    }
+    assert!(count > 0);
+}
