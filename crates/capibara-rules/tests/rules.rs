@@ -1,0 +1,375 @@
+//! Tests of checking, compiling, and running rules.
+
+use capibara_facts::{Facts, Term};
+use capibara_rules::{
+    Compiled, DEFAULT_BUDGET, Diagnostic, PackSource, Severity, compile, explain, run,
+};
+
+fn pack(name: &str, files: &[(&str, &str)]) -> PackSource {
+    PackSource {
+        name: name.into(),
+        files: files
+            .iter()
+            .map(|(file, text)| (file.to_string(), text.to_string()))
+            .collect(),
+    }
+}
+
+fn compile_ok(packs: &[PackSource]) -> (Compiled, Vec<Diagnostic>) {
+    let (compiled, diagnostics) = compile(packs);
+    match compiled {
+        Some(compiled) => (compiled, diagnostics),
+        None => panic!("{diagnostics:#?}"),
+    }
+}
+
+fn errors(text: &str) -> Vec<String> {
+    let (compiled, diagnostics) = compile(&[pack("test", &[("test.rule", text)])]);
+    assert!(compiled.is_none(), "expected errors in {text}");
+    diagnostics
+        .into_iter()
+        .filter(|diagnostic| diagnostic.severity == Severity::Error)
+        .map(|diagnostic| diagnostic.message)
+        .collect()
+}
+
+fn warnings(text: &str) -> Vec<String> {
+    let (_, diagnostics) = compile_ok(&[pack("test", &[("test.rule", text)])]);
+    diagnostics
+        .into_iter()
+        .filter(|diagnostic| diagnostic.severity == Severity::Warning)
+        .map(|diagnostic| diagnostic.message)
+        .collect()
+}
+
+/// Facts for two functions: 0x100 allocates executable memory and creates
+/// a process; 0x200 only allocates.
+fn sample() -> Facts {
+    let mut facts = Facts::new();
+    let mut add = |predicate: &str, terms: Vec<Term>| facts.insert(predicate, terms).unwrap();
+    add("file", vec!["00".into(), "pe".into(), "x86".into()]);
+    add("os", vec!["windows".into()]);
+    for (site, function) in [
+        (0x101, 0x100),
+        (0x102, 0x100),
+        (0x103, 0x100),
+        (0x201, 0x200),
+    ] {
+        add("in_function", vec![Term::Int(site), Term::Int(function)]);
+        add("insn", vec![Term::Int(site), "call".into()]);
+    }
+    add("function", vec![Term::Int(0x100)]);
+    add("function", vec![Term::Int(0x200)]);
+    add(
+        "call_api",
+        vec![
+            Term::Int(0x101),
+            "kernel32.dll".into(),
+            "VirtualAlloc".into(),
+        ],
+    );
+    add(
+        "operand_number",
+        vec![Term::Int(0x102), Term::Int(1), Term::Int(0x40)],
+    );
+    add(
+        "call_api",
+        vec![
+            Term::Int(0x103),
+            "kernel32.dll".into(),
+            "CreateProcessA".into(),
+        ],
+    );
+    add(
+        "call_api",
+        vec![
+            Term::Int(0x201),
+            "KERNEL32.DLL".into(),
+            "VirtualAlloc".into(),
+        ],
+    );
+    add("calls", vec![Term::Int(0x200), Term::Int(0x100)]);
+    facts
+}
+
+const RULES: &str = r#"
+# Allocates memory that can be written and run.
+rule host.memory.allocate_rwx {
+  meta {
+    name = "allocate memory that can be written and run"
+    scope = function
+    attack = ["T1055"]
+  }
+  match(F) :-
+    in_function(A, F),
+    call_api(A, Library, "VirtualAlloc"),
+    iequal(Library, "kernel32.dll"),
+    in_function(N, F),
+    operand_number(N, _, 0x40).
+}
+
+rule host.process.create {
+  meta { name = "create a process" scope = instruction }
+  match(S) :- call_api(S, _, Name), prefix(Name, "CreateProcess").
+}
+
+# A function that injects: it allocates executable memory and creates a
+# process, possibly in a function that it calls.
+rule host.process.inject {
+  meta { name = "allocate memory and start a process" scope = function }
+  match(F) :-
+    capability(host.memory.allocate_rwx, F),
+    within(S, F),
+    capability(host.process.create, S).
+}
+
+# Functions that call nothing but are called.
+leaf(F) :- function(F), not calls(F, _).
+called(F) :- calls(_, F).
+
+rule shape.called_leaf {
+  meta { name = "a leaf that something calls" scope = function }
+  match(F) :- leaf(F), called(F).
+}
+
+rule shape.busy {
+  meta { name = "at least three calls" scope = function }
+  match(F) :- function(F), count(S; in_function(S, F), insn(S, "call")) >= 3.
+}
+
+rule file.windows {
+  meta { name = "a Windows file" scope = file }
+  match() :- os("windows"), file(_, Format, _), regex(Format, "^p[e]$").
+}
+"#;
+
+fn matches(compiled: &Compiled, facts: &Facts) -> Vec<(String, u64)> {
+    let result = run(compiled, facts, DEFAULT_BUDGET).unwrap();
+    assert!(!result.outcome.partial);
+    result
+        .matches
+        .iter()
+        .map(|found| (compiled.rules[found.rule].name.clone(), found.location))
+        .collect()
+}
+
+#[test]
+fn runs_rules_over_facts() {
+    let (compiled, diagnostics) = compile_ok(&[pack("core", &[("core.rule", RULES)])]);
+    assert!(diagnostics.is_empty(), "{diagnostics:#?}");
+    assert_eq!(
+        matches(&compiled, &sample()),
+        [
+            ("core.host.memory.allocate_rwx".into(), 0x100),
+            ("core.host.process.create".into(), 0x103),
+            ("core.host.process.inject".into(), 0x100),
+            ("core.shape.called_leaf".into(), 0x100),
+            ("core.shape.busy".into(), 0x100),
+            ("core.file.windows".into(), 0),
+        ]
+    );
+    let inject = &compiled.rules[2];
+    assert_eq!(
+        inject.meta_strings("name"),
+        ["allocate memory and start a process"]
+    );
+    assert_eq!(compiled.rules[0].meta_strings("attack"), ["T1055"]);
+}
+
+#[test]
+fn rules_refer_to_rules_in_other_packs() {
+    let extra = r#"
+rule rwx_and_more {
+  meta { name = "uses a core rule" scope = function }
+  match(F) :- capability(core.host.memory.allocate_rwx, F), function(F).
+}
+"#;
+    let (compiled, _) = compile_ok(&[
+        pack("core", &[("core.rule", RULES)]),
+        pack("extra", &[("extra.rule", extra)]),
+    ]);
+    assert!(matches(&compiled, &sample()).contains(&("extra.rwx_and_more".into(), 0x100)));
+}
+
+#[test]
+fn explains_matches() {
+    let (compiled, _) = compile_ok(&[pack("core", &[("core.rule", RULES)])]);
+    let result = run(&compiled, &sample(), DEFAULT_BUDGET).unwrap();
+    let inject = result
+        .matches
+        .iter()
+        .find(|found| compiled.rules[found.rule].name == "core.host.process.inject")
+        .unwrap();
+    let lines = explain(&compiled, &result, inject);
+    let text = lines.join("\n");
+    // Integers below 4096 print in decimal, as in snapshots.
+    assert!(
+        text.starts_with("rule:core.host.process.inject(256)"),
+        "{text}"
+    );
+    assert!(
+        text.contains("by core.host.process.inject clause 1"),
+        "{text}"
+    );
+    assert!(
+        text.contains("call_api(257, \"kernel32.dll\", \"VirtualAlloc\")"),
+        "{text}"
+    );
+    assert!(
+        text.contains("rule:core.host.process.create(259)"),
+        "{text}"
+    );
+}
+
+#[test]
+fn reports_errors() {
+    for (text, expected) in [
+        (
+            "rule a { meta { name = \"a\" scope = function } match(F) :- nonsense(F). }",
+            "unknown predicate nonsense",
+        ),
+        (
+            "rule a { meta { name = \"a\" scope = function } match(F) :- function(F, F). }",
+            "function takes 1 arguments, not 2",
+        ),
+        (
+            "rule a { meta { name = \"a\" scope = function } match(F) :- function(F), insn(F, F). }",
+            "F is used as both int and string",
+        ),
+        (
+            "rule a { meta { name = \"a\" scope = function } match(F) :- insn(F, 3). }",
+            "insn expects string where 3 is given",
+        ),
+        (
+            "rule a { meta { name = \"a\" scope = function } match(F) :- not function(F). }",
+            "F in the head must appear in a positive literal",
+        ),
+        (
+            "rule a { meta { name = \"a\" scope = function } match(F) :- function(F), not insn(S, \"x\"). }",
+            "S in a negated literal",
+        ),
+        (
+            "rule a { meta { name = \"a\" scope = function } match(F) :- function(F), X < 3. }",
+            "X in a comparison",
+        ),
+        (
+            "rule a { meta { name = \"a\" scope = function } match(F) :- capability(nope, F). }",
+            "unknown rule nope",
+        ),
+        (
+            "rule a { meta { name = \"a\" scope = function } match(F) :- function(F), insn(S, M), regex(M, \"(\"). }",
+            "bad regular expression",
+        ),
+        (
+            "rule a { meta { name = \"a\" } match(F) :- function(F). }",
+            "needs scope",
+        ),
+        (
+            "rule a { meta { scope = function } match(F) :- function(F). }",
+            "needs name",
+        ),
+        (
+            "rule a { meta { name = \"a\" scope = galaxy } match(F) :- function(F). }",
+            "unknown scope galaxy",
+        ),
+        (
+            "rule a { meta { name = \"a\" scope = function } other(F) :- function(F). }",
+            "clauses of a rule define match",
+        ),
+        (
+            "rule a { meta { name = \"a\" scope = file } match(F) :- function(F). }",
+            "match of a file rule takes 0 arguments",
+        ),
+        (
+            "rule a { meta { name = \"a\" scope = function } match(F) :- function(F). }\nrule a { meta { name = \"a\" scope = function } match(F) :- function(F). }",
+            "rule test.a is defined twice",
+        ),
+        (
+            "p(X) :- function(X), not q(X).\nq(X) :- function(X), not p(X).",
+            "depends on itself through negation",
+        ),
+        ("function(1).", "a pack can't define it"),
+        (
+            "rule a { meta { name = \"a\" scope = function } match(F) :- function(F)",
+            "expected .",
+        ),
+    ] {
+        let found = errors(text);
+        assert!(
+            found.iter().any(|message| message.contains(expected)),
+            "{text}\nexpected {expected:?}, found {found:#?}"
+        );
+    }
+}
+
+#[test]
+fn reports_warnings() {
+    let found = warnings(
+        "rule a { meta { name = \"a\" scope = function unknown = 1 } match(F) :- function(F), insn(S, \"nop\"), insn(T, \"ret\"), T > 0. }",
+    );
+    assert!(
+        found
+            .iter()
+            .any(|message| message.contains("unknown metadata key unknown")),
+        "{found:?}"
+    );
+    assert!(
+        found
+            .iter()
+            .any(|message| message.contains("variable S appears only once")),
+        "{found:?}"
+    );
+    assert!(
+        found
+            .iter()
+            .any(|message| message.contains("share no variable")),
+        "{found:?}"
+    );
+}
+
+#[test]
+fn diagnostics_name_files_and_positions() {
+    let (_, diagnostics) = compile(&[pack(
+        "test",
+        &[(
+            "rules/a.rule",
+            "rule a {\n  meta { name = \"a\" scope = function }\n  match(F) :- nope(F).\n}\n",
+        )],
+    )]);
+    let error = diagnostics
+        .iter()
+        .find(|diagnostic| diagnostic.severity == Severity::Error)
+        .unwrap();
+    assert_eq!(
+        error.to_string(),
+        "rules/a.rule:3:15: error: unknown predicate nope"
+    );
+}
+
+#[test]
+fn derived_predicates_follow_calls() {
+    let mut facts = sample();
+    facts
+        .insert("calls", vec![Term::Int(0x300), Term::Int(0x200)])
+        .unwrap();
+    facts.insert("function", vec![Term::Int(0x300)]).unwrap();
+    let rule = r#"
+rule deep {
+  meta { name = "reaches VirtualAlloc through calls" scope = function }
+  match(F) :- calls_transitively(F, G), in_function(S, G), call_api(S, _, "VirtualAlloc").
+}
+"#;
+    let (compiled, _) = compile_ok(&[pack("test", &[("test.rule", rule)])]);
+    let found: Vec<u64> = matches(&compiled, &facts)
+        .into_iter()
+        .map(|(_, location)| location)
+        .collect();
+    assert_eq!(found, [0x200, 0x300]);
+}
+
+#[test]
+fn budgets_stop_evaluation() {
+    let (compiled, _) = compile_ok(&[pack("core", &[("core.rule", RULES)])]);
+    let result = run(&compiled, &sample(), 3).unwrap();
+    assert!(result.outcome.partial);
+}

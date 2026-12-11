@@ -16,6 +16,7 @@ capibara-facts = { path = "crates/capibara-facts" }
 capibara-ir = { path = "crates/capibara-ir" }
 capibara-loader = { path = "crates/capibara-loader" }
 capibara-platform = { path = "crates/capibara-platform" }
+capibara-rules = { path = "crates/capibara-rules" }
 capibara-sleigh = { path = "crates/capibara-sleigh" }
 
 anyhow = "1.0.100"
