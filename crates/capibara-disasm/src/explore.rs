@@ -311,7 +311,7 @@ impl<'a> Recovery<'a> {
         }
         for target in references {
             if covered.contains(&target)
-                || in_ranges(&data, target, target + 1)
+                || in_ranges(&data, target, target.saturating_add(1))
                 || self.initial.contains_key(&target)
                 || self.rejected.contains(&target)
                 || !self.image.is_executable(target)
@@ -328,7 +328,7 @@ impl<'a> Recovery<'a> {
         for pointer in &self.image.pointers {
             let target = pointer.target;
             if covered.contains(&target)
-                || in_ranges(&data, target, target + 1)
+                || in_ranges(&data, target, target.saturating_add(1))
                 || self.initial.contains_key(&target)
                 || self.rejected.contains(&target)
                 || !self.image.is_executable(target)
@@ -589,6 +589,9 @@ impl<'a> Recovery<'a> {
         let mut work = vec![entry];
         let mut indirect = Vec::new();
         let mut handled_calls = HashSet::new();
+        // The path that each indirect jump was last resolved along.
+        let mut resolved: BTreeMap<u64, Vec<u64>> = BTreeMap::new();
+        let mut passes = 0;
         loop {
             while let Some(start) = work.pop() {
                 self.explore_from(start, &mut draft, &mut work, &mut indirect);
@@ -596,7 +599,25 @@ impl<'a> Recovery<'a> {
             // Resolve indirect jumps once the code around them is known,
             // which can reveal more code.
             for jump in std::mem::take(&mut indirect) {
+                let path = self.path_to(jump, &draft);
                 self.resolve_jump(jump, &mut draft, &mut work);
+                resolved.insert(jump, path);
+            }
+            // Code found since can change the path to a jump, as when the
+            // cases of a dispatcher loop jump back to it, so jumps whose
+            // path changed are resolved again.
+            if work.is_empty() && passes < 8 {
+                passes += 1;
+                let changed: Vec<u64> = resolved
+                    .iter()
+                    .filter(|(jump, path)| self.path_to(**jump, &draft) != **path)
+                    .map(|(jump, _)| *jump)
+                    .collect();
+                for jump in changed {
+                    let path = self.path_to(jump, &draft);
+                    self.resolve_jump(jump, &mut draft, &mut work);
+                    resolved.insert(jump, path);
+                }
             }
             // Landing pads run when an exception passes through a call.
             let calls: Vec<u64> = draft
@@ -1093,6 +1114,8 @@ impl<'a> Recovery<'a> {
     /// Resolves an indirect jump: a jump through an import slot, a jump to
     /// a constant address, or a jump table.
     fn resolve_jump(&mut self, address: u64, draft: &mut Draft, work: &mut Vec<u64>) {
+        // A jump can be resolved again along a longer path.
+        draft.unresolved_jumps.retain(|&jump| jump != address);
         match self.resolve(address, draft, false) {
             Resolution::Unresolved | Resolution::Target(CallTarget::Unknown) => {
                 draft.unresolved_jumps.push(address)
@@ -1114,6 +1137,7 @@ impl<'a> Recovery<'a> {
                     draft.edge(address, destination, EdgeKind::Case);
                     work.push(destination);
                 }
+                draft.jump_tables.retain(|known| known.jump != address);
                 draft.jump_tables.push(table);
             }
         }

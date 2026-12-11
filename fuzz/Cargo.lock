@@ -24,9 +24,21 @@ dependencies = [
 ]
 
 [[package]]
+name = "capibara-disasm"
+version = "0.1.0"
+dependencies = [
+ "capibara-ir",
+ "capibara-loader",
+ "capibara-platform",
+ "roxmltree",
+ "serde",
+]
+
+[[package]]
 name = "capibara-fuzz"
 version = "0.0.0"
 dependencies = [
+ "capibara-disasm",
  "capibara-ir",
  "capibara-loader",
  "capibara-sleigh",
@@ -50,6 +62,14 @@ dependencies = [
  "serde",
  "sha2",
  "thiserror",
+]
+
+[[package]]
+name = "capibara-platform"
+version = "0.1.0"
+dependencies = [
+ "capibara-loader",
+ "roxmltree",
 ]
 
 [[package]]
