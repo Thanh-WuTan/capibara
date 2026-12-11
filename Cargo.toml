@@ -29,6 +29,7 @@ libz-sys = { version = "1.1.33", default-features = false, features = ["static"]
 object = { version = "0.41", default-features = false, features = ["read_core", "elf", "pe", "std"] }
 regex = "1.13"
 roxmltree = "0.21"
+semver = { version = "1.0.27", features = ["serde"] }
 serde = { version = "1.0.228", features = ["derive"] }
 serde_json = "1.0.145"
 sha2 = "0.11"

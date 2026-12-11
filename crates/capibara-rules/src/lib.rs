@@ -2,11 +2,18 @@
 //! the rule packs that hold them.
 
 mod compile;
+mod pack;
 mod run;
+mod store;
 mod syntax;
 
 pub use compile::{Compiled, CompiledRule, Diagnostic, PackSource, Scope, Severity, compile};
+pub use pack::{
+    Dependency, Manifest, Pack, PackError, PackTest, is_pack_name, load_pack, load_tests,
+    parse_manifest,
+};
 pub use run::{DEFAULT_BUDGET, Match, Run, explain, run};
+pub use store::{LockEntry, Store, StoreError};
 pub use syntax::{
     Atom, Clause, Comparison, Literal, MetaValue, Position, RuleDef, RuleFile, SyntaxError, Term,
     parse,
