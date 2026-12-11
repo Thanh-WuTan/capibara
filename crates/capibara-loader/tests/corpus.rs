@@ -33,6 +33,8 @@ const CORPUS: &[&str] = &[
     "library-elf-x86_64-nosections.so",
     "library-pe-i386.dll",
     "library-pe-x86_64.dll",
+    "unwind-elf-x86_64",
+    "unwind-elf-x86_64-stripped",
 ];
 
 /// Returns the address of the symbol with the given name.
@@ -593,4 +595,38 @@ fn detects_dotnet_assemblies() {
 fn ordinal_imports_print_with_a_hash() {
     assert_eq!(ImportName::Ordinal(17).to_string(), "#17");
     assert_eq!(ImportName::Name("send".into()).to_string(), "send");
+}
+
+#[test]
+fn reads_landing_pads_and_cold_parts() {
+    let image = load_file("unwind-elf-x86_64");
+    for name in ["main", "_Z5parsePKc"] {
+        let entry = symbol(&image, name);
+        let cold = symbol(&image, &format!("{name}.cold"));
+        let start = image
+            .function_starts
+            .iter()
+            .find(|start| start.address == entry)
+            .unwrap();
+        assert!(!start.fragment, "{name}");
+        assert!(!start.landing_pads.is_empty(), "{name}");
+        for pad in &start.landing_pads {
+            assert!(pad.start < pad.end, "{name}: {pad:?}");
+            assert!(image.is_executable(pad.pad), "{name}: {pad:?}");
+        }
+        // The cold part starts inside the frame of its function.
+        let cold_start = image
+            .function_starts
+            .iter()
+            .find(|start| start.address == cold)
+            .unwrap();
+        assert!(cold_start.fragment, "{name}");
+    }
+    // Plain functions are neither fragments nor have landing pads.
+    let start = image
+        .function_starts
+        .iter()
+        .find(|start| start.address == image.entry.unwrap())
+        .unwrap();
+    assert!(!start.fragment && start.landing_pads.is_empty());
 }

@@ -350,11 +350,29 @@ pub struct FunctionStart {
     pub address: u64,
     /// The size in bytes, if the data records it.
     pub size: Option<u64>,
-    /// True if the range continues a function that starts elsewhere, as
-    /// chained `.pdata` entries do.
+    /// True if the range continues a function that starts elsewhere: a
+    /// chained `.pdata` entry, or an ELF unwind entry whose frame is already
+    /// set up at its first instruction, as for the rarely run parts that
+    /// compilers move out of functions.
     pub fragment: bool,
     /// Where the address comes from.
     pub source: FunctionStartSource,
+    /// The landing pads that the unwinder transfers control to when an
+    /// exception passes through a call in the range, from the
+    /// language-specific data of ELF unwind entries.
+    pub landing_pads: Vec<LandingPad>,
+}
+
+/// Code that runs when an exception passes through calls in a range of
+/// addresses, such as C++ destructors or a catch block.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct LandingPad {
+    /// The first address of the calls that the pad covers.
+    pub start: u64,
+    /// The address after the last call that the pad covers.
+    pub end: u64,
+    /// The address of the landing pad.
+    pub pad: u64,
 }
 
 /// A memory slot that holds an address after the loader applies
