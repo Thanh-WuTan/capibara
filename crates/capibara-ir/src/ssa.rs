@@ -153,6 +153,9 @@ pub struct CallModel {
     /// call instruction pushed the return address, counting the return
     /// address. `None` if the callee removes an unknown number of bytes.
     pub stack_change: Option<u64>,
+    /// The stack change of particular calls, by the address of the call
+    /// instruction, for callees that remove their own arguments.
+    pub stack_changes: std::collections::HashMap<u64, u64>,
 }
 
 /// A function in SSA form.
@@ -782,7 +785,13 @@ impl Builder<'_> {
             return;
         };
         let old = self.current(cell);
-        match self.calls.stack_change {
+        let change = self
+            .calls
+            .stack_changes
+            .get(&address)
+            .copied()
+            .or(self.calls.stack_change);
+        match change {
             Some(change) => {
                 self.define(
                     block,

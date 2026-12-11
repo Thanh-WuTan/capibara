@@ -1,5 +1,5 @@
 //! Prints what code recovery finds in files. For development.
-use capibara_disasm::{CallTarget, Options, call_model, recover};
+use capibara_disasm::{CallTarget, Options, recover};
 use capibara_ir::Lifter;
 use capibara_sleigh::{Language, Sleigh};
 
@@ -78,7 +78,7 @@ fn main() {
         }
         if std::env::args().any(|a| a == "-s") {
             let start = std::time::Instant::now();
-            let model = call_model(&image, sleigh.language());
+            let model = program.call_model(&image, sleigh.language());
             let (mut values, mut phis, mut loops) = (0, 0, 0);
             for function in program.functions.values() {
                 let ssa = program.ssa(function, sleigh.language(), &model);
@@ -89,6 +89,16 @@ fn main() {
             println!(
                 "  ssa: {values} values, {phis} phis, {loops} loops, {:.2?}",
                 start.elapsed()
+            );
+            let calls = program
+                .functions
+                .values()
+                .flat_map(|function| &function.calls)
+                .filter(|call| !call.tail)
+                .count();
+            println!(
+                "  calls with a known stack change of their own: {} of {calls}",
+                model.stack_changes.len()
             );
         }
         if std::env::args().any(|a| a == "-o") {

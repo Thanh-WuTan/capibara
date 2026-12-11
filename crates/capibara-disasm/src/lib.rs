@@ -25,7 +25,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use capibara_ir::{
     CallModel, Dominators, Graph, Instruction, LanguageInfo, Loop, Ssa, build_ssa, find_loops,
 };
-use capibara_loader::{Arch, EntryKind, Image};
+use capibara_loader::{Arch, EntryKind, Image, ImportName};
 use serde::{Deserialize, Serialize};
 
 pub use explore::recover;
@@ -52,7 +52,28 @@ pub fn call_model(image: &Image, language: &LanguageInfo) -> CallModel {
             Arch::X86_64 => "RSP",
         }),
         stack_change: convention.extrapop,
+        stack_changes: Default::default(),
     }
+}
+
+/// Returns the name of the import in a slot, resolving ordinals that
+/// Capibara knows.
+pub(crate) fn import_name(image: &Image, slot: u64) -> Option<String> {
+    let import = image.import_at(slot)?;
+    match &import.name {
+        ImportName::Name(name) => Some(name.clone()),
+        ImportName::Ordinal(ordinal) => {
+            capibara_platform::ordinal_name(&import.library, *ordinal).map(str::to_string)
+        }
+    }
+}
+
+/// Returns the number of bytes that a call to the import in a slot adds to
+/// the stack pointer, counting the return address, if Capibara knows it.
+pub(crate) fn import_stack_change(image: &Image, slot: u64) -> Option<u64> {
+    let import = image.import_at(slot)?;
+    let name = import_name(image, slot)?;
+    capibara_platform::import_stack_change(image.arch, image.format, &import.library, &name)
 }
 pub use flow::{Flow, classify};
 
@@ -326,6 +347,77 @@ impl Program {
                 .iter()
                 .any(|block| block.instructions.contains(&address))
         })
+    }
+    /// Returns the call model for SSA form, with the stack change of each
+    /// call to a function that removes its own arguments: imports whose
+    /// prototypes Capibara knows, and functions of the file whose returns
+    /// all remove the same number of bytes.
+    pub fn call_model(&self, image: &Image, language: &LanguageInfo) -> CallModel {
+        let mut model = call_model(image, language);
+        if model.stack_change.is_some() {
+            // The caller removes the arguments, whatever the callee.
+            return model;
+        }
+        let size = u64::from(image.arch.pointer_size());
+        let popped: BTreeMap<u64, u64> = self
+            .functions
+            .values()
+            .filter_map(|function| {
+                self.popped(image, function)
+                    .map(|bytes| (function.entry, bytes))
+            })
+            .collect();
+        for function in self.functions.values() {
+            for call in function.calls.iter().filter(|call| !call.tail) {
+                let target = match call.target {
+                    CallTarget::Function(entry) => self
+                        .functions
+                        .get(&entry)
+                        .and_then(|callee| callee.thunk)
+                        .unwrap_or(call.target),
+                    other => other,
+                };
+                let change = match target {
+                    CallTarget::Import(slot) => import_stack_change(image, slot),
+                    CallTarget::Function(entry) => popped.get(&entry).map(|bytes| size + bytes),
+                    CallTarget::Unknown => None,
+                };
+                if let Some(change) = change {
+                    model.stack_changes.insert(call.address, change);
+                }
+            }
+        }
+        model
+    }
+
+    /// Returns the number of argument bytes that every return of a function
+    /// removes, from the operand of `ret`, or None if they differ or the
+    /// function doesn't return.
+    fn popped(&self, image: &Image, function: &Function) -> Option<u64> {
+        let mut popped = None;
+        for block in &function.blocks {
+            let Some(&last) = block.instructions.last() else {
+                continue;
+            };
+            if self.instructions.get(&last).map(|insn| insn.flow) != Some(Flow::Return) {
+                continue;
+            }
+            // Skip a BND or REP prefix.
+            let mut address = last;
+            while matches!(image.read_u8(address), Some(0xf2 | 0xf3)) {
+                address += 1;
+            }
+            let bytes = match image.read_u8(address)? {
+                0xc3 => 0,
+                0xc2 => u64::from(image.read_u16(address + 1)?),
+                _ => return None,
+            };
+            if popped.is_some_and(|known| known != bytes) {
+                return None;
+            }
+            popped = Some(bytes);
+        }
+        popped
     }
 
     /// Builds SSA form for a function. The blocks of the result follow the
