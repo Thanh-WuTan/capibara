@@ -21,6 +21,10 @@ use yaml_rust2::{Yaml, YamlLoader};
 
 use crate::compile::{PackSource, Scope, Severity, compile};
 
+/// The most alternatives that a conjunction at the instruction scope may
+/// multiply into before a part of it becomes a helper predicate.
+const MAX_ALTERNATIVES: usize = 32;
+
 /// A capa rule file to import.
 #[derive(Clone, Debug)]
 pub struct CapaFile {
@@ -197,6 +201,13 @@ fn parse_regex(text: &str) -> Option<String> {
 /// Parses a feature from its key and value.
 fn parse_feature(key: &str, value: &Yaml) -> Result<Node, String> {
     let text = scalar(value).ok_or_else(|| format!("feature {key} needs a value"))?;
+    // capa allows an inline description after " = " in every feature but
+    // strings, whose text may contain it.
+    let text = if key == "string" {
+        text
+    } else {
+        without_description(&text).to_string()
+    };
     let feature = match key {
         "api" => Feature::Api(text),
         "import" => Feature::Import(text),
@@ -728,7 +739,23 @@ impl Translator<'_> {
         let several = parts.len() > 1;
         let mut result = always();
         for mut part in parts {
-            if several && part.len() > 1 {
+            // A part with several literals usually has variables of its
+            // own, such as the instruction where a feature occurs. It
+            // becomes a helper of the location alone, so that the clause
+            // tests that each part holds instead of joining every match of
+            // one part with every match of the others.
+            //
+            // At the instruction scope, every part tests the same
+            // instruction, so parts stay in the clause unless their
+            // alternatives would multiply past the limit. Helpers there
+            // would hold a fact for every instruction with a common
+            // feature.
+            let separate = if scope == Scope::Instruction {
+                part.len() > 1 && result.len() * part.len() > MAX_ALTERNATIVES
+            } else {
+                part.len() > 1 || part.iter().any(|conj| conj.lits.len() > 1)
+            };
+            if several && separate {
                 let name = self.helper(&part, scope, location, "");
                 part = atom(
                     Self::call_helper(&name, scope, location),
@@ -748,26 +775,22 @@ impl Translator<'_> {
         if part.is_empty() {
             return Vec::new();
         }
-        let part = if part.len() > 1 {
-            let name = self.helper(&part, inner_scope, inner, "");
-            atom(Self::call_helper(&name, inner_scope, inner), true)
-        } else {
-            part.into_iter()
-                .map(|mut conj| {
-                    if !conj.binds {
-                        conj.lits.insert(
-                            0,
-                            Lit {
-                                text: domain(inner_scope, inner),
-                                late: false,
-                            },
-                        );
-                        conj.binds = true;
-                    }
-                    conj
-                })
-                .collect()
-        };
+        let part: Dnf = part
+            .into_iter()
+            .map(|mut conj| {
+                if !conj.binds {
+                    conj.lits.insert(
+                        0,
+                        Lit {
+                            text: domain(inner_scope, inner),
+                            late: false,
+                        },
+                    );
+                    conj.binds = true;
+                }
+                conj
+            })
+            .collect();
         product(&part, &atom(link, true))
     }
 
@@ -867,10 +890,14 @@ impl Translator<'_> {
         if inner_scope == scope {
             return self.node(child, scope, location);
         }
+        let inner = self.variable();
         let link = match (scope, inner_scope) {
-            (Scope::Function, Scope::Block) => "block",
-            (Scope::Function, Scope::Instruction) => "in_function",
-            (Scope::Block, Scope::Instruction) => "in_block",
+            (Scope::File, Scope::Function) => format!("function({inner})"),
+            (Scope::File, Scope::Block) => format!("block({inner}, _)"),
+            (Scope::File, Scope::Instruction) => format!("insn({inner}, _)"),
+            (Scope::Function, Scope::Block) => format!("block({inner}, {location})"),
+            (Scope::Function, Scope::Instruction) => format!("in_function({inner}, {location})"),
+            (Scope::Block, Scope::Instruction) => format!("in_block({inner}, {location})"),
             _ => {
                 return self.never(format!(
                     "a {} subscope inside a {} scope",
@@ -879,14 +906,8 @@ impl Translator<'_> {
                 ));
             }
         };
-        let inner = self.variable();
         let body = self.node(child, inner_scope, &inner);
-        self.linked(
-            body,
-            inner_scope,
-            &inner,
-            format!("{link}({inner}, {location})"),
-        )
+        self.linked(body, inner_scope, &inner, link)
     }
 
     /// Translates a feature that occurs at instructions, at the instruction
@@ -1248,6 +1269,9 @@ impl Translator<'_> {
 
     /// Translates a count of a feature's occurrences in the scope.
     fn count(&mut self, feature: &Feature, bound: Bound, scope: Scope, location: &str) -> Dnf {
+        if let Feature::Match(name) = feature {
+            return self.count_matches(name, bound, scope, location);
+        }
         // Characteristics of functions that count callers and callees.
         if let Feature::Characteristic(name) = feature
             && scope == Scope::Function
@@ -1307,7 +1331,18 @@ impl Translator<'_> {
                 if dnf.is_empty() {
                     return Vec::new();
                 }
-                let helper = self.helper(&dnf, Scope::Instruction, &site, "");
+                // A feature with one alternative goes in the count itself;
+                // one with several becomes a helper of the instruction.
+                let feature = if let [conj] = dnf.as_slice() {
+                    conj.lits
+                        .iter()
+                        .map(|lit| lit.text.clone())
+                        .collect::<Vec<_>>()
+                        .join(", ")
+                } else {
+                    let helper = self.helper(&dnf, Scope::Instruction, &site, "");
+                    format!("{helper}({site})")
+                };
                 let link = if scope == Scope::Function {
                     "in_function"
                 } else {
@@ -1318,7 +1353,7 @@ impl Translator<'_> {
                     .into_iter()
                     .map(|comparison| {
                         late(format!(
-                            "count({site}; {link}({site}, {location}), {helper}({site})) {comparison}"
+                            "count({site}; {link}({site}, {location}), {feature}) {comparison}"
                         ))
                     })
                     .collect();
@@ -1362,10 +1397,10 @@ impl Translator<'_> {
         }
     }
 
-    /// Translates `match`: a reference to a rule by name, or to every rule
-    /// in a namespace.
-    fn reference(&mut self, name: &str, scope: Scope, location: &str) -> Dnf {
-        let targets: Vec<Known> = match self.known.get(name) {
+    /// Returns the rules that `match` names: one rule, or every rule in a
+    /// namespace.
+    fn targets(&self, name: &str) -> Vec<Known> {
+        match self.known.get(name) {
             Some(known) => vec![known.clone()],
             None => self
                 .known
@@ -1380,7 +1415,59 @@ impl Translator<'_> {
                 })
                 .cloned()
                 .collect(),
+        }
+    }
+
+    /// Translates a count of the places in the scope where the rules that
+    /// `match` names matched.
+    fn count_matches(&mut self, name: &str, bound: Bound, scope: Scope, location: &str) -> Dnf {
+        let targets = self.targets(name);
+        self.next_helper += 1;
+        let helper = format!("{}_{}", self.prefix, self.next_helper);
+        let mut clauses = Vec::new();
+        for target in targets.iter().filter(|target| target.possible) {
+            let rule = &target.name;
+            let clause = match (scope, target.scope) {
+                (Scope::File, _) => format!("{helper}(X) :-\n    capability({rule}, X)."),
+                (outer, inner) if outer == inner => {
+                    format!("{helper}(X, X) :-\n    capability({rule}, X).")
+                }
+                (Scope::Function, Scope::Block) => {
+                    format!("{helper}(X, L) :-\n    capability({rule}, X),\n    block(X, L).")
+                }
+                (Scope::Function, Scope::Instruction) => {
+                    format!("{helper}(X, L) :-\n    capability({rule}, X),\n    in_function(X, L).")
+                }
+                (Scope::Block, Scope::Instruction) => {
+                    format!("{helper}(X, L) :-\n    capability({rule}, X),\n    in_block(X, L).")
+                }
+                _ => continue,
+            };
+            clauses.push(clause);
+        }
+        if clauses.is_empty() {
+            return self.never(format!(
+                "count of matches of {name}, which can't match at this scope"
+            ));
+        }
+        self.helpers.extend(clauses);
+        let counted = self.variable();
+        let call = match scope {
+            Scope::File => format!("{helper}({counted})"),
+            _ => format!("{helper}({counted}, {location})"),
         };
+        let counts = bound
+            .comparisons()
+            .into_iter()
+            .map(|comparison| late(format!("count({counted}; {call}) {comparison}")))
+            .collect();
+        self.and(counts, scope, location)
+    }
+
+    /// Translates `match`: a reference to a rule by name, or to every rule
+    /// in a namespace.
+    fn reference(&mut self, name: &str, scope: Scope, location: &str) -> Dnf {
+        let targets = self.targets(name);
         if targets.is_empty() {
             return self.never(format!("match of unknown rule {name}"));
         }
