@@ -578,6 +578,7 @@ fn read_runtime_functions(image: &mut Image, directory: Directory) {
             size: end.checked_sub(begin).map(u64::from),
             fragment,
             source: FunctionStartSource::Pdata,
+            landing_pads: Vec::new(),
         });
     }
     image.function_starts.extend(starts);
@@ -618,6 +619,7 @@ fn read_load_config(image: &mut Image, directory: Directory) {
                 size: None,
                 fragment: false,
                 source: FunctionStartSource::SafeSeh,
+                landing_pads: Vec::new(),
             });
         }
     }
@@ -645,6 +647,7 @@ fn read_load_config(image: &mut Image, directory: Directory) {
                 size: None,
                 fragment: false,
                 source: FunctionStartSource::ControlFlowGuard,
+                landing_pads: Vec::new(),
             });
         }
     }

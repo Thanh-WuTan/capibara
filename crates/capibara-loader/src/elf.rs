@@ -13,8 +13,8 @@ use object::read::elf::{FileHeader, ProgramHeader, SectionHeader};
 
 use crate::{
     Arch, CodeSection, EntryKind, EntryPoint, Export, Format, FunctionStart, FunctionStartSource,
-    Image, Import, ImportName, LoadError, Os, Permissions, Pointer, Region, Section, Symbol,
-    SymbolSource, clamp_size, entropy, file_bytes, limits,
+    Image, Import, ImportName, LandingPad, LoadError, Os, Permissions, Pointer, Region, Section,
+    Symbol, SymbolSource, clamp_size, entropy, file_bytes, limits,
 };
 
 // Dynamic section tags.
@@ -939,7 +939,10 @@ fn eh_frame_from_header(image: &Image, header: u64) -> Option<u64> {
 /// Reads the function starts from the frame description entries in
 /// `.eh_frame`.
 fn read_eh_frame(image: &mut Image, address: u64, size: u64) {
-    use gimli::{BaseAddresses, CieOrFde, EhFrame, LittleEndian, UnwindSection};
+    use gimli::{
+        BaseAddresses, CfaRule, CieOrFde, EhFrame, LittleEndian, Register, UnwindContext,
+        UnwindSection,
+    };
 
     // Only the bytes that the file provides can hold entries.
     let Some(available) = image.bytes_from(address) else {
@@ -954,6 +957,14 @@ fn read_eh_frame(image: &mut Image, address: u64, size: u64) {
     if let Some(got) = image.got {
         bases = bases.set_got(got);
     }
+    // At a function's first instruction, the frame address is the stack
+    // pointer plus the return address: DWARF register 7 (RSP) plus 8, or
+    // register 4 (ESP) plus 4.
+    let entry_frame = match image.arch {
+        Arch::X86 => (Register(4), 4),
+        Arch::X86_64 => (Register(7), 8),
+    };
+    let mut context = Box::new(UnwindContext::new());
     let mut entries = eh_frame.entries(&bases);
     let mut starts = Vec::new();
     while starts.len() < limits::FUNCTION_STARTS {
@@ -979,14 +990,162 @@ fn read_eh_frame(image: &mut Image, address: u64, size: u64) {
         if start == 0 || fde.len() == 0 {
             continue;
         }
+        let fragment = fde
+            .rows(&eh_frame, &bases, &mut context)
+            .ok()
+            .and_then(|mut rows| rows.next_row().ok().flatten().map(|row| row.cfa().clone()))
+            .is_some_and(|cfa| match cfa {
+                CfaRule::RegisterAndOffset { register, offset } => {
+                    (register, offset) != entry_frame
+                }
+                CfaRule::Expression(_) => true,
+            });
+        let landing_pads = match fde.lsda() {
+            Some(gimli::Pointer::Direct(lsda)) => read_lsda(image, lsda, start),
+            _ => Vec::new(),
+        };
         starts.push(FunctionStart {
             address: start,
             size: Some(fde.len()),
-            fragment: false,
+            fragment,
             source: FunctionStartSource::EhFrame,
+            landing_pads,
         });
     }
     image.function_starts.extend(starts);
+}
+
+/// Reads the call-site table of the language-specific data that C++ and
+/// Rust compilers write for a function, which `.gcc_except_table` holds.
+fn read_lsda(image: &Image, lsda: u64, function: u64) -> Vec<LandingPad> {
+    const OMIT: u8 = 0xff;
+    let mut reader = EncodedReader {
+        image,
+        position: lsda,
+    };
+    let mut pads = Vec::new();
+    let mut read = || -> Option<()> {
+        let landing_base = match reader.byte()? {
+            OMIT => function,
+            encoding => reader.encoded(encoding)?,
+        };
+        if reader.byte()? != OMIT {
+            // The offset of the type table, which isn't needed.
+            reader.uleb128()?;
+        }
+        let call_site_encoding = reader.byte()?;
+        let table_length = reader
+            .uleb128()?
+            .min(reader.image.file_backed(reader.position));
+        let table_end = reader.position.checked_add(table_length)?;
+        let mut entries = 0;
+        while reader.position < table_end && entries < limits::CALLBACKS {
+            entries += 1;
+            let start = reader.encoded(call_site_encoding)?;
+            let length = reader.encoded(call_site_encoding)?;
+            let pad = reader.encoded(call_site_encoding)?;
+            reader.uleb128()?;
+            if pad != 0 {
+                let start = function.wrapping_add(start);
+                pads.push(LandingPad {
+                    start,
+                    end: start.wrapping_add(length),
+                    pad: landing_base.wrapping_add(pad),
+                });
+            }
+        }
+        Some(())
+    };
+    read();
+    pads
+}
+
+/// Reads the pointer encodings of exception-handling data from memory.
+struct EncodedReader<'a> {
+    image: &'a Image,
+    position: u64,
+}
+
+impl EncodedReader<'_> {
+    fn byte(&mut self) -> Option<u8> {
+        let value = self.image.read_u8(self.position)?;
+        self.position = self.position.wrapping_add(1);
+        Some(value)
+    }
+
+    fn uleb128(&mut self) -> Option<u64> {
+        let mut value = 0u64;
+        for shift in (0..64).step_by(7) {
+            let byte = self.byte()?;
+            value |= u64::from(byte & 0x7f) << shift;
+            if byte & 0x80 == 0 {
+                return Some(value);
+            }
+        }
+        None
+    }
+
+    fn sleb128(&mut self) -> Option<u64> {
+        let mut value = 0i64;
+        let mut shift = 0;
+        loop {
+            let byte = self.byte()?;
+            value |= i64::from(byte & 0x7f) << shift;
+            shift += 7;
+            if byte & 0x80 == 0 {
+                if shift < 64 && byte & 0x40 != 0 {
+                    value |= -1i64 << shift;
+                }
+                return Some(value as u64);
+            }
+            if shift >= 64 {
+                return None;
+            }
+        }
+    }
+
+    /// Reads a value in one of the `DW_EH_PE` encodings. Only the
+    /// encodings that call-site tables use are supported: absolute values
+    /// and values relative to the field.
+    fn encoded(&mut self, encoding: u8) -> Option<u64> {
+        let field = self.position;
+        let value = match encoding & 0x0f {
+            0x00 => {
+                let size = u64::from(self.image.arch.pointer_size());
+                let value = self.image.read_pointer(self.position)?;
+                self.position = self.position.wrapping_add(size);
+                value
+            }
+            0x01 => self.uleb128()?,
+            0x02 => self.fixed(2, false)?,
+            0x03 => self.fixed(4, false)?,
+            0x04 => self.fixed(8, false)?,
+            0x09 => self.sleb128()?,
+            0x0a => self.fixed(2, true)?,
+            0x0b => self.fixed(4, true)?,
+            0x0c => self.fixed(8, true)?,
+            _ => return None,
+        };
+        match encoding & 0x70 {
+            0x00 => Some(value),
+            0x10 => Some(field.wrapping_add(value)),
+            _ => None,
+        }
+    }
+
+    fn fixed(&mut self, size: u64, signed: bool) -> Option<u64> {
+        let mut buffer = [0u8; 8];
+        if !self.image.read(self.position, &mut buffer[..size as usize]) {
+            return None;
+        }
+        self.position = self.position.wrapping_add(size);
+        let value = u64::from_le_bytes(buffer);
+        if signed && size < 8 {
+            let shift = 64 - size * 8;
+            return Some((((value << shift) as i64) >> shift) as u64);
+        }
+        Some(value)
+    }
 }
 
 /// Works out the operating system from the ABI byte, the interpreter, the
