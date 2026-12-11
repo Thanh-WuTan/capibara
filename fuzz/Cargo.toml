@@ -1,0 +1,33 @@
+[package]
+name = "capibara-fuzz"
+version = "0.0.0"
+edition = "2024"
+publish = false
+
+[package.metadata]
+cargo-fuzz = true
+
+[dependencies]
+capibara-ir = { path = "../crates/capibara-ir" }
+capibara-loader = { path = "../crates/capibara-loader" }
+capibara-sleigh = { path = "../crates/capibara-sleigh" }
+libfuzzer-sys = "0.4.10"
+
+# The fuzz targets are their own workspace, so that the main workspace
+# builds without libFuzzer.
+[workspace]
+members = ["."]
+
+[[bin]]
+name = "lift"
+path = "fuzz_targets/lift.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "load"
+path = "fuzz_targets/load.rs"
+test = false
+doc = false
+bench = false
