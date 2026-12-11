@@ -285,6 +285,7 @@ fn build_report(
             size: image.file_size,
             format: format_name(image.format).into(),
             arch: arch_name(image.arch).into(),
+            base_address: address(image.base),
             os: image.os.to_string(),
             packing_signs: image
                 .packing_signs

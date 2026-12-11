@@ -14,6 +14,7 @@ fn report() -> Report {
             size: 4096,
             format: "pe".into(),
             arch: "x86_64".into(),
+            base_address: "0x140000000".into(),
             os: "windows".into(),
             packing_signs: vec![PackingSign {
                 kind: "high_entropy".into(),

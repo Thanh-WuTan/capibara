@@ -39,6 +39,10 @@ pub struct Sample {
     pub format: String,
     /// The architecture: x86 or x86_64.
     pub arch: String,
+    /// The address at which Capibara loaded the file, which every address
+    /// in the report assumes: the preferred base of PE files, and zero for
+    /// position-independent ELF files.
+    pub base_address: String,
     /// The operating system that the file targets.
     pub os: String,
     /// Signs that the file is packed.
