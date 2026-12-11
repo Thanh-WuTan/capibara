@@ -1,6 +1,8 @@
 //! The `capibara` command.
 
+mod analyze;
 mod lift;
+mod pack;
 
 use std::path::PathBuf;
 use std::process::ExitCode;
@@ -17,6 +19,22 @@ struct Cli {
 
 #[derive(Subcommand)]
 enum Command {
+    /// Find the capabilities of a file and measure its obfuscation.
+    ///
+    /// Loads the file, recovers its code, extracts facts, runs the rules
+    /// of the installed packs and of --pack directories, and writes a
+    /// report.
+    Analyze(AnalyzeArgs),
+
+    /// Write the facts of a file to a snapshot.
+    ///
+    /// Rule packs test their rules against snapshots, so that authors can
+    /// share tests without sharing samples.
+    Extract(ExtractArgs),
+
+    /// Install, update, list, check, and test rule packs.
+    Pack(PackArgs),
+
     /// Lift machine code to p-code and print it.
     ///
     /// Without --all, lifts --count instructions in a linear sweep that
@@ -66,6 +84,109 @@ struct LiftArgs {
     base: u64,
 }
 
+/// Options for the analyze command.
+#[derive(clap::Args)]
+struct AnalyzeArgs {
+    /// The file to analyze: a PE or ELF file, or raw code with --raw.
+    file: PathBuf,
+
+    /// Use the rules of the pack in this directory too. Repeat for more
+    /// packs. Its dependencies come from next to it or from the installed
+    /// packs.
+    #[arg(long, value_name = "DIRECTORY")]
+    pack: Vec<PathBuf>,
+
+    /// Don't use the installed packs.
+    #[arg(long)]
+    no_installed: bool,
+
+    /// Write JSON instead of text.
+    #[arg(long)]
+    json: bool,
+
+    /// Write the report to this file instead of standard output.
+    #[arg(long, short)]
+    output: Option<PathBuf>,
+
+    /// The most join steps that rule evaluation may take.
+    #[arg(long, default_value_t = capibara_rules::DEFAULT_BUDGET)]
+    budget: u64,
+
+    /// The directory of installed packs. Defaults to CAPIBARA_HOME or
+    /// ~/.local/share/capibara.
+    #[arg(long, value_name = "DIRECTORY")]
+    home: Option<PathBuf>,
+
+    /// Treat the file as raw code for this architecture.
+    #[arg(long, value_enum)]
+    raw: Option<RawArch>,
+
+    /// The address of the first byte of a raw file.
+    #[arg(long, value_parser = parse_address, default_value = "0", requires = "raw")]
+    base: u64,
+}
+
+/// Options for the extract command.
+#[derive(clap::Args)]
+struct ExtractArgs {
+    /// The file: a PE or ELF file, or raw code with --raw.
+    file: PathBuf,
+
+    /// Write the snapshot to this file instead of standard output.
+    #[arg(long, short)]
+    output: Option<PathBuf>,
+
+    /// Treat the file as raw code for this architecture.
+    #[arg(long, value_enum)]
+    raw: Option<RawArch>,
+
+    /// The address of the first byte of a raw file.
+    #[arg(long, value_parser = parse_address, default_value = "0", requires = "raw")]
+    base: u64,
+}
+
+/// Options for the pack commands.
+#[derive(clap::Args)]
+struct PackArgs {
+    /// The directory of installed packs. Defaults to CAPIBARA_HOME or
+    /// ~/.local/share/capibara.
+    #[arg(long, value_name = "DIRECTORY", global = true)]
+    home: Option<PathBuf>,
+
+    #[command(subcommand)]
+    command: PackCommand,
+}
+
+#[derive(Subcommand)]
+enum PackCommand {
+    /// Install a pack and the packs it depends on.
+    ///
+    /// SOURCE is a local directory, or a Git URL with an optional @ and a
+    /// version or requirement, such as https://example.com/core.git@^1.0.
+    /// Git tags name versions.
+    Add {
+        /// Where the pack comes from.
+        source: String,
+    },
+    /// Move installed packs to the newest versions that their requirements
+    /// allow.
+    Update,
+    /// List the installed packs.
+    List,
+    /// Check the rules of a pack.
+    Lint {
+        /// The pack's directory.
+        #[arg(default_value = ".")]
+        directory: PathBuf,
+    },
+    /// Run the tests of a pack against its snapshots.
+    Test {
+        /// The pack's directory.
+        #[arg(default_value = ".")]
+        directory: PathBuf,
+    },
+}
+
 /// Architectures for raw files.
 #[derive(Clone, Copy, ValueEnum)]
 enum RawArch {
@@ -87,6 +208,9 @@ fn parse_address(text: &str) -> Result<u64, String> {
 fn main() -> ExitCode {
     let cli = Cli::parse();
     let result = match cli.command {
+        Command::Analyze(args) => analyze::analyze_command(&args),
+        Command::Extract(args) => analyze::extract_command(&args),
+        Command::Pack(args) => pack::run_command(&args),
         Command::Lift(args) => lift::run(&args),
     };
     match result {

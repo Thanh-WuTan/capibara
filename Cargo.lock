@@ -81,8 +81,13 @@ name = "capibara-cli"
 version = "0.1.0"
 dependencies = [
  "anyhow",
+ "capibara-disasm",
+ "capibara-facts",
  "capibara-ir",
  "capibara-loader",
+ "capibara-metrics",
+ "capibara-report",
+ "capibara-rules",
  "capibara-sleigh",
  "clap",
  "serde",

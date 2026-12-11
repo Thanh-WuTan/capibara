@@ -1,0 +1,11 @@
+# Rules about processes.
+
+rule host.process.exit_syscall {
+  meta {
+    name = "terminate the process with a system call"
+    scope = instruction
+  }
+
+  match(S) :- syscall(S, "exit").
+  match(S) :- syscall(S, "exit_group").
+}
