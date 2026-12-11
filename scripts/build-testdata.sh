@@ -47,6 +47,17 @@ echo "Building ELF files."
 "${objcopy}" --strip-sections "${out}/features-elf-x86_64" \
   "${out}/features-elf-x86_64-nosections"
 "${cc_gcc}" -O2 -o "${out}/hello-elf-x86_64" "${src}/hello.c"
+"${cc_gcc}" -O2 -shared -fPIC "${freestanding[@]}" \
+  -o "${out}/library-elf-x86_64.so" "${src}/library.c"
+"${clang}" -m32 -O2 -shared -fPIC -fasynchronous-unwind-tables \
+  "${freestanding[@]}" -o "${out}/library-elf-i386.so" "${src}/library.c"
+"${objcopy}" --strip-sections "${out}/library-elf-x86_64.so" \
+  "${out}/library-elf-x86_64-nosections.so"
+# LLVM's linker leaves relocated slots zero in the file, unlike the GNU
+# linker. rust-lld acts as ld.lld when it runs under that name.
+ln -s "${rust_lld}" "${work}/ld.lld"
+"${clang}" --ld-path="${work}/ld.lld" -O2 -shared -fPIC "${freestanding[@]}" \
+  -o "${out}/library-elf-x86_64-lld.so" "${src}/library.c"
 
 echo "Building PE files."
 cat > "${work}/kernel32.def" <<'EOF'
@@ -67,14 +78,67 @@ build_pe() {
   local target="$1" machine="$2" library="$3" output="$4"
   "${clang}" --target="${target}" -O2 "${freestanding[@]}" \
     -c -o "${work}/features-${machine}.obj" "${src}/features.c"
+  # /Brepro replaces the time stamp with a hash, so that builds repeat.
   "${rust_lld}" -flavor link /entry:start /subsystem:console /nodefaultlib \
-    /machine:"${machine}" /out:"${output}" \
+    /Brepro /machine:"${machine}" /out:"${output}" \
     "${work}/features-${machine}.obj" "${library}"
 }
 build_pe x86_64-pc-windows-msvc x64 "${work}/kernel32-x64.lib" \
   "${out}/features-pe-x86_64.exe"
 build_pe i686-pc-windows-msvc x86 "${work}/kernel32-x86.lib" \
   "${out}/features-pe-i386.exe"
+
+# The library imports GetTickCount from kernel32.dll and MessageBeep from
+# user32.dll, which it loads on first use.
+cat > "${work}/library-kernel32.def" <<'EOF'
+LIBRARY kernel32.dll
+EXPORTS
+  GetTickCount@0
+EOF
+cat > "${work}/library-user32.def" <<'EOF'
+LIBRARY user32.dll
+EXPORTS
+  MessageBeep@4
+EOF
+cat > "${work}/library.def" <<'EOF'
+LIBRARY library.dll
+EXPORTS
+  add
+  counter DATA
+  hidden @7 NONAME
+  ticks
+  beep
+  tick_count = kernel32.GetTickCount
+EOF
+
+build_library() {
+  local target="$1" machine="$2" dlltool_machine="$3" output="$4"
+  local kill_at=()
+  for library in kernel32 user32; do
+    if [[ "${machine}" == x86 ]]; then
+      cp "${work}/library-${library}.def" "${work}/${library}-${machine}.def"
+      kill_at=(-k)
+    else
+      sed 's/@[0-9]*$//' "${work}/library-${library}.def" \
+        > "${work}/${library}-${machine}.def"
+    fi
+    "${dlltool}" -m "${dlltool_machine}" "${kill_at[@]}" \
+      -d "${work}/${library}-${machine}.def" \
+      -l "${work}/library-${library}-${machine}.lib"
+  done
+  "${clang}" --target="${target}" -O2 "${freestanding[@]}" \
+    -c -o "${work}/library-${machine}.obj" "${src}/library.c"
+  # /debug:symtab keeps a COFF symbol table, as MinGW toolchains do.
+  "${rust_lld}" -flavor link /dll /entry:DllMain /nodefaultlib /Brepro \
+    /machine:"${machine}" /def:"${work}/library.def" \
+    /delayload:user32.dll /debug:symtab /out:"${output}" \
+    /implib:"${work}/library-${machine}.lib" \
+    "${work}/library-${machine}.obj" "${work}/library-kernel32-${machine}.lib" \
+    "${work}/library-user32-${machine}.lib"
+}
+build_library x86_64-pc-windows-msvc x64 i386:x86-64 \
+  "${out}/library-pe-x86_64.dll"
+build_library i686-pc-windows-msvc x86 i386 "${out}/library-pe-i386.dll"
 
 echo "Built:"
 ls -l "${out}"
