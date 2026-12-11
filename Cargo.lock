@@ -116,6 +116,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "capibara-platform"
+version = "0.1.0"
+dependencies = [
+ "capibara-ir",
+ "capibara-loader",
+ "capibara-sleigh",
+ "roxmltree",
+]
+
+[[package]]
 name = "capibara-sleigh"
 version = "0.1.0"
 dependencies = [

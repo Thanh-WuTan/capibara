@@ -1,0 +1,54 @@
+# Names of functions that Windows programs often import by ordinal.
+#
+# Each line holds a library, an ordinal, and a function name. Lines that
+# start with # are comments. The Windows Sockets ordinals below have been
+# stable since Windows Sockets 1.1 and are the same in ws2_32.dll and
+# wsock32.dll.
+
+ws2_32.dll 1 accept
+ws2_32.dll 2 bind
+ws2_32.dll 3 closesocket
+ws2_32.dll 4 connect
+ws2_32.dll 5 getpeername
+ws2_32.dll 6 getsockname
+ws2_32.dll 7 getsockopt
+ws2_32.dll 8 htonl
+ws2_32.dll 9 htons
+ws2_32.dll 10 ioctlsocket
+ws2_32.dll 11 inet_addr
+ws2_32.dll 12 inet_ntoa
+ws2_32.dll 13 listen
+ws2_32.dll 14 ntohl
+ws2_32.dll 15 ntohs
+ws2_32.dll 16 recv
+ws2_32.dll 17 recvfrom
+ws2_32.dll 18 select
+ws2_32.dll 19 send
+ws2_32.dll 20 sendto
+ws2_32.dll 21 setsockopt
+ws2_32.dll 22 shutdown
+ws2_32.dll 23 socket
+ws2_32.dll 51 gethostbyaddr
+ws2_32.dll 52 gethostbyname
+ws2_32.dll 53 getprotobyname
+ws2_32.dll 54 getprotobynumber
+ws2_32.dll 55 getservbyname
+ws2_32.dll 56 getservbyport
+ws2_32.dll 57 gethostname
+ws2_32.dll 101 WSAAsyncSelect
+ws2_32.dll 102 WSAAsyncGetHostByAddr
+ws2_32.dll 103 WSAAsyncGetHostByName
+ws2_32.dll 104 WSAAsyncGetProtoByNumber
+ws2_32.dll 105 WSAAsyncGetProtoByName
+ws2_32.dll 106 WSAAsyncGetServByPort
+ws2_32.dll 107 WSAAsyncGetServByName
+ws2_32.dll 108 WSACancelAsyncRequest
+ws2_32.dll 109 WSASetBlockingHook
+ws2_32.dll 110 WSAUnhookBlockingHook
+ws2_32.dll 111 WSAGetLastError
+ws2_32.dll 112 WSASetLastError
+ws2_32.dll 113 WSACancelBlockingCall
+ws2_32.dll 114 WSAIsBlocking
+ws2_32.dll 115 WSAStartup
+ws2_32.dll 116 WSACleanup
+ws2_32.dll 151 __WSAFDIsSet
