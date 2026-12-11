@@ -61,6 +61,6 @@ GMP is the only library on this list that isn't permissive. Before M4, the proje
 
 ## Test files
 
-- The files in `testdata/bin` are built from Capibara's own sources by `scripts/build-testdata.sh`. The Windows import libraries are generated from a list of five `kernel32.dll` function names.
+- The files in `testdata/bin` are built from Capibara's own sources by `scripts/build-testdata.sh`. The Windows import libraries are generated from short lists of `kernel32.dll` and `user32.dll` function names.
 - `hello-elf-x86_64` is linked dynamically against the GNU C Library and contains its startup code. The C library's license allows linking that code into any program.
 - M0 also measured the differential tests on the Python 3.13.1 embeddable packages for Windows. Those files were used locally and aren't part of the repository.
