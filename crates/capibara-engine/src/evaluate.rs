@@ -1,5 +1,6 @@
 //! Semi-naive evaluation.
 
+use std::cell::Cell;
 use std::collections::{HashMap, HashSet};
 
 use thiserror::Error;
@@ -176,11 +177,13 @@ impl State {
         let mut outputs: Vec<Output> = Vec::new();
         let mut bindings: Vec<Option<Value>> = vec![None; rule.variables];
         let mut premises = Vec::new();
+        let produced = Cell::new(0u64);
         let mut join = Join {
             database: &self.database,
             steps: &mut self.steps,
             budget: self.budget,
             exhausted: &mut self.exhausted,
+            produced: &produced,
         };
         join.run(
             &rule.body,
@@ -195,6 +198,7 @@ impl State {
                     .map(|term| resolve(term, bindings))
                     .collect();
                 if let Some(values) = values {
+                    produced.set(produced.get() + 1);
                     outputs.push((
                         values,
                         if tracked {
@@ -206,6 +210,7 @@ impl State {
                 }
             },
         );
+        self.steps += produced.get() * FACT_COST;
         let head = rule.head.0 as usize;
         for (values, premises) in outputs {
             let (row, new) = self.database.relation_mut(head).insert(&values);
@@ -284,17 +289,29 @@ fn resolve(term: &Term, bindings: &[Option<Value>]) -> Option<Value> {
     }
 }
 
+/// The steps of the budget that each fact a rule derives costs. Derived
+/// facts take memory until evaluation ends, so they cost more than a join
+/// step, and the budget bounds memory as well as time: the default budget
+/// of two billion steps allows ten million derived facts.
+const FACT_COST: u64 = 200;
+
 struct Join<'a> {
     database: &'a Database,
     steps: &'a mut u64,
     budget: u64,
     exhausted: &'a mut bool,
+    /// The facts that the rule has derived so far in this join.
+    produced: &'a Cell<u64>,
 }
 
 impl Join<'_> {
     fn step(&mut self) -> bool {
         *self.steps += 1;
-        if *self.steps > self.budget {
+        if self
+            .steps
+            .saturating_add(self.produced.get().saturating_mul(FACT_COST))
+            > self.budget
+        {
             *self.exhausted = true;
         }
         !*self.exhausted

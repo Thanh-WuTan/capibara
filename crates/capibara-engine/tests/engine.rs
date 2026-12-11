@@ -295,7 +295,9 @@ fn stops_when_the_budget_runs_out() {
     }
     let outcome = evaluate(&program, database, 1000).unwrap();
     assert!(outcome.partial);
-    assert!(outcome.steps <= 1001);
+    // Each derived fact costs 200 steps, and evaluation stops within one
+    // step or fact of the budget.
+    assert!(outcome.steps <= 1000 + 201, "{}", outcome.steps);
     let full = evaluate(
         &closure_program(),
         {
@@ -309,6 +311,39 @@ fn stops_when_the_budget_runs_out() {
     )
     .unwrap();
     assert_eq!(full.database.relation(1).len(), 200 * 201 / 2);
+}
+
+#[test]
+fn derived_facts_cost_more_than_join_steps() {
+    // pair(X, Y) :- a(X), b(Y), a cross product of 10,000 facts that takes
+    // about 10,100 join steps.
+    let program = Program {
+        relations: vec![relation("a", 1), relation("b", 1), relation("pair", 2)],
+        rules: vec![Rule {
+            head: RelationId(2),
+            head_terms: vec![var(0), var(1)],
+            body: vec![atom(0, vec![var(0)]), atom(1, vec![var(1)])],
+            variables: 2,
+            label: "pair".into(),
+        }],
+    };
+    let database = || {
+        let mut database = Database::new([1, 1, 2]);
+        for value in 0..100 {
+            database.insert(0, &[Value::Int(value)]);
+            database.insert(1, &[Value::Int(value)]);
+        }
+        database
+    };
+    // The join steps fit in a budget of a million, but the facts don't, so
+    // evaluation stops before it holds them all.
+    let outcome = evaluate(&program, database(), 1_000_000).unwrap();
+    assert!(outcome.partial);
+    assert!(outcome.database.relation(2).len() < 5000);
+    let outcome = evaluate(&program, database(), 3_000_000).unwrap();
+    assert!(!outcome.partial);
+    assert_eq!(outcome.database.relation(2).len(), 10_000);
+    assert!(outcome.steps > 2_000_000);
 }
 
 #[test]
