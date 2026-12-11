@@ -6,9 +6,10 @@
 # don't need these compilers. Rebuild them only when a source changes, and
 # expect tests that depend on exact instruction counts to need updates.
 #
-# Needs gcc, clang, llvm-dlltool, llvm-objcopy, and rust-lld, which ships
-# with the Rust toolchain. Override the tool paths with the CC_GCC, CLANG,
-# LLVM_DLLTOOL, LLVM_OBJCOPY, and RUST_LLD environment variables.
+# Needs gcc, g++, clang, llvm-dlltool, llvm-objcopy, and rust-lld, which
+# ships with the Rust toolchain. Override the tool paths with the CC_GCC,
+# CXX_GCC, CLANG, LLVM_DLLTOOL, LLVM_OBJCOPY, and RUST_LLD environment
+# variables.
 
 set -euo pipefail
 
@@ -17,13 +18,14 @@ src="${root}/testdata/src"
 out="${root}/testdata/bin"
 
 cc_gcc="${CC_GCC:-gcc}"
+cxx_gcc="${CXX_GCC:-g++}"
 clang="${CLANG:-clang}"
 llvm_bin="$("${clang}" -print-prog-name=llvm-objcopy | xargs dirname)"
 dlltool="${LLVM_DLLTOOL:-${llvm_bin}/llvm-dlltool}"
 objcopy="${LLVM_OBJCOPY:-${llvm_bin}/llvm-objcopy}"
 rust_lld="${RUST_LLD:-$(find "$(rustc --print sysroot)" -name rust-lld -type f | head -n 1)}"
 
-for tool in "${cc_gcc}" "${clang}" "${dlltool}" "${objcopy}" "${rust_lld}"; do
+for tool in "${cc_gcc}" "${cxx_gcc}" "${clang}" "${dlltool}" "${objcopy}" "${rust_lld}"; do
   if ! command -v "${tool}" > /dev/null; then
     echo "Missing tool: ${tool}" >&2
     exit 1
@@ -47,6 +49,9 @@ echo "Building ELF files."
 "${objcopy}" --strip-sections "${out}/features-elf-x86_64" \
   "${out}/features-elf-x86_64-nosections"
 "${cc_gcc}" -O2 -o "${out}/hello-elf-x86_64" "${src}/hello.c"
+"${cxx_gcc}" -O2 -o "${out}/unwind-elf-x86_64" "${src}/unwind.cc"
+"${objcopy}" --strip-all "${out}/unwind-elf-x86_64" \
+  "${out}/unwind-elf-x86_64-stripped"
 "${cc_gcc}" -O2 -shared -fPIC "${freestanding[@]}" \
   -o "${out}/library-elf-x86_64.so" "${src}/library.c"
 "${clang}" -m32 -O2 -shared -fPIC -fasynchronous-unwind-tables \
