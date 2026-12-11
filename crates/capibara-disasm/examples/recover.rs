@@ -1,10 +1,11 @@
 //! Prints what code recovery finds in files. For development.
-use capibara_disasm::{CallTarget, Options, recover};
+use capibara_disasm::{CallTarget, Options, call_model, recover};
+use capibara_ir::Lifter;
 use capibara_sleigh::{Language, Sleigh};
 
 fn main() {
     let verbose = std::env::args().any(|a| a == "-v");
-    for path in std::env::args().skip(1).filter(|a| a != "-v" && a != "-o") {
+    for path in std::env::args().skip(1).filter(|a| !a.starts_with('-')) {
         let data = std::fs::read(&path).unwrap();
         let Ok(image) = capibara_loader::load(&data) else {
             println!("{path}: not loaded");
@@ -74,6 +75,21 @@ fn main() {
                 .filter(|a| program.functions.contains_key(a))
                 .count();
             println!("  symbol functions found: {found}/{}", symbols.len());
+        }
+        if std::env::args().any(|a| a == "-s") {
+            let start = std::time::Instant::now();
+            let model = call_model(&image, sleigh.language());
+            let (mut values, mut phis, mut loops) = (0, 0, 0);
+            for function in program.functions.values() {
+                let ssa = program.ssa(function, sleigh.language(), &model);
+                values += ssa.values.len();
+                phis += ssa.blocks.iter().map(|b| b.phis.len()).sum::<usize>();
+                loops += function.loops().len();
+            }
+            println!(
+                "  ssa: {values} values, {phis} phis, {loops} loops, {:.2?}",
+                start.elapsed()
+            );
         }
         if std::env::args().any(|a| a == "-o") {
             for (a, b) in overlaps(&program).iter().take(8) {
