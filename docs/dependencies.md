@@ -17,6 +17,15 @@ This document records Capibara's third-party code: what it is, why Capibara uses
 
 [third_party/README.md](../third_party/README.md) lists exactly what is vendored and how to update it.
 
+## Data derived from other projects
+
+| Project | Version | License | Use |
+|---|---|---|---|
+| Microsoft Win32 metadata, in the JSON form of `marlersoft/win32json` | Commit `071df49`, metadata 31.0.4-preview | MIT | The prototypes of 17,081 Windows functions in `data/platform/prototypes-windows.txt`. `win32json` has about 100 stars; Microsoft publishes the metadata for its own language projections. |
+| musl C library headers | Commit `7813e91` | MIT | The prototypes of 1,457 C library functions in `data/platform/prototypes-linux.txt`. |
+
+`scripts/generate-prototypes.py` makes the files from checkouts of both projects, and `data/platform` keeps both licenses. Capibara embeds the files in its executable, so a binary distribution must include the two license notices.
+
 ## Rust crates
 
 These are the crates that Capibara's own crates name directly. Star counts are approximate and were looked up in December 2026.
