@@ -22,11 +22,38 @@ mod value;
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use capibara_ir::Instruction;
-use capibara_loader::EntryKind;
+use capibara_ir::{
+    CallModel, Dominators, Graph, Instruction, LanguageInfo, Loop, Ssa, build_ssa, find_loops,
+};
+use capibara_loader::{Arch, EntryKind, Image};
 use serde::{Deserialize, Serialize};
 
 pub use explore::recover;
+
+/// Returns what calls do to registers in a file, from the default calling
+/// convention of its platform.
+pub fn call_model(image: &Image, language: &LanguageInfo) -> CallModel {
+    let convention =
+        capibara_platform::compiler_spec(image.arch, image.format).default_convention();
+    let register = |name: &str| {
+        language
+            .registers
+            .by_name(name)
+            .map(|register| register.varnode)
+    };
+    CallModel {
+        unaffected: convention
+            .unaffected
+            .iter()
+            .filter_map(|name| register(name))
+            .collect(),
+        stack_pointer: register(match image.arch {
+            Arch::X86 => "ESP",
+            Arch::X86_64 => "RSP",
+        }),
+        stack_change: convention.extrapop,
+    }
+}
 pub use flow::{Flow, classify};
 
 /// Limits on the work that recovery does.
@@ -222,6 +249,51 @@ impl Function {
             .ok()
             .map(|index| &self.blocks[index])
     }
+
+    /// Returns the control-flow graph, whose block 0 is the entry block,
+    /// and the start address of each block of the graph.
+    pub fn graph(&self) -> (Graph, Vec<u64>) {
+        let mut starts = vec![self.entry];
+        starts.extend(
+            self.blocks
+                .iter()
+                .map(|block| block.start)
+                .filter(|&start| start != self.entry),
+        );
+        let index: std::collections::HashMap<u64, usize> = starts
+            .iter()
+            .enumerate()
+            .map(|(position, &start)| (start, position))
+            .collect();
+        let edges = self.blocks.iter().flat_map(|block| {
+            let from = index[&block.start];
+            block
+                .successors
+                .iter()
+                .filter_map(|edge| index.get(&edge.target).map(|&to| (from, to)))
+                .collect::<Vec<_>>()
+        });
+        (Graph::new(starts.len(), edges), starts)
+    }
+
+    /// Returns the loops, with blocks given by the indices of
+    /// [`Function::graph`].
+    pub fn loops(&self) -> Vec<Loop> {
+        let (graph, _) = self.graph();
+        find_loops(&graph, &Dominators::new(&graph))
+    }
+
+    /// Returns the cyclomatic complexity: edges minus blocks plus two, over
+    /// the blocks that the entry reaches.
+    pub fn cyclomatic_complexity(&self) -> usize {
+        let (graph, _) = self.graph();
+        let reachable = graph.reverse_postorder();
+        let edges: usize = reachable
+            .iter()
+            .map(|&block| graph.successors(block).len())
+            .sum();
+        (edges + 2).saturating_sub(reachable.len())
+    }
 }
 
 /// The code that recovery found.
@@ -251,6 +323,30 @@ impl Program {
                 .iter()
                 .any(|block| block.instructions.contains(&address))
         })
+    }
+
+    /// Builds SSA form for a function. The blocks of the result follow the
+    /// order of [`Function::graph`].
+    pub fn ssa(&self, function: &Function, language: &LanguageInfo, calls: &CallModel) -> Ssa {
+        let (graph, starts) = function.graph();
+        let mut by_start: std::collections::HashMap<u64, &Block> = std::collections::HashMap::new();
+        for block in &function.blocks {
+            by_start.insert(block.start, block);
+        }
+        let blocks: Vec<Vec<&Instruction>> = starts
+            .iter()
+            .map(|start| {
+                by_start.get(start).map_or_else(Vec::new, |block| {
+                    block
+                        .instructions
+                        .iter()
+                        .filter_map(|address| self.instructions.get(address))
+                        .map(|insn| &insn.instruction)
+                        .collect()
+                })
+            })
+            .collect();
+        build_ssa(language, &blocks, &graph, calls)
     }
 
     /// Returns the number of pairs of instructions that overlap: an
