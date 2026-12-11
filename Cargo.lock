@@ -108,6 +108,21 @@ dependencies = [
 ]
 
 [[package]]
+name = "capibara-facts"
+version = "0.1.0"
+dependencies = [
+ "capibara-disasm",
+ "capibara-ir",
+ "capibara-loader",
+ "capibara-platform",
+ "capibara-sleigh",
+ "iced-x86",
+ "serde",
+ "thiserror",
+ "toml",
+]
+
+[[package]]
 name = "capibara-ir"
 version = "0.1.0"
 dependencies = [

@@ -1,0 +1,221 @@
+# The fact schema: the predicates that Capibara extracts from a file and
+# that rules match against.
+#
+# The schema follows semantic versioning. Adding a predicate is a minor
+# version change; changing the meaning or the arguments of a predicate is a
+# major version change. Until version 1.0, any release may change the
+# schema.
+#
+# Each predicate has arguments of two types: `int`, an unsigned 64-bit
+# integer, and `string`. Addresses are virtual addresses in the memory image.
+# A function is identified by the address of its entry, a block by the
+# address of its first instruction, and an instruction, also called a
+# site, by its address.
+
+version = "0.1.0"
+
+# The file.
+
+[[predicate]]
+name = "file"
+arguments = ["sha256: string", "format: string", "arch: string"]
+description = "The file being analyzed. Format is pe, elf, or raw. Arch is x86 or x86_64."
+
+[[predicate]]
+name = "os"
+arguments = ["name: string"]
+description = "The operating system that the file targets: windows, linux, android, freebsd, hurd, or unknown."
+
+[[predicate]]
+name = "section"
+arguments = ["name: string", "start: int", "end: int", "permissions: string", "entropy: int"]
+description = "A section, or an ELF segment when the file has no section headers. Permissions has the letters r, w, and x, with a dash for each permission that is missing. Entropy is the Shannon entropy of the section's file bytes, in thousandths of a bit per byte, from 0 to 8000."
+
+[[predicate]]
+name = "library"
+arguments = ["name: string"]
+description = "A library that the file needs, in lowercase."
+
+[[predicate]]
+name = "import"
+arguments = ["library: string", "name: string", "slot: int"]
+description = "An imported function or variable. Library is in lowercase, and empty for ELF imports whose library the file doesn't record. Imports by ordinal have the name #N, and also their known name if Capibara knows the ordinal. Slot is the address of the import address table or global offset table entry, or 0."
+
+[[predicate]]
+name = "export"
+arguments = ["name: string", "address: int"]
+description = "An exported function or variable. Exports by ordinal only have the name #N."
+
+[[predicate]]
+name = "forwarded_export"
+arguments = ["name: string", "target: string"]
+description = "A PE export that forwards to another library, such as NTDLL.RtlAllocateHeap."
+
+[[predicate]]
+name = "entry"
+arguments = ["address: int", "kind: string"]
+description = "An address where execution can start. Kind is program, export, tls_callback, init, preinit, or fini."
+
+[[predicate]]
+name = "packing_sign"
+arguments = ["kind: string", "detail: string"]
+description = "A sign that the file is packed. Kind is high_entropy_code, writable_code, empty_code, entry_outside_main_code, few_imports, only_loader_imports, packer_section_name, or packer_signature. Detail names the section or the packer."
+
+[[predicate]]
+name = "dotnet"
+arguments = ["kind: string"]
+description = "The file is a .NET assembly. Kind is il_only, or mixed_mode for assemblies that also contain native code."
+
+[[predicate]]
+name = "file_characteristic"
+arguments = ["name: string"]
+description = "A property of the whole file. Name is embedded_pe, for a PE file inside the file's data after its start."
+
+[[predicate]]
+name = "string"
+arguments = ["address: int", "text: string", "encoding: string"]
+description = "A string of at least four characters that ends with a zero, at an address that code or a relocated pointer refers to. Encoding is ascii or utf16."
+
+[[predicate]]
+name = "file_string"
+arguments = ["text: string", "encoding: string"]
+description = "A run of at least six printable characters anywhere in the file's bytes, as the strings tool finds them. Encoding is ascii or utf16."
+
+[[predicate]]
+name = "pointer"
+arguments = ["address: int", "target: int"]
+description = "Memory at an address holds the address of something else in the image, because a relocation says so or because code refers to it."
+
+[[predicate]]
+name = "bytes"
+arguments = ["address: int", "hex: string"]
+description = "Up to the first 128 bytes of data that code refers to, when the data isn't a string, in lowercase hexadecimal."
+
+# Functions and their structure.
+
+[[predicate]]
+name = "function"
+arguments = ["function: int"]
+description = "A recovered function."
+
+[[predicate]]
+name = "function_name"
+arguments = ["function: int", "name: string"]
+description = "A name of a function, from a symbol or an export."
+
+[[predicate]]
+name = "function_source"
+arguments = ["function: int", "source: string"]
+description = "A reason that code recovery believes a function starts here: entry, symbol, exception_data, call, jump, pointer, reference, or pattern."
+
+[[predicate]]
+name = "thunk"
+arguments = ["function: int"]
+description = "A function that only jumps elsewhere, such as a PLT stub."
+
+[[predicate]]
+name = "no_return"
+arguments = ["function: int"]
+description = "A function that no path returns from."
+
+[[predicate]]
+name = "block"
+arguments = ["block: int", "function: int"]
+description = "A basic block of a function. Functions can share blocks."
+
+[[predicate]]
+name = "edge"
+arguments = ["from: int", "to: int", "kind: string"]
+description = "A control-flow edge between two blocks of a function. Kind is fall_through, jump, taken, not_taken, case, or exception."
+
+[[predicate]]
+name = "loop"
+arguments = ["header: int", "function: int"]
+description = "A loop in a function, identified by its header block."
+
+[[predicate]]
+name = "in_loop"
+arguments = ["block: int", "header: int"]
+description = "A block belongs to the loop with the given header. Blocks of nested loops belong to every enclosing loop."
+
+[[predicate]]
+name = "in_block"
+arguments = ["site: int", "block: int"]
+description = "An instruction belongs to a block."
+
+[[predicate]]
+name = "in_function"
+arguments = ["site: int", "function: int"]
+description = "An instruction belongs to a function."
+
+# Instructions.
+
+[[predicate]]
+name = "insn"
+arguments = ["site: int", "mnemonic: string"]
+description = "An instruction and its mnemonic, in lowercase and without prefixes, as Intel syntax writes it."
+
+[[predicate]]
+name = "insn_prefix"
+arguments = ["site: int", "prefix: string"]
+description = "A prefix of an instruction: rep, repe, repne, or lock."
+
+[[predicate]]
+name = "operand_number"
+arguments = ["site: int", "index: int", "number: int"]
+description = "An immediate operand, at operand index from 0, with the value that the instruction uses, as an unsigned number of the operand's size. Immediates of add or sub with the stack pointer and immediates that are addresses in the image aren't numbers."
+
+[[predicate]]
+name = "operand_offset"
+arguments = ["site: int", "index: int", "offset: int"]
+description = "The displacement of a memory operand with a base or index register other than the stack and frame pointers, as an unsigned 64-bit number."
+
+[[predicate]]
+name = "reference"
+arguments = ["site: int", "address: int"]
+description = "An instruction refers to an address in the image: a memory operand at a fixed or RIP-relative address, or an immediate operand that is an address in the image."
+
+[[predicate]]
+name = "call"
+arguments = ["site: int", "target: int"]
+description = "A call or tail call to a function in the file."
+
+[[predicate]]
+name = "tail_call"
+arguments = ["site: int"]
+description = "A jump that leaves the function to another function or an import."
+
+[[predicate]]
+name = "call_api"
+arguments = ["site: int", "library: string", "name: string"]
+description = "A call or tail call to an imported function, directly, through an import slot, or through thunks."
+
+[[predicate]]
+name = "call_indirect"
+arguments = ["site: int"]
+description = "A call to a computed address that code recovery couldn't resolve."
+
+[[predicate]]
+name = "calls"
+arguments = ["caller: int", "callee: int"]
+description = "A function calls another function directly."
+
+[[predicate]]
+name = "callother"
+arguments = ["site: int", "name: string"]
+description = "An instruction without modeled semantics, by the name of its Sleigh user operation, such as cpuid or rdtsc."
+
+[[predicate]]
+name = "syscall"
+arguments = ["site: int", "name: string"]
+description = "A Linux system call whose number is a constant, by name, such as execve."
+
+[[predicate]]
+name = "insn_characteristic"
+arguments = ["site: int", "name: string"]
+description = "A property of an instruction: nzxor for an exclusive or of different operands that isn't a stack cookie check, peb_access, fs_access, gs_access, cross_section_flow for a call or jump into another section, call_next for a call to the next instruction, and indirect_call."
+
+[[predicate]]
+name = "block_characteristic"
+arguments = ["block: int", "name: string"]
+description = "A property of a block: tight_loop for a block that jumps to itself, and stack_string for a block that writes at least eight printable characters to the stack with immediate operands."

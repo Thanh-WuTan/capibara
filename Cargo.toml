@@ -11,6 +11,7 @@ publish = false
 
 [workspace.dependencies]
 capibara-disasm = { path = "crates/capibara-disasm" }
+capibara-facts = { path = "crates/capibara-facts" }
 capibara-ir = { path = "crates/capibara-ir" }
 capibara-loader = { path = "crates/capibara-loader" }
 capibara-platform = { path = "crates/capibara-platform" }
