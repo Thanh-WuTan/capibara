@@ -2,7 +2,7 @@
 #
 # Builds and runs a fuzz target in fuzz/ with libFuzzer.
 #
-# Usage: scripts/fuzz.sh lift|load [seconds] [extra libFuzzer flags]
+# Usage: scripts/fuzz.sh lift|load|recover [seconds] [extra libFuzzer flags]
 #
 # This does what `cargo fuzz run` does, without needing cargo-fuzz: it
 # builds the target with the nightly toolchain, coverage instrumentation,
@@ -12,7 +12,7 @@
 
 set -euo pipefail
 
-target="${1:?usage: scripts/fuzz.sh lift|load [seconds] [libFuzzer flags]}"
+target="${1:?usage: scripts/fuzz.sh lift|load|recover [seconds] [libFuzzer flags]}"
 seconds="${2:-60}"
 shift $(( $# < 2 ? $# : 2 ))
 
