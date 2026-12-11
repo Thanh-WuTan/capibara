@@ -1,6 +1,6 @@
 [workspace]
 resolver = "3"
-members = ["crates/capibara-cli", "crates/capibara-ir", "crates/capibara-loader", "crates/capibara-sleigh"]
+members = ["crates/*"]
 
 [workspace.package]
 version = "0.1.0"
@@ -25,6 +25,12 @@ roxmltree = "0.21"
 serde = { version = "1.0.228", features = ["derive"] }
 serde_json = "1.0.145"
 thiserror = "2.0.17"
+toml = "1"
+
+# The differential tests decode millions of instructions with iced-x86,
+# which is much slower without optimization.
+[profile.dev.package.iced-x86]
+opt-level = 3
 
 [workspace.lints.rust]
 unsafe_code = "deny"

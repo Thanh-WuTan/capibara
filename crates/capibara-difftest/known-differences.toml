@@ -1,0 +1,583 @@
+# Explained disagreements between Sleigh and iced-x86.
+#
+# Each entry lists patterns for class keys and gives the reason for the
+# disagreement. A class key has the form bits:kind:mnemonic, where bits is
+# 32 or 64, kind says what disagreed, and mnemonic is the instruction,
+# optionally followed by @ and a tag that names a cause. A * in a pattern
+# matches any text.
+#
+# Tags that name a cause were checked by the harness: it changed the
+# instruction in one specific way and the decoders then agreed. See
+# src/compare.rs. Tags that name an encoding family only group classes.
+#
+# The tests fail on any class that no entry explains, so that every
+# disagreement stays explained. docs/sleigh-bridge.md summarizes this file.
+
+# ---------------------------------------------------------------------------
+# Prefix combinations that compilers don't emit. The harness rewrote the
+# prefixes into the ones a processor acts on, and the decoders then agreed.
+# ---------------------------------------------------------------------------
+
+[[difference]]
+classes = ["*@multi_rex"]
+reason = """
+More than one REX prefix. Processors use only the last one. Sleigh rejects
+the instruction or decodes it differently."""
+
+[[difference]]
+classes = ["*@rex_misplaced"]
+reason = """
+A legacy prefix after a REX prefix. Processors ignore a REX prefix that
+isn't right before the opcode. Sleigh rejects the instruction or decodes it
+differently."""
+
+[[difference]]
+classes = ["*@dup_prefix"]
+reason = """
+The same legacy prefix twice. Processors treat a repeated prefix as one.
+Sleigh rejects the instruction or decodes it differently; for example, two
+66 or two 67 prefixes cancel each other in Sleigh."""
+
+[[difference]]
+classes = ["*@mixed_rep"]
+reason = """
+Both F2 and F3. Processors use the last one. Sleigh rejects the instruction
+or decodes it differently."""
+
+[[difference]]
+classes = ["*@multi_segment"]
+reason = """
+More than one segment override. Processors use the last one. Sleigh rejects
+the instruction or decodes it differently."""
+
+[[difference]]
+classes = ["*@mandatory_66"]
+reason = """
+66 together with F2 or F3 on an instruction whose mandatory prefix is F2 or
+F3. Processors ignore the 66. Sleigh uses 66 as the mandatory prefix and
+decodes another instruction, such as MAXPD for MAXSD, or rejects the
+bytes."""
+
+# ---------------------------------------------------------------------------
+# Single prefixes. The harness removed one prefix, or every legacy prefix,
+# and the decoders then agreed.
+# ---------------------------------------------------------------------------
+
+[[difference]]
+classes = ["*@ignored_*"]
+reason = """
+A prefix that processors ignore for this instruction: iced-x86 decodes the
+instruction the same way without it. Sleigh rejects the instruction or
+decodes it differently, for example a near CALL or JMP with 66 in 64-bit
+mode, which Intel processors decode with a 32-bit displacement and Sleigh
+with a 16-bit one."""
+
+[[difference]]
+classes = ["*@invalid_with_*"]
+reason = """
+Processors reject the instruction because of a prefix that it doesn't
+allow, such as 66 on EMMS or F2 on SHA1MSG1. Sleigh ignores the prefix and
+decodes the instruction that the bytes would be without it."""
+
+# ---------------------------------------------------------------------------
+# Fields of the instruction. The harness changed the fields named below,
+# and the decoders then agreed on the same instruction.
+# ---------------------------------------------------------------------------
+
+[[difference]]
+classes = ["*@vex_field"]
+reason = """
+Sleigh and processors treat a VEX field differently: the vector length L,
+the W bit, an unused vvvv, or the register bits that 32-bit mode ignores.
+Depending on the kind, Sleigh rejects a value that processors accept or
+ignore (such as L=1 on scalar instructions), accepts a value that
+processors reject (such as vvvv other than 1111 where it is unused), or
+reads a bit that processors ignore (such as the top bit of vvvv in 32-bit
+mode, which makes Sleigh name XMM8 to XMM15)."""
+
+[[difference]]
+classes = ["*@evex_field"]
+reason = """
+Sleigh and processors treat an EVEX field differently: the vector length,
+W, vvvv, V', zeroing, broadcast, or the register bits that 32-bit mode
+ignores. Most cases are encodings that processors reject and Sleigh
+decodes, because Sleigh's AVX-512 specification doesn't check these field
+restrictions."""
+
+[[difference]]
+classes = ["*@modrm_mod"]
+reason = """
+The mod field of the ModRM byte. Some instructions exist only in a register
+form. Where iced-x86 rejects the bytes, processors reject the memory forms
+and Sleigh decodes them as register forms, as for PEXTRW, MOVMSKPS, and
+RDFSBASE. Where Sleigh rejects the bytes, processors ignore the field and
+Sleigh requires 11."""
+
+[[difference]]
+classes = ["*@r12_index"]
+reason = """
+Sleigh bug that changes semantics. With an address-size prefix in 64-bit
+mode, Sleigh drops R12D when it is the scaled index of a memory operand,
+so the p-code computes the wrong address. With R13D as the index, the
+decoders agree."""
+
+# ---------------------------------------------------------------------------
+# Other causes that the harness confirmed with iced-x86 options or modes.
+# ---------------------------------------------------------------------------
+
+[[difference]]
+classes = ["*@lax"]
+reason = """
+Sleigh skips a validity check that processors make, such as rejecting LOCK
+on an instruction that can't be locked or MOV to CS. iced-x86 agrees with
+Sleigh when its validity checks are off."""
+
+[[difference]]
+classes = ["*@obsolete"]
+reason = """
+An instruction that only old or discontinued processors have, such as the
+MPX bound instructions or the 386 and 486 test registers. Current
+processors reject it or treat it as a NOP. Sleigh decodes it, and so does
+iced-x86 with its options for old processors."""
+
+[[difference]]
+classes = ["*@amd"]
+reason = """
+Sleigh follows AMD processors where they differ from Intel processors.
+iced-x86 agrees in its AMD mode."""
+
+[[difference]]
+classes = ["*@not_in_64bit"]
+reason = """
+An instruction that exists only outside 64-bit mode, such as DAA, AAM, or
+a far JMP with an immediate pointer. Processors reject it in 64-bit mode.
+Sleigh decodes it, under the mnemonic that iced-x86 gives the same bytes
+in 32-bit mode. In real code these bytes are data inside code sections."""
+
+# ---------------------------------------------------------------------------
+# Encoding families where the harness found no single cause.
+# ---------------------------------------------------------------------------
+
+[[difference]]
+classes = ["*:iced_rejects:*@evex"]
+reason = """
+Sleigh decodes an EVEX encoding that iced-x86 rejects, and changing up to
+three fields didn't make the decoders agree. These encodings break several
+of the EVEX rules at once. Sleigh's AVX-512 specification doesn't check
+most EVEX field restrictions."""
+
+[[difference]]
+classes = ["*:iced_rejects:k*@vex"]
+reason = """
+Mask register instructions, such as KMOVW and KORTESTW, with field values
+that processors reject, such as a memory form together with a vvvv other
+than 1111. Sleigh decodes them."""
+
+[[difference]]
+classes = [
+  "32:sleigh_rejects:vf*132*@vex",
+  "32:sleigh_rejects:vf*213*@vex",
+  "32:sleigh_rejects:vf*231*@vex",
+]
+reason = """
+Ghidra includes the FMA3 instructions (fma.sinc) only in the 64-bit
+specification, so the 32-bit specification can't decode them. This is a
+gap in coverage for 32-bit code that uses FMA."""
+
+[[difference]]
+classes = [
+  "*:sleigh_rejects:vfmaddpd@vex", "*:sleigh_rejects:vfmaddps@vex",
+  "*:sleigh_rejects:vfmaddsd@vex", "*:sleigh_rejects:vfmaddss@vex",
+  "*:sleigh_rejects:vfmaddsubpd@vex", "*:sleigh_rejects:vfmaddsubps@vex",
+  "*:sleigh_rejects:vfmsubaddpd@vex", "*:sleigh_rejects:vfmsubaddps@vex",
+  "*:sleigh_rejects:vfmsubpd@vex", "*:sleigh_rejects:vfmsubps@vex",
+  "*:sleigh_rejects:vfmsubsd@vex", "*:sleigh_rejects:vfmsubss@vex",
+  "*:sleigh_rejects:vfnmaddpd@vex", "*:sleigh_rejects:vfnmaddps@vex",
+  "*:sleigh_rejects:vfnmaddsd@vex", "*:sleigh_rejects:vfnmaddss@vex",
+  "*:sleigh_rejects:vfnmsubpd@vex", "*:sleigh_rejects:vfnmsubps@vex",
+  "*:sleigh_rejects:vfnmsubsd@vex", "*:sleigh_rejects:vfnmsubss@vex",
+  "*:sleigh_rejects:vpermil2pd@vex", "*:sleigh_rejects:vpermil2ps@vex",
+]
+reason = """
+AMD FMA4 instructions, which take four operands, and the AMD VPERMIL2PS and
+VPERMIL2PD instructions. Sleigh's specification doesn't have them."""
+
+[[difference]]
+classes = [
+  "*:sleigh_rejects:vpdp*@vex",
+  "*:sleigh_rejects:vpmadd52*@vex",
+  "*:sleigh_rejects:vsm3*@vex",
+  "*:sleigh_rejects:vsm4*@vex",
+  "*:sleigh_rejects:vsha512*@vex",
+]
+reason = """
+Newer VEX-encoded extensions. Sleigh has VPDPBUSD and VPMADD52LUQ only in
+their EVEX (AVX-512) forms, so it lacks AVX-VNNI, the AVX-VNNI-INT8 and
+AVX-VNNI-INT16 variants, and AVX-IFMA. It also lacks the SM3, SM4, and
+SHA512 instructions."""
+
+[[difference]]
+classes = ["*:sleigh_rejects:*@xop"]
+reason = """
+AMD XOP instructions, which use the 8F escape byte, such as VPROTD.
+Sleigh's specification doesn't have them. OpenSSL has XOP code paths."""
+
+[[difference]]
+classes = ["*:sleigh_rejects:*@3dnow"]
+reason = """
+A 3DNow! instruction, together with prefixes, that Sleigh rejects. 3DNow!
+exists only on old AMD processors."""
+
+[[difference]]
+classes = [
+  "*:sleigh_rejects:vp4dpwssd*@evex",
+  "*:sleigh_rejects:v4f*@evex",
+]
+reason = """
+AVX512_4VNNIW and AVX512_4FMAPS, which only Xeon Phi processors had.
+Sleigh's specification doesn't have them."""
+
+[[difference]]
+classes = ["*:length:vgetmantsd@evex"]
+reason = """
+Sleigh bug that changes the length. With suppressed exceptions ({sae}),
+Sleigh's VGETMANTSD reads no immediate byte, so the instruction is one byte
+too short."""
+
+[[difference]]
+classes = ["*:mnemonic:cmp*xadd/cmp*xadd@vex"]
+reason = """
+CMPccXADD with a condition that has two names, such as CMPBXADD and
+CMPCXADD. Both decoders mean the same instruction."""
+
+# ---------------------------------------------------------------------------
+# Sleigh bugs that change semantics or length. These matter for analysis,
+# and they are candidates for reports to Ghidra.
+# ---------------------------------------------------------------------------
+
+[[difference]]
+classes = ["*:iced_rejects:inc", "32:mnemonic:jmp/inc"]
+reason = """
+Sleigh bug. The memory forms of INC in lockable.sinc don't check the reg
+field of the ModRM byte, so FE /2 to FE /7 and FF /7 with a memory operand
+decode as INC, where processors raise an invalid-opcode exception. With
+16-bit addressing, the same constructor also decodes FF /4, which is JMP,
+as INC."""
+
+[[difference]]
+classes = ["64:mnemonic:nop/xchg"]
+reason = """
+Sleigh bug that changes semantics. 90 with a REX prefix whose R or X bit is
+set is a NOP on processors. Sleigh decodes it as XCHG EAX,EAX, whose p-code
+clears the upper half of RAX."""
+
+[[difference]]
+classes = ["*:operands:movdq2q", "*:iced_rejects:movdq2q"]
+reason = """
+Sleigh bug that changes semantics. Sleigh's MOVDQ2Q swaps the reg and r/m
+fields, so its p-code writes the wrong MMX register. It also decodes memory
+forms, which processors reject."""
+
+[[difference]]
+classes = ["64:mnemonic:pextrq/pextrd"]
+reason = """
+Sleigh bug that changes semantics. With an address-size prefix in 64-bit
+mode, Sleigh ignores REX.W on PEXTRQ and decodes PEXTRD, which stores 4
+bytes instead of 8."""
+
+[[difference]]
+classes = ["64:operands:rdsspq"]
+reason = """
+Sleigh bug that changes semantics. Sleigh ignores REX.B in RDSSPQ, so its
+p-code writes RDX where processors write R10."""
+
+[[difference]]
+classes = ["*:length:gf2p8mulb", "*:length:vgf2p8mulb@vex"]
+reason = """
+Sleigh bug that changes the length. Sleigh's GF2P8MULB and VGF2P8MULB read
+an immediate byte that the instructions don't have, so Sleigh's instruction
+is one byte too long and the instructions after it lose alignment."""
+
+[[difference]]
+classes = ["*:operands:invpcid"]
+reason = """
+Sleigh bug. Sleigh's INVPCID names the base register of the memory operand
+as its register operand, instead of the register in the reg field."""
+
+# ---------------------------------------------------------------------------
+# Instructions that Sleigh's specification doesn't have.
+# ---------------------------------------------------------------------------
+
+[[difference]]
+classes = ["32:sleigh_rejects:syscall"]
+reason = """
+SYSCALL in 32-bit mode. Intel processors reject it outside 64-bit mode and
+AMD processors run it. iced-x86 decodes it; Sleigh has it only in 64-bit
+mode. In real code these bytes are data inside code sections."""
+
+[[difference]]
+classes = ["32:sleigh_rejects:enclu", "32:sleigh_rejects:clflushopt"]
+reason = """
+Ghidra includes SGX (sgx.sinc) only in the 64-bit specification, and its
+CLFLUSHOPT constructor requires 64-bit mode."""
+
+[[difference]]
+classes = [
+  "*:sleigh_rejects:aes*kl",
+  "*:sleigh_rejects:aes*wide*kl",
+  "*:sleigh_rejects:encodekey*",
+  "*:sleigh_rejects:loadiwkey",
+  "*:mnemonic:aes*kl/aes*",
+]
+reason = """
+Key Locker instructions, such as AESENC128KL. Sleigh's specification
+doesn't have them. With some prefixes, Sleigh decodes the bytes as the
+plain AES instruction that shares the opcode."""
+
+[[difference]]
+classes = ["64:sleigh_rejects:movdiri"]
+reason = """
+MOVDIRI with a 32-bit register in 64-bit mode. Sleigh's constructor for
+that form requires a mode other than 64-bit, so in 64-bit mode Sleigh has
+only the REX.W form."""
+
+[[difference]]
+classes = ["*:sleigh_rejects:aadd", "*:sleigh_rejects:aand"]
+reason = """
+AADD and AAND with a REX prefix but without REX.W. Sleigh's 32-bit forms of
+these RAO-INT instructions require no REX prefix, so they can't use R8 to
+R15 as registers or bases."""
+
+[[difference]]
+classes = ["*:sleigh_rejects:invlpgb"]
+reason = "The AMD instruction INVLPGB. Sleigh's specification doesn't have it."
+
+[[difference]]
+classes = ["*:sleigh_rejects:vmgexit"]
+reason = """
+VMGEXIT with a segment override before its mandatory F2 or F3 prefix.
+Sleigh rejects it."""
+
+[[difference]]
+classes = [
+  "*:sleigh_rejects:xstore",
+  "*:sleigh_rejects:xcrypt*",
+  "*:sleigh_rejects:xsha*",
+  "*:sleigh_rejects:ccs_*",
+  "*:sleigh_rejects:undoc",
+]
+reason = """
+VIA PadLock and Zhaoxin instructions. Sleigh accepts each PadLock
+instruction with only one ModRM value, such as 0F A7 C0 for XSTORE, where
+iced-x86 accepts any value of the low three bits. Sleigh doesn't have
+XSHA512, the Zhaoxin CCS instructions, or the undocumented VIA encoding
+that iced-x86 calls UNDOC."""
+
+[[difference]]
+classes = [
+  "*:sleigh_rejects:fcom",
+  "*:sleigh_rejects:fcomp",
+  "*:sleigh_rejects:fstp",
+  "*:sleigh_rejects:fstpnce",
+  "*:sleigh_rejects:fxch",
+]
+reason = """
+Undocumented x87 encodings that processors run as aliases of documented
+ones, such as DC D8+i for FCOMP and DD C8+i for FXCH. iced-x86 decodes
+them; Sleigh rejects them."""
+
+[[difference]]
+classes = ["*:mnemonic:wbnoinvd/wbinvd"]
+reason = """
+Sleigh's specification doesn't have WBNOINVD (F3 0F 09), and decodes it as
+WBINVD, which also invalidates the caches."""
+
+[[difference]]
+classes = ["*:mnemonic:rdsspd/nop"]
+reason = """
+Sleigh decodes RDSSPD as a NOP. Processors without enabled shadow stacks
+also treat it as a NOP."""
+
+# ---------------------------------------------------------------------------
+# Encodings that Sleigh decodes and processors reject.
+# ---------------------------------------------------------------------------
+
+[[difference]]
+classes = [
+  "*:iced_rejects:bad_cmpxchg8b",
+]
+reason = """
+The register form of CMPXCHG8B, which processors reject. Sleigh decodes it
+on purpose as an instruction named bad_CMPXCHG8B."""
+
+[[difference]]
+classes = [
+  "*:iced_rejects:extrq",
+  "*:iced_rejects:getsec",
+  "*:iced_rejects:incsspq",
+  "*:iced_rejects:maskmovdqu",
+  "*:iced_rejects:rdfsbase",
+  "*:iced_rejects:rdpid",
+  "*:iced_rejects:urdmsr",
+  "*:iced_rejects:uwrmsr",
+  "*:iced_rejects:wrssd",
+  "*:iced_rejects:wrssq",
+  "*:iced_rejects:wrussd",
+]
+reason = """
+Encodings that processors reject because they combine several prefixes or
+ModRM forms that the instruction doesn't allow, such as a register operand
+for WRSSD, a memory operand for RDFSBASE, or a prefix that GETSEC doesn't
+take. No single change explained them. Sleigh doesn't check these
+restrictions."""
+
+# ---------------------------------------------------------------------------
+# Operand sizes, prefixes, and fields that Sleigh treats differently.
+# ---------------------------------------------------------------------------
+
+[[difference]]
+classes = ["32:branch_target:*"]
+reason = """
+A relative branch with an operand-size prefix in 32-bit mode. Processors
+truncate the target to 16 bits. Sleigh doesn't, so its target is wrong.
+Compilers don't emit this; it can serve as an anti-disassembly trick."""
+
+[[difference]]
+classes = ["*:operands:bswap"]
+reason = """
+BSWAP with an operand-size prefix, whose result the manuals leave
+undefined. iced-x86 shows a 16-bit register; Sleigh ignores the prefix."""
+
+[[difference]]
+classes = ["*:operands:ud0", "*:operands:ud1"]
+reason = """
+UD0 and UD1 with an operand-size prefix. Sleigh ignores the prefix when it
+shows the operands. Both instructions always raise an invalid-opcode
+exception, so the operands have no effect."""
+
+[[difference]]
+classes = ["64:operands:in", "64:operands:in@*"]
+reason = """
+IN with REX.W. IN has no 64-bit operand size, and processors ignore REX.W.
+Sleigh reads into RAX."""
+
+[[difference]]
+classes = ["*:operands:enqcmd", "*:operands:enqcmds"]
+reason = """
+ENQCMD and ENQCMDS. Sleigh sizes the destination register by the operand
+size instead of the address size, as the manuals define it."""
+
+[[difference]]
+classes = ["64:operands:lar", "64:operands:lsl"]
+reason = """
+LAR and LSL with REX.W. Sleigh shows the 32-bit name of the source
+register; iced-x86 shows the 64-bit name. The instructions read only the
+low 16 bits."""
+
+[[difference]]
+classes = ["64:operands:extractps"]
+reason = """
+EXTRACTPS with a register destination in 64-bit mode. Sleigh names the
+64-bit register; processors write the 32-bit register, which zero-extends
+it."""
+
+[[difference]]
+classes = ["64:sleigh_rejects:mov"]
+reason = """
+MOV to or from a debug or control register with a mod field other than 11.
+Processors ignore the mod field for these instructions. Sleigh requires
+11."""
+
+[[difference]]
+classes = [
+  "*:sleigh_rejects:lfence",
+  "*:sleigh_rejects:mfence",
+  "*:sleigh_rejects:sfence",
+]
+reason = """
+LFENCE, MFENCE, and SFENCE with a nonzero r/m field. Processors ignore the
+field, so 0F AE E8 to EF are all LFENCE. Sleigh accepts only the forms with
+r/m 0."""
+
+[[difference]]
+classes = ["64:sleigh_rejects:movsxd"]
+reason = """
+MOVSXD with an address-size prefix in 64-bit mode. Sleigh rejects it. This
+is one of several problems Sleigh has with the address-size prefix in
+64-bit mode; see also the r12_index tag and PEXTRQ."""
+
+[[difference]]
+classes = ["32:sleigh_rejects:invpcid"]
+reason = """
+INVPCID with 16-bit addressing. Sleigh rejects it."""
+
+# ---------------------------------------------------------------------------
+# WAIT, hint NOPs, prefetches, and MPX.
+# ---------------------------------------------------------------------------
+
+[[difference]]
+classes = ["*:length:fwait", "*:sleigh_rejects:fwait"]
+reason = """
+Sleigh joins WAIT (9B) with the x87 instruction after it when that
+instruction has a waiting form, as assemblers write FSTSW and FSAVE.
+Processors run WAIT as an instruction of its own. When the bytes after 9B
+are an invalid form, such as DD /6 with a register, Sleigh rejects the WAIT
+too."""
+
+[[difference]]
+classes = ["*:operands:nop"]
+reason = """
+The hint NOP encodings 0F 18 to 0F 1F. Both decoders call them NOP, but
+Sleigh doesn't show the register operand that iced-x86 shows."""
+
+[[difference]]
+classes = ["*:mnemonic:prefetch*/nop"]
+reason = """
+Prefetch hints in 0F 18, such as PREFETCHT0. Sleigh decodes them as NOP.
+Prefetches have no architectural effect, so the p-code is still correct."""
+
+[[difference]]
+classes = ["*:mnemonic:prefetchw/prefetch"]
+reason = """
+0F 0D /1, which iced-x86 calls PREFETCHW and Sleigh calls PREFETCH. Neither
+has an architectural effect."""
+
+[[difference]]
+classes = ["*:sleigh_rejects:prefetchit0", "*:sleigh_rejects:prefetchit1"]
+reason = """
+Forms of the 0F 18 hint space with a REX prefix, which iced-x86 decodes as
+PREFETCHIT0 or PREFETCHIT1. Sleigh rejects them."""
+
+[[difference]]
+classes = ["*:sleigh_rejects:nop"]
+reason = """
+The 0F 1A and 0F 1B hint space with a reg field of 4 to 7. iced-x86
+decodes these as hint NOPs. Sleigh decodes the space as MPX, whose
+registers are BND0 to BND3, and fails on the others."""
+
+[[difference]]
+classes = ["*:mnemonic:nop/bnd*", "32:length:nop"]
+reason = """
+MPX instructions with 16-bit addressing, or in forms that iced-x86 treats
+as hint NOPs even with MPX enabled. Sleigh decodes them as MPX
+instructions."""
+
+# ---------------------------------------------------------------------------
+# Names. The decoders agree on the instruction and name it differently.
+# ---------------------------------------------------------------------------
+
+[[difference]]
+classes = [
+  "64:mnemonic:cmpsq/cmpsd",
+  "64:mnemonic:getsecq/getsec",
+  "64:mnemonic:sysexitq/sysexit",
+  "64:mnemonic:sysretq/sysret",
+]
+reason = """
+REX.W forms that Sleigh names without the Q suffix. Their p-code uses the
+64-bit operand size where it matters; for example, CMPSQ compares 8
+bytes."""
+
+[[difference]]
+classes = ["*:mnemonic:fnsetpm/fsetpm"]
+reason = "FNSETPM, which Sleigh calls FSETPM. It has no effect after the 287."
