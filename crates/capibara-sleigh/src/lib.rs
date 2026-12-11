@@ -44,6 +44,7 @@ struct LanguageDef {
     sla: &'static [u8],
     program_counter: &'static str,
     context: &'static [(&'static str, u32)],
+    max_instruction_length: u8,
 }
 
 include!(concat!(env!("OUT_DIR"), "/languages.rs"));
@@ -89,6 +90,12 @@ impl Language {
     /// specification.
     pub fn context_defaults(&self) -> &'static [(&'static str, u32)] {
         self.def.context
+    }
+
+    /// The longest instruction that the processor accepts, in bytes.
+    /// Longer instructions are invalid.
+    pub fn max_instruction_length(&self) -> u8 {
+        self.def.max_instruction_length
     }
 }
 
@@ -141,6 +148,10 @@ impl Sleigh {
             });
         }
         let info = describe(&context, language)?;
+        let mut context = context;
+        context
+            .pin_mut()
+            .set_max_length(u32::from(language.max_instruction_length()));
         let mut sleigh = Sleigh {
             context,
             language,

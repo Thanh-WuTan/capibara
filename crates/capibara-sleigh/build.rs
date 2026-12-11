@@ -26,8 +26,13 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
-/// The languages to embed, by processor directory and language identifier.
-const LANGUAGES: &[(&str, &str)] = &[("x86", "x86:LE:32:default"), ("x86", "x86:LE:64:default")];
+/// The languages to embed: processor directory, language identifier, and
+/// the longest instruction that the processor accepts, in bytes. Sleigh's
+/// specifications don't record that limit.
+const LANGUAGES: &[(&str, &str, u8)] = &[
+    ("x86", "x86:LE:32:default", 15),
+    ("x86", "x86:LE:64:default", 15),
+];
 
 fn main() {
     let manifest_dir = PathBuf::from(env::var("CARGO_MANIFEST_DIR").expect("CARGO_MANIFEST_DIR"));
@@ -185,6 +190,7 @@ struct Language {
     sla_path: PathBuf,
     program_counter: String,
     context: Vec<(String, u32)>,
+    max_instruction_length: u8,
 }
 
 /// Compiles the specifications of every embedded language.
@@ -195,7 +201,7 @@ fn compile_specs(ghidra_src: &Path, build_dir: &Path, out_dir: &Path) -> Vec<Lan
 
     let mut compiled: BTreeMap<String, PathBuf> = BTreeMap::new();
     let mut languages = Vec::new();
-    for &(processor, id) in LANGUAGES {
+    for &(processor, id, max_instruction_length) in LANGUAGES {
         let lang_dir = ghidra_src
             .join("Ghidra/Processors")
             .join(processor)
@@ -222,6 +228,7 @@ fn compile_specs(ghidra_src: &Path, build_dir: &Path, out_dir: &Path) -> Vec<Lan
             sla_path,
             program_counter: pspec.program_counter,
             context: pspec.context,
+            max_instruction_length,
         });
     }
     languages
@@ -331,13 +338,15 @@ fn write_language_table(languages: &[Language], out_dir: &Path) {
             code,
             "    LanguageDef {{\n        id: {:?},\n        processor: {:?},\n        \
              description: {:?},\n        sla: include_bytes!({:?}),\n        \
-             program_counter: {:?},\n        context: &[{}],\n    }},",
+             program_counter: {:?},\n        context: &[{}],\n        \
+             max_instruction_length: {},\n    }},",
             language.id,
             language.processor,
             language.description,
             language.sla_path.display().to_string(),
             language.program_counter,
             context.trim_end_matches([',', ' ']),
+            language.max_instruction_length,
         )
         .unwrap();
     }
