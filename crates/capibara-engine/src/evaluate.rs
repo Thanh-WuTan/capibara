@@ -178,6 +178,10 @@ impl State {
         let mut bindings: Vec<Option<Value>> = vec![None; rule.variables];
         let mut premises = Vec::new();
         let produced = Cell::new(0u64);
+        let head_relation = self.database.relation(rule.head.0 as usize);
+        // Facts already derived in this join, so that each new fact is
+        // held and charged once however many matches derive it.
+        let mut seen: HashSet<Vec<Value>> = HashSet::new();
         let mut join = Join {
             database: &self.database,
             steps: &mut self.steps,
@@ -197,7 +201,10 @@ impl State {
                     .iter()
                     .map(|term| resolve(term, bindings))
                     .collect();
-                if let Some(values) = values {
+                if let Some(values) = values
+                    && head_relation.find(&values).is_none()
+                    && seen.insert(values.clone())
+                {
                     produced.set(produced.get() + 1);
                     outputs.push((
                         values,
