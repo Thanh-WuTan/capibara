@@ -1,0 +1,16 @@
+[package]
+name = "capibara-loader"
+description = "Loads PE and ELF files into a memory image for Capibara."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[dependencies]
+object.workspace = true
+serde.workspace = true
+thiserror.workspace = true
+
+[lints]
+workspace = true
