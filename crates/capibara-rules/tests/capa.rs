@@ -374,3 +374,121 @@ fn rules_that_need_impossible_rules_are_skipped() {
     );
     assert!(reasons[2].contains("regular expression"), "{reasons:#?}");
 }
+
+#[test]
+fn translates_descriptions_file_subscopes_and_counts_of_matches() {
+    let files = vec![
+        file(
+            "xor-loop.yml",
+            "rule:\n  meta:\n    name: xor in a loop\n    scopes:\n      static: function\n  features:\n    - and:\n      - characteristic: nzxor = exclusive or\n      - characteristic: loop\n",
+        ),
+        file(
+            "many.yml",
+            "rule:\n  meta:\n    name: many xor loops\n    scopes:\n      static: file\n  features:\n    - count(match(xor in a loop)): 2 or more\n",
+        ),
+        file(
+            "one.yml",
+            "rule:\n  meta:\n    name: contain an FNV function\n    scopes:\n      static: file\n  features:\n    - and:\n      - format: pe\n      - function:\n        - number: 0x811C9DC5\n        - mnemonic: imul\n",
+        ),
+    ];
+    let imported = import_capa(&files, "capa");
+    assert!(imported.skipped.is_empty(), "{:#?}", imported.skipped);
+    let source = PackSource {
+        name: "capa".into(),
+        files: imported
+            .files
+            .iter()
+            .map(|(path, text)| (path.display().to_string(), text.clone()))
+            .collect(),
+    };
+    let (compiled, diagnostics) = compile(&[source]);
+    assert!(diagnostics.is_empty(), "{diagnostics:?}");
+    let compiled = compiled.unwrap();
+    let pe = snapshot("features-pe-x86_64.cfacts");
+    let result = run(&compiled, &pe, DEFAULT_BUDGET).unwrap();
+    let names: BTreeSet<&str> = result
+        .matches
+        .iter()
+        .map(|found| compiled.rules[found.rule].name.as_str())
+        .collect();
+    // The test program has two functions with exclusive or in a loop.
+    assert!(names.contains("capa.xor_in_a_loop"), "{names:?}");
+    assert!(names.contains("capa.many_xor_loops"), "{names:?}");
+    assert!(names.contains("capa.contain_an_fnv_function"), "{names:?}");
+    let elf = snapshot("features-elf-x86_64.cfacts");
+    let result = run(&compiled, &elf, DEFAULT_BUDGET).unwrap();
+    assert!(
+        !result
+            .matches
+            .iter()
+            .any(|found| compiled.rules[found.rule].name == "capa.contain_an_fnv_function")
+    );
+}
+
+/// Translates a checkout of capa's rules, when CAPA_RULES names one, and
+/// checks that the translation compiles without warnings. The rules aren't
+/// part of the repository.
+#[test]
+fn translates_capa_rules_when_available() {
+    let Some(root) = std::env::var_os("CAPA_RULES") else {
+        eprintln!("CAPA_RULES isn't set; skipping");
+        return;
+    };
+    let root = PathBuf::from(root);
+    let mut files = Vec::new();
+    let mut directories = vec![root.clone()];
+    while let Some(directory) = directories.pop() {
+        for entry in std::fs::read_dir(&directory).unwrap() {
+            let path = entry.unwrap().path();
+            let name = path.file_name().unwrap().to_string_lossy().to_string();
+            if name.starts_with('.') {
+                continue;
+            }
+            if path.is_dir() {
+                directories.push(path);
+            } else if name.ends_with(".yml") {
+                files.push(CapaFile {
+                    path: path.strip_prefix(&root).unwrap().to_path_buf(),
+                    text: std::fs::read_to_string(&path).unwrap(),
+                });
+            }
+        }
+    }
+    let imported = import_capa(&files, "capa");
+    let translated = imported.files.len() as f64 / files.len() as f64;
+    assert!(
+        translated > 0.9,
+        "only {} of {} rules translated",
+        imported.files.len(),
+        files.len()
+    );
+    // Every skipped rule needs a feature that the schema can't express.
+    for (path, reason) in &imported.skipped {
+        assert!(
+            !reason.contains("doesn't compile"),
+            "{}: {reason}",
+            path.display()
+        );
+        assert!(
+            !reason.contains("unknown feature") || reason.contains("unmanaged call"),
+            "{}: {reason}",
+            path.display()
+        );
+    }
+    let source = PackSource {
+        name: "capa".into(),
+        files: imported
+            .files
+            .iter()
+            .map(|(path, text)| (path.display().to_string(), text.clone()))
+            .collect(),
+    };
+    let (compiled, diagnostics) = compile(&[source]);
+    assert!(diagnostics.is_empty(), "{diagnostics:?}");
+    let compiled = compiled.unwrap();
+    for name in ["features-pe-x86_64.cfacts", "features-elf-x86_64.cfacts"] {
+        let result = run(&compiled, &snapshot(name), DEFAULT_BUDGET).unwrap();
+        assert!(!result.outcome.partial, "{name}");
+        assert!(!result.matches.is_empty(), "{name}");
+    }
+}
