@@ -114,6 +114,14 @@ impl CompiledRule {
             .map(|(_, value)| value.strings())
             .unwrap_or_default()
     }
+
+    /// Returns true for library rules, with `lib = true`, which other rules
+    /// build on and which reports don't list.
+    pub fn is_library(&self) -> bool {
+        self.meta.iter().any(|(name, value)| {
+            name == "lib" && matches!(value, MetaValue::Identifier(flag) if flag == "true")
+        })
+    }
 }
 
 /// Rules compiled for the engine.
@@ -151,6 +159,8 @@ const META_KEYS: &[&str] = &[
     "examples",
     "status",
     "source",
+    "namespace",
+    "lib",
 ];
 
 /// Where a predicate's facts come from.

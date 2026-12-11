@@ -226,6 +226,9 @@ fn build_report(
     let mut capabilities: BTreeMap<usize, Capability> = BTreeMap::new();
     for found in &result.matches {
         let rule = &compiled.rules[found.rule];
+        if rule.is_library() {
+            continue;
+        }
         let capability = capabilities
             .entry(found.rule)
             .or_insert_with(|| Capability {

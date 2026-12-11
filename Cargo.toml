@@ -37,6 +37,7 @@ serde_json = "1.0.145"
 sha2 = "0.11"
 thiserror = "2.0.17"
 toml = "1"
+yaml-rust2 = { version = "0.13", default-features = false }
 
 # The differential tests decode millions of instructions with iced-x86,
 # which is much slower without optimization.
