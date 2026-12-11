@@ -1,0 +1,68 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+  schedule:
+    - cron: "17 3 * * *"
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  test:
+    name: Build and test
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install build tools
+        run: sudo apt-get update && sudo apt-get install -y ninja-build
+      - name: Install Rust
+        run: |
+          rustup toolchain install stable --profile minimal --component clippy,rustfmt
+          rustup default stable
+      - uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            target
+          key: ${{ runner.os }}-cargo-${{ hashFiles('Cargo.lock', 'third_party/**/CMakeLists.txt') }}
+      - name: Check formatting
+        run: cargo fmt --all --check
+      - name: Fetch dependencies
+        run: cargo fetch --locked
+      # Everything after this step runs without the network, so that the
+      # build would fail if it tried to download anything.
+      - name: Lint
+        run: cargo clippy --workspace --all-targets --locked --offline -- -D warnings
+      - name: Test
+        run: cargo test --workspace --locked --offline
+      - name: Compare with iced-x86
+        run: >
+          cargo run --release --locked --offline -p capibara-difftest --
+          --check --random 100000 testdata/bin/*
+
+  fuzz:
+    name: Fuzz
+    # Fuzzing takes longer, so it runs once a day and on request.
+    if: github.event_name == 'workflow_dispatch' || github.event_name == 'schedule'
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install build tools
+        run: sudo apt-get update && sudo apt-get install -y ninja-build clang
+      - name: Install Rust
+        run: rustup toolchain install nightly --profile minimal
+      - name: Fuzz the loader
+        run: scripts/fuzz.sh load 300
+      - name: Fuzz the Sleigh bridge
+        run: scripts/fuzz.sh lift 600
+      - name: Keep crashing inputs
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: fuzz-artifacts
+          path: fuzz/artifacts
