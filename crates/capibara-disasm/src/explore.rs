@@ -600,7 +600,7 @@ impl<'a> Recovery<'a> {
             // which can reveal more code.
             for jump in std::mem::take(&mut indirect) {
                 let path = self.path_to(jump, &draft);
-                self.resolve_jump(jump, &mut draft, &mut work);
+                self.resolve_jump(jump, &mut draft, &mut work, false);
                 resolved.insert(jump, path);
             }
             // Code found since can change the path to a jump, as when the
@@ -615,7 +615,7 @@ impl<'a> Recovery<'a> {
                     .collect();
                 for jump in changed {
                     let path = self.path_to(jump, &draft);
-                    self.resolve_jump(jump, &mut draft, &mut work);
+                    self.resolve_jump(jump, &mut draft, &mut work, true);
                     resolved.insert(jump, path);
                 }
             }
@@ -1113,12 +1113,23 @@ impl<'a> Recovery<'a> {
 
     /// Resolves an indirect jump: a jump through an import slot, a jump to
     /// a constant address, or a jump table.
-    fn resolve_jump(&mut self, address: u64, draft: &mut Draft, work: &mut Vec<u64>) {
-        // A jump can be resolved again along a longer path.
-        draft.unresolved_jumps.retain(|&jump| jump != address);
-        match self.resolve(address, draft, false) {
+    /// Resolves an indirect jump. `again` is true when the jump was resolved
+    /// before along a shorter path; then a failure keeps the earlier
+    /// result, since a longer path can only add information that the
+    /// analysis may fail to use.
+    fn resolve_jump(&mut self, address: u64, draft: &mut Draft, work: &mut Vec<u64>, again: bool) {
+        let resolution = self.resolve(address, draft, false);
+        if !matches!(
+            resolution,
+            Resolution::Unresolved | Resolution::Target(CallTarget::Unknown)
+        ) {
+            draft.unresolved_jumps.retain(|&jump| jump != address);
+        }
+        match resolution {
             Resolution::Unresolved | Resolution::Target(CallTarget::Unknown) => {
-                draft.unresolved_jumps.push(address)
+                if !again {
+                    draft.unresolved_jumps.push(address);
+                }
             }
             Resolution::Target(CallTarget::Function(destination))
                 if destination == draft.entry || !self.known_starts.contains(&destination) =>
