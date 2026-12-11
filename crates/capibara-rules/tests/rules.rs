@@ -373,3 +373,33 @@ fn budgets_stop_evaluation() {
     let result = run(&compiled, &sample(), 3).unwrap();
     assert!(result.outcome.partial);
 }
+
+#[test]
+fn computes_only_the_predicates_that_rules_need() {
+    let (compiled, diagnostics) = compile(&[]);
+    let compiled = compiled.unwrap_or_else(|| panic!("{diagnostics:?}"));
+    assert!(compiled.program.rules.is_empty());
+
+    let source = pack(
+        "core",
+        &[(
+            "a.rule",
+            "unused(F) :- function(F).\nrule nested { meta { name = \"nested\" scope = function } match(F) :- within(S, F), insn(S, \"cpuid\"). }",
+        )],
+    );
+    let (compiled, diagnostics) = compile(&[source]);
+    let compiled = compiled.unwrap_or_else(|| panic!("{diagnostics:?}"));
+    let labels: Vec<&str> = compiled
+        .program
+        .rules
+        .iter()
+        .map(|rule| rule.label.as_str())
+        .collect();
+    // The rule, two clauses of within, and two of calls_transitively, but
+    // not the unused helper.
+    assert_eq!(labels.len(), 5, "{labels:?}");
+    assert!(
+        !labels.iter().any(|label| label.contains("unused")),
+        "{labels:?}"
+    );
+}
