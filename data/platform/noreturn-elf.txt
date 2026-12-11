@@ -1,0 +1,21 @@
+# Functions in Linux libraries that never return, which Ghidra's list in
+# third_party/ghidra/Ghidra/Features/Base/data/ElfFunctionsThatDoNotReturn
+# doesn't include. Capibara matches names without leading underscores and
+# without a version suffix such as @GLIBC_2.2.5.
+#
+# One name per line. Lines that start with # are comments.
+
+Exit
+assert_perror_fail
+chk_fail
+cxa_bad_typeid
+cxa_rethrow
+cxa_throw_bad_array_new_length
+err
+errx
+libc_fatal
+quick_exit
+stack_chk_fail_local
+thrd_exit
+verr
+verrx

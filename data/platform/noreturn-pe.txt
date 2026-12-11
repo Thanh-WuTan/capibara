@@ -1,0 +1,13 @@
+# Functions in Windows libraries that never return, which Ghidra's list in
+# third_party/ghidra/Ghidra/Features/Base/data/PEFunctionsThatDoNotReturn
+# doesn't include. Capibara matches names without leading underscores and
+# without the @N suffix of 32-bit decorated names.
+#
+# One name per line. Lines that start with # are comments.
+
+Exit
+RtlExitUserProcess
+RtlExitUserThread
+RtlRaiseStatus
+amsg_exit
+report_gsfailure
