@@ -1,0 +1,22 @@
+[package]
+name = "capibara-difftest"
+description = "Compares Sleigh's x86 decoding with iced-x86."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[dependencies]
+anyhow.workspace = true
+capibara-ir.workspace = true
+capibara-loader.workspace = true
+capibara-sleigh.workspace = true
+clap.workspace = true
+iced-x86.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+toml.workspace = true
+
+[lints]
+workspace = true
