@@ -15,6 +15,7 @@ capibara-engine = { path = "crates/capibara-engine" }
 capibara-facts = { path = "crates/capibara-facts" }
 capibara-ir = { path = "crates/capibara-ir" }
 capibara-loader = { path = "crates/capibara-loader" }
+capibara-metrics = { path = "crates/capibara-metrics" }
 capibara-platform = { path = "crates/capibara-platform" }
 capibara-rules = { path = "crates/capibara-rules" }
 capibara-sleigh = { path = "crates/capibara-sleigh" }

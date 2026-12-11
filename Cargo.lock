@@ -160,6 +160,18 @@ dependencies = [
 ]
 
 [[package]]
+name = "capibara-metrics"
+version = "0.1.0"
+dependencies = [
+ "capibara-disasm",
+ "capibara-ir",
+ "capibara-loader",
+ "capibara-sleigh",
+ "iced-x86",
+ "serde",
+]
+
+[[package]]
 name = "capibara-platform"
 version = "0.1.0"
 dependencies = [
