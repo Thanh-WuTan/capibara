@@ -44,11 +44,9 @@ impl Driver<Numbers> for ReplayDriver<'_> {
         )
     }
 
-    fn free_memory(&mut self, _: &mut Numbers, address: u64) -> Concrete {
-        bytes_value(
-            &[self.witness.memory.get(&address).copied().unwrap_or(0)],
-            1,
-        )
+    fn free_memory(&mut self, _: &mut Numbers, address: u64, epoch: u32) -> Concrete {
+        let byte = self.witness.memory.get(&(epoch, address)).copied();
+        bytes_value(&[byte.unwrap_or(0)], 1)
     }
 
     fn unknown(&mut self, _: &mut Numbers, address: u64, size: u32) -> Option<Concrete> {

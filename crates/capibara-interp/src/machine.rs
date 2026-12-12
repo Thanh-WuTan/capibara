@@ -20,8 +20,9 @@ pub trait Driver<D: Domain> {
     fn initial_register(&mut self, domain: &mut D, name: &str, size: u32) -> D::Value;
 
     /// Returns the byte at an address that neither the image nor an
-    /// earlier store gave a value.
-    fn free_memory(&mut self, domain: &mut D, address: u64) -> D::Value;
+    /// earlier store gave a value. `epoch` counts the calls that execution
+    /// skipped before the read, since each may have changed memory.
+    fn free_memory(&mut self, domain: &mut D, address: u64, epoch: u32) -> D::Value;
 
     /// Returns a value that the interpreter doesn't compute, such as the
     /// result of an operation without semantics, at the instruction at
@@ -87,6 +88,11 @@ pub struct Machine<'a, D: Domain> {
     memory: HashMap<u64, D::Value>,
     /// The register that system calls return values in.
     system_call_result: Option<Varnode>,
+    /// The writable sections of the image, as start and end addresses.
+    writable: Vec<(u64, u64)>,
+    /// The number of calls that execution skipped, after which writable
+    /// memory may hold anything.
+    epoch: u32,
 }
 
 impl<'a, D: Domain> Machine<'a, D> {
@@ -141,7 +147,39 @@ impl<'a, D: Domain> Machine<'a, D> {
             temporaries: HashMap::new(),
             memory: HashMap::new(),
             system_call_result: None,
+            writable: image
+                .sections
+                .iter()
+                .filter(|section| section.permissions.write && !section.permissions.execute)
+                .map(|section| {
+                    (
+                        section.address,
+                        section.address.saturating_add(section.size),
+                    )
+                })
+                .collect(),
+            epoch: 0,
         }
+    }
+
+    /// Records that execution skipped a call, which may have changed any
+    /// writable data of the image: the values that the image and earlier
+    /// stores gave it are forgotten, and later reads give free values.
+    /// Writes to the stack and other memory are kept.
+    pub fn skip_call(&mut self) {
+        self.epoch += 1;
+        let writable = &self.writable;
+        self.memory.retain(|address, _| {
+            !writable
+                .iter()
+                .any(|&(start, end)| (start..end).contains(address))
+        });
+    }
+
+    fn is_writable(&self, address: u64) -> bool {
+        self.writable
+            .iter()
+            .any(|&(start, end)| (start..end).contains(&address))
     }
 
     /// Makes system calls, which Sleigh describes as operations without
@@ -313,12 +351,14 @@ impl<'a, D: Domain> Machine<'a, D> {
         let mut value: Option<D::Value> = None;
         for index in 0..u64::from(size) {
             let byte_address = address.wrapping_add(index);
-            let byte = match self.memory.get(&byte_address) {
-                Some(byte) => byte.clone(),
-                None => match self.image.read_u8(byte_address) {
-                    Some(byte) => domain.constant(u128::from(byte), 1),
-                    None => driver.free_memory(domain, byte_address),
-                },
+            let image_byte = self
+                .image
+                .read_u8(byte_address)
+                .filter(|_| self.epoch == 0 || !self.is_writable(byte_address));
+            let byte = match (self.memory.get(&byte_address), image_byte) {
+                (Some(byte), _) => byte.clone(),
+                (None, Some(byte)) => domain.constant(u128::from(byte), 1),
+                (None, None) => driver.free_memory(domain, byte_address, self.epoch),
             };
             value = Some(match value {
                 None => byte,
@@ -471,7 +511,7 @@ impl<D: Domain> Driver<D> for NoDriver {
         domain.constant(0, size)
     }
 
-    fn free_memory(&mut self, domain: &mut D, _: u64) -> D::Value {
+    fn free_memory(&mut self, domain: &mut D, _: u64, _: u32) -> D::Value {
         domain.constant(0, 1)
     }
 
