@@ -261,8 +261,11 @@ struct Run<'m> {
     transfer: (u64, bool),
     /// Bytes written since the last scan for strings.
     dirty: BTreeSet<u64>,
-    /// The instruction that last wrote each byte.
-    writers: HashMap<u64, u64>,
+    /// The instruction that last wrote each byte, and the number of the
+    /// store that wrote it.
+    writers: HashMap<u64, (u64, usize)>,
+    /// The stores so far.
+    stores: usize,
     /// The strings reported, by address and text.
     reported: HashSet<(u64, String)>,
     found: Emulation,
@@ -382,6 +385,7 @@ impl<'a> Emulator<'a> {
             transfer: (entry, true),
             dirty: BTreeSet::new(),
             writers: HashMap::new(),
+            stores: 0,
             reported: HashSet::new(),
             found: Emulation::default(),
         };
@@ -853,10 +857,11 @@ impl<'a> Emulator<'a> {
     fn record_stores(&self, run: &mut Run, site: u64) {
         let pointer = self.pointer();
         for (address, size) in run.machine.take_stores() {
+            run.stores += 1;
             for offset in 0..u64::from(size) {
                 let byte = address.wrapping_add(offset);
                 run.dirty.insert(byte);
-                run.writers.insert(byte, site);
+                run.writers.insert(byte, (site, run.stores));
             }
             if size == pointer && self.image.region_containing(address).is_some() {
                 let mut value = 0u64;
@@ -975,7 +980,7 @@ impl<'a> Emulator<'a> {
         // A short run that one store wrote is a number whose bytes happen
         // to be printable.
         let single = (start..end)
-            .map(|at| run.writers.get(&at))
+            .map(|at| run.writers.get(&at).map(|(_, store)| store))
             .collect::<HashSet<_>>()
             .len()
             == 1;
@@ -991,7 +996,7 @@ impl<'a> Emulator<'a> {
         let in_loop = (start..end).any(|at| {
             run.writers
                 .get(&at)
-                .is_some_and(|writer| self.loops.contains(writer))
+                .is_some_and(|(writer, _)| self.loops.contains(writer))
         });
         run.found.strings.push(RecoveredString {
             site,

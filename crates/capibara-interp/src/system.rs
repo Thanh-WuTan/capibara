@@ -672,7 +672,10 @@ impl System {
                 let thread = area + TEB;
                 put_pointer(&mut bytes, at(TEB), thread, pointer);
                 let canary = if size == 8 { 0x28 } else { 0x14 };
-                put_pointer(&mut bytes, at(TEB) + canary, 0x2f8a_61c0_93d5_0e00, pointer);
+                // Like the C library's, with a zero low byte, and with no
+                // printable bytes, so that it never extends a string next
+                // to it on the stack.
+                put_pointer(&mut bytes, at(TEB) + canary, 0x8f9a_b1c0_d3e5_f600, pointer);
             }
         }
         self.process = Arc::new(bytes);

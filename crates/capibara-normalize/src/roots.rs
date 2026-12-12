@@ -5,7 +5,9 @@
 //! are likely, in this order:
 //!
 //! 1. Functions that look functions up by name, with `GetProcAddress`,
-//!    `dlsym`, and similar functions.
+//!    `dlsym`, and similar functions, and the functions that call them, up
+//!    to three calls away, since wrappers often take the names from their
+//!    callers.
 //! 2. Functions that read the thread or process environment block, which
 //!    code that walks the module list starts with, and the functions that
 //!    call them, up to three calls away, since those pass the hashes.
@@ -36,9 +38,29 @@ pub(crate) const LOOKUPS: &[&str] = &[
     "dlvsym",
 ];
 
-/// How many calls away from a function that reads the environment block a
-/// caller can be and still be emulated.
+/// How many calls away from a function that looks functions up a caller
+/// can be and still be emulated.
 const CALLER_DEPTH: usize = 3;
+
+/// Adds the callers of `functions`, and their callers, up to
+/// [`CALLER_DEPTH`] calls away, nearer ones first.
+fn add_callers(group: &mut Vec<u64>, functions: BTreeSet<u64>, callers: &HashMap<u64, Vec<u64>>) {
+    let mut seen: HashSet<u64> = functions.iter().copied().collect();
+    group.extend(functions.iter().copied());
+    let mut level = functions;
+    for _ in 0..CALLER_DEPTH {
+        let mut next = BTreeSet::new();
+        for function in &level {
+            for &caller in callers.get(function).into_iter().flatten() {
+                if seen.insert(caller) {
+                    next.insert(caller);
+                }
+            }
+        }
+        group.extend(next.iter().copied());
+        level = next;
+    }
+}
 
 fn int(term: &Term) -> Option<u64> {
     term.as_int()
@@ -64,39 +86,29 @@ pub(crate) fn roots(image: &Image, facts: &Facts, limit: usize) -> Vec<u64> {
         }
     }
 
-    let mut groups: [BTreeSet<u64>; 4] = Default::default();
+    // Each group is in order: nearer callers come before farther ones.
+    let mut groups: [Vec<u64>; 4] = Default::default();
 
+    let mut lookups = BTreeSet::new();
     for terms in facts.relation("call_api") {
         if let (Some(site), Some(name)) = (int(&terms[0]), text(&terms[2]))
             && LOOKUPS.contains(&name)
         {
-            groups[0].extend(of(site));
+            lookups.extend(of(site));
         }
     }
+    add_callers(&mut groups[0], lookups, &callers);
 
     if image.format == Format::Pe {
-        let mut level: BTreeSet<u64> = BTreeSet::new();
+        let mut readers = BTreeSet::new();
         for terms in facts.relation("insn_characteristic") {
             if let (Some(site), Some(name)) = (int(&terms[0]), text(&terms[1]))
                 && matches!(name, "peb_access" | "fs_access" | "gs_access")
             {
-                level.extend(of(site));
+                readers.extend(of(site));
             }
         }
-        let mut seen: HashSet<u64> = level.iter().copied().collect();
-        groups[1].extend(level.iter().copied());
-        for _ in 0..CALLER_DEPTH {
-            let mut next = BTreeSet::new();
-            for function in &level {
-                for &caller in callers.get(function).into_iter().flatten() {
-                    if seen.insert(caller) {
-                        next.insert(caller);
-                    }
-                }
-            }
-            groups[1].extend(next.iter().copied());
-            level = next;
-        }
+        add_callers(&mut groups[1], readers, &callers);
     }
 
     let mut blocks_of: HashMap<u64, Vec<u64>> = HashMap::new();
@@ -105,13 +117,15 @@ pub(crate) fn roots(image: &Image, facts: &Facts, limit: usize) -> Vec<u64> {
             blocks_of.entry(block).or_default().push(site);
         }
     }
+    let mut builders = BTreeSet::new();
     for terms in facts.relation("block_characteristic") {
         if let (Some(block), Some("stack_string")) = (int(&terms[0]), text(&terms[1])) {
             for &site in blocks_of.get(&block).into_iter().flatten().take(1) {
-                groups[2].extend(of(site));
+                builders.extend(of(site));
             }
         }
     }
+    groups[2].extend(builders);
 
     let looping: HashSet<u64> = facts
         .relation("in_loop")
@@ -133,9 +147,11 @@ pub(crate) fn roots(image: &Image, facts: &Facts, limit: usize) -> Vec<u64> {
             decoders.extend(of(site));
         }
     }
+    let mut decoder_callers = BTreeSet::new();
     for decoder in &decoders {
-        groups[3].extend(callers.get(decoder).into_iter().flatten().copied());
+        decoder_callers.extend(callers.get(decoder).into_iter().flatten().copied());
     }
+    groups[3].extend(decoder_callers);
     groups[3].extend(decoders.iter().copied());
 
     let mut roots = Vec::new();
