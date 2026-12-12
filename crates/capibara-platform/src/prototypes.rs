@@ -304,6 +304,42 @@ pub fn prototype(
     None
 }
 
+/// Returns the names of the functions that Capibara knows a library to
+/// export, sorted, or nothing for libraries it doesn't know. On Linux, the
+/// C library's functions are known for any library name that starts with
+/// `libc`.
+pub fn exported_names(format: Format, library: &str) -> Vec<&'static str> {
+    static WINDOWS_EXPORTS: OnceLock<HashMap<&'static str, Vec<&'static str>>> = OnceLock::new();
+    static LINUX_EXPORTS: OnceLock<HashMap<&'static str, Vec<&'static str>>> = OnceLock::new();
+    let by_library = |table: &'static Table| {
+        let mut by_library: HashMap<&'static str, Vec<&'static str>> = HashMap::new();
+        for (name, prototypes) in &table.by_name {
+            for (prototype, _) in prototypes {
+                by_library.entry(prototype.library).or_default().push(name);
+            }
+        }
+        for names in by_library.values_mut() {
+            names.sort_unstable();
+            names.dedup();
+        }
+        by_library
+    };
+    let library = library.to_ascii_lowercase();
+    match format {
+        Format::Pe => WINDOWS_EXPORTS
+            .get_or_init(|| by_library(table(Format::Pe).expect("Windows prototypes")))
+            .get(library.as_str())
+            .cloned()
+            .unwrap_or_default(),
+        Format::Elf if library.starts_with("libc") => LINUX_EXPORTS
+            .get_or_init(|| by_library(table(Format::Elf).expect("Linux prototypes")))
+            .get("libc")
+            .cloned()
+            .unwrap_or_default(),
+        _ => Vec::new(),
+    }
+}
+
 /// Returns true for libraries of Microsoft's C runtime, whose functions
 /// use the cdecl convention.
 pub fn is_c_runtime(library: &str) -> bool {
