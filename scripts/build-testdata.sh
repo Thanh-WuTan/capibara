@@ -64,6 +64,10 @@ ln -s "${rust_lld}" "${work}/ld.lld"
 "${clang}" --ld-path="${work}/ld.lld" -O2 -shared -fPIC "${freestanding[@]}" \
   -o "${out}/library-elf-x86_64-lld.so" "${src}/library.c"
 
+# The obfuscated Linux program finds the C library's functions with dlsym,
+# so it links with the C library.
+"${cc_gcc}" -O2 -o "${out}/obfuscated-elf-x86_64" "${src}/obfuscated-linux.c"
+
 "${cc_gcc}" -O2 "${freestanding[@]}" -static -o "${out}/verdicts-elf-x86_64" \
   "${src}/verdicts.c"
 "${clang}" -m32 -O2 "${freestanding[@]}" -static -fno-pic \
