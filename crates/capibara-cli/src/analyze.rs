@@ -14,22 +14,48 @@ use capibara_interp::{
 };
 use capibara_ir::Lifter;
 use capibara_loader::{Arch, EntryKind, Format, Image};
-use capibara_metrics::classical;
+use capibara_metrics::{FileMetrics, FunctionMetrics, classical};
 use capibara_report::{
-    Analysis, Capability, ChainStep, FunctionReport, InputValue, Location, Metrics, PackInfo,
-    PackingSign, Report, Sample, VerdictCounts, WitnessReport, address,
+    Analysis, Capability, ChainStep, FunctionReport, InputValue, Location, Metrics,
+    NormalizationReport, PackInfo, PackingSign, RecoveredImport, RecoveredString, Report, Sample,
+    VerdictCounts, WitnessReport, address,
 };
 use capibara_rules::{Compiled, Pack, Scope, Severity, Store, compile, explain, load_pack, run};
 use capibara_sleigh::{Language, Sleigh};
 
 use crate::{AnalyzeArgs, ExtractArgs, Profile, RawArch, SignaturesArgs};
 
-/// A file after loading, code recovery, and fact extraction.
+/// A file after loading, code recovery, fact extraction, and
+/// normalization.
 pub(crate) struct Analyzed {
     pub(crate) image: Image,
     pub(crate) program: Program,
     pub(crate) facts: Facts,
     pub(crate) language: capibara_ir::LanguageInfo,
+    /// What normalization did, if it ran.
+    pub(crate) normalization: Option<capibara_normalize::Summary>,
+    /// The classical metrics of the file as it is, before normalization.
+    pub(crate) classical: (FileMetrics, Vec<FunctionMetrics>),
+}
+
+/// Returns the normalization options of a profile, or None for profiles
+/// that skip normalization.
+pub(crate) fn normalization_options(profile: Profile) -> Option<capibara_normalize::Options> {
+    match profile {
+        Profile::Fast => None,
+        Profile::Default => Some(capibara_normalize::Options::default()),
+        Profile::Deep => Some(capibara_normalize::Options {
+            emulation: capibara_interp::EmulationLimits {
+                steps: 5_000_000,
+                depth: 16,
+                idle: 2_000_000,
+            },
+            max_roots: 2048,
+            max_steps: 200_000_000,
+            max_rounds: 5,
+            ..capibara_normalize::Options::default()
+        }),
+    }
 }
 
 /// Returns the signatures of library functions that packs ship.
@@ -45,12 +71,14 @@ pub(crate) fn pack_signatures(packs: &[Pack]) -> Result<Signatures> {
 }
 
 /// Loads a file, recovers its code, and extracts its facts, identifying
-/// library functions with `signatures`.
+/// library functions with `signatures`, then normalizes it with
+/// `normalization` unless that is None.
 pub(crate) fn analyze_file(
     path: &Path,
     raw: Option<RawArch>,
     base: u64,
     signatures: &Signatures,
+    normalization: Option<&capibara_normalize::Options>,
 ) -> Result<Analyzed> {
     let data = std::fs::read(path).with_context(|| format!("can't read {}", path.display()))?;
     let image = match raw {
@@ -64,11 +92,34 @@ pub(crate) fn analyze_file(
     let mut sleigh = Sleigh::new(language)?;
     let program = recover(&image, &mut sleigh, &Options::default());
     let facts = extract_with_signatures(&data, &image, &program, sleigh.language(), signatures);
-    Ok(Analyzed {
+    let language = sleigh.language().clone();
+    let metrics = classical(&image, &program);
+    let Some(options) = normalization else {
+        return Ok(Analyzed {
+            image,
+            program,
+            facts,
+            language,
+            normalization: None,
+            classical: metrics,
+        });
+    };
+    let normalized = capibara_normalize::normalize(
+        &data,
         image,
         program,
         facts,
-        language: sleigh.language().clone(),
+        &mut sleigh,
+        signatures,
+        options,
+    );
+    Ok(Analyzed {
+        image: normalized.image,
+        program: normalized.program,
+        facts: normalized.facts,
+        language,
+        normalization: Some(normalized.summary),
+        classical: metrics,
     })
 }
 
@@ -93,7 +144,14 @@ pub(crate) fn extract_command(args: &ExtractArgs) -> Result<()> {
         packs.push(load_pack(directory)?);
     }
     let signatures = pack_signatures(&packs)?;
-    let analyzed = analyze_file(&args.file, args.raw, args.base, &signatures)?;
+    let normalization = (!args.no_normalize).then(capibara_normalize::Options::default);
+    let analyzed = analyze_file(
+        &args.file,
+        args.raw,
+        args.base,
+        &signatures,
+        normalization.as_ref(),
+    )?;
     let metadata = snapshot_metadata(&analyzed.image);
     let mut out: Box<dyn Write> = match &args.output {
         Some(path) => Box::new(std::io::BufWriter::new(
@@ -211,7 +269,14 @@ pub(crate) fn analyze_command(args: &AnalyzeArgs) -> Result<()> {
     let packs = gather_packs(&store, &args.pack, !args.no_installed)?;
     let compiled = compile_packs(&packs)?;
     let signatures = pack_signatures(&packs)?;
-    let analyzed = analyze_file(&args.file, args.raw, args.base, &signatures)?;
+    let normalization = normalization_options(args.profile);
+    let analyzed = analyze_file(
+        &args.file,
+        args.raw,
+        args.base,
+        &signatures,
+        normalization.as_ref(),
+    )?;
     let report = build_report(&analyzed, &packs, &compiled, args.budget, args.profile)?;
     let text = if args.json {
         report.to_json()
@@ -427,8 +492,16 @@ fn build_report(
         program,
         facts,
         language: _,
+        normalization,
+        classical: (file_metrics, function_metrics),
     } = analyzed;
     let result = run(compiled, facts, budget)?;
+    let hidden = match normalization {
+        Some(_) => Some(crate::hidden::hidden_features(
+            compiled, facts, &result, budget,
+        )?),
+        None => None,
+    };
     let mut warnings: Vec<String> = image.warnings.clone();
     if packs.is_empty() {
         warnings.push("no rule packs are installed, so no capabilities were looked for; install one with capibara pack add".into());
@@ -526,6 +599,9 @@ fn build_report(
             verdict: verdict.into(),
             reason,
             witness,
+            hidden_by: hidden
+                .as_ref()
+                .and_then(|hidden| hidden.matches.get(&(found.rule, found.location)).cloned()),
         });
     }
     for capability in capabilities.values_mut() {
@@ -543,8 +619,7 @@ fn build_report(
     let mut capabilities: Vec<Capability> = capabilities.into_values().collect();
     capabilities.sort_by(|a, b| a.rule.cmp(&b.rule));
 
-    let (file_metrics, function_metrics) = classical(image, program);
-    let mut ranked = function_metrics;
+    let mut ranked = function_metrics.clone();
     ranked.sort_by(|a, b| {
         b.flattening
             .total_cmp(&a.flattening)
@@ -605,12 +680,48 @@ fn build_report(
             }
             .into(),
             verdicts: verdicts.counts.clone(),
+            normalization: normalization.as_ref().map(normalization_report),
         },
         capabilities,
         metrics: Metrics {
-            file: file_metrics,
+            file: file_metrics.clone(),
             functions,
+            hidden_features: hidden.map(|hidden| hidden.features),
         },
         warnings,
     })
+}
+
+/// The most recovered strings that reports list.
+const REPORTED_STRINGS: usize = 1000;
+
+fn normalization_report(summary: &capibara_normalize::Summary) -> NormalizationReport {
+    NormalizationReport {
+        rounds: summary.rounds,
+        functions_emulated: summary.emulated,
+        instructions_emulated: summary.steps,
+        partial: summary.partial,
+        imports: summary
+            .imports
+            .iter()
+            .map(|import| RecoveredImport {
+                pass: import.pass.into(),
+                library: import.library.clone(),
+                name: import.name.clone(),
+                slot: (import.slot < capibara_normalize::SYNTHETIC).then(|| address(import.slot)),
+            })
+            .collect(),
+        strings: summary
+            .strings
+            .iter()
+            .take(REPORTED_STRINGS)
+            .map(|string| RecoveredString {
+                pass: string.pass.into(),
+                text: string.text.clone(),
+                encoding: string.encoding.into(),
+                site: address(string.site),
+            })
+            .collect(),
+        strings_total: summary.strings.len(),
+    }
 }

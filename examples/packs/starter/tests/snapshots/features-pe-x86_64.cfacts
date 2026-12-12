@@ -203,6 +203,7 @@ call(0x1400018c5, 0x1400016c0).
 call(0x1400018e8, 0x1400016e0).
 call_api(0x14000168b, "kernel32.dll", "LoadLibraryA").
 call_api(0x14000169b, "kernel32.dll", "GetProcAddress").
+call_api(0x1400016aa, "kernel32.dll", "GetTickCount") from runtime_imports.
 call_api(0x1400016ad, "kernel32.dll", "GetTickCount").
 call_api(0x1400016d1, "kernel32.dll", "VirtualAlloc").
 call_api(0x1400016e4, "kernel32.dll", "ExitProcess").
@@ -445,6 +446,7 @@ file_string("capibara-testing0123456789abcdef1&7:1&7", "ascii").
 file_string("fffff.", "ascii").
 file_string("ffffff.", "ascii").
 file_string("kernel32.dll", "ascii").
+file_string("sduxsdu", "ascii") from string_decryption.
 flow(0x1b167a819f3354e, 0x3c973dbb09d6bd2f).
 flow(0x63b4a08d3fbb27f, 0x68a02affcd69b680).
 flow(0xa01a1803fe9f6da, 0x7fd9b9c46dfcb5f7).
@@ -497,6 +499,7 @@ flow(0x3b36c91ff07156ce, 0x372efb1124289ad8).
 flow(0x3b36c91ff07156ce, 0x4a9f9a2219a5d070).
 flow(0x3b36c91ff07156ce, 0x74a91d5f268e9d6e).
 flow(0x421674f126995766, 0x7fd9b9c46dfcb5f7).
+flow(0x481908bd06aeb8d4, 0x517243ae512039c9) from recovery.
 flow(0x4844f3ef25cab51d, 0x372efb1124289ad8).
 flow(0x4844f3ef25cab51d, 0x74a91d5f268e9d6e).
 flow(0x48fd72504ca275e4, 0x82c575469d11705).
@@ -598,6 +601,7 @@ function_source(0x1400016e0, "call").
 function_source(0x140001700, "entry").
 import("kernel32.dll", "ExitProcess", 0x140002128).
 import("kernel32.dll", "GetProcAddress", 0x140002130).
+import("kernel32.dll", "GetTickCount", 0) from runtime_imports.
 import("kernel32.dll", "GetTickCount", 0x140002138).
 import("kernel32.dll", "LoadLibraryA", 0x140002140).
 import("kernel32.dll", "VirtualAlloc", 0x140002148).
@@ -2387,6 +2391,7 @@ reference(0x140001709, 0x1400030c8).
 reference(0x140001735, 0x140001100).
 reference(0x14000178b, 0x1400020a2).
 reference(0x14000179c, 0x140003080).
+reference(0x1400017ab, 0x140003080) from string_decryption.
 reference(0x1400017b0, 0x140003080).
 reference(0x1400017c2, 0x140002080).
 reference(0x1400017e9, 0x140003000).
@@ -2413,6 +2418,7 @@ ret(0x140001330, 0xfd64390fe1195ea).
 ret(0x14000133b, 0x73ad0090b14ab4d5).
 ret(0x14000168b, 0x35954991050379b6).
 ret(0x14000169b, 0x48303937b3a9302e).
+ret(0x1400016aa, 0x481908bd06aeb8d4) from runtime_imports.
 ret(0x1400016ad, 0x4952a5c8c8801485).
 ret(0x1400016d1, 0x6e36b2a47d29f273).
 ret(0x140001715, 0x48fd72504ca275e4).
@@ -2486,6 +2492,7 @@ string(0x1400020a2, "VirtualAlloc", "ascii").
 string(0x140003060, "capibara-testing0123456789abcdef1&7:1&7", "ascii").
 string(0x140003070, "0123456789abcdef1&7:1&7", "ascii").
 string(0x140003080, "1&7:1&7", "ascii").
+string(0x140003080, "sduxsdu", "ascii") from string_decryption.
 tail_call(0x1400012d5).
 tail_call(0x1400012e0).
 tail_call(0x1400012eb).
@@ -2495,6 +2502,7 @@ tail_call(0x140001313).
 tail_call(0x14000131e).
 tail_call(0x140001329).
 tail_call(0x14000133b).
+tail_call(0x1400016aa) from runtime_imports.
 tail_call(0x1400016ad).
 tail_call(0x1400016d1).
 value(0x474832992f7bde, 0x140001100).
@@ -2575,6 +2583,7 @@ value(0x44f3e3b17e193e16, 0x1400012b0).
 value(0x45294d640dedf65c, 0x1400014c0).
 value(0x464cca91500490bf, 0x140001380).
 value(0x469c3adb5e741582, 0x140001700).
+value(0x481908bd06aeb8d4, 0x140001680) from recovery.
 value(0x48303937b3a9302e, 0x140001680).
 value(0x4844f3ef25cab51d, 0x140001700).
 value(0x48fd72504ca275e4, 0x140001700).

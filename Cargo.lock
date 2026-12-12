@@ -93,6 +93,7 @@ dependencies = [
  "capibara-ir",
  "capibara-loader",
  "capibara-metrics",
+ "capibara-normalize",
  "capibara-report",
  "capibara-rules",
  "capibara-sleigh",
@@ -194,6 +195,19 @@ dependencies = [
  "capibara-sleigh",
  "iced-x86",
  "serde",
+]
+
+[[package]]
+name = "capibara-normalize"
+version = "0.1.0"
+dependencies = [
+ "capibara-disasm",
+ "capibara-facts",
+ "capibara-interp",
+ "capibara-ir",
+ "capibara-loader",
+ "capibara-platform",
+ "capibara-sleigh",
 ]
 
 [[package]]

@@ -11,7 +11,7 @@ MODULES = ["kernel32.dll"]
 FUNCTIONS = ["VirtualAlloc", "IsDebuggerPresent", "CreateProcessA", "LoadLibraryA"]
 STRINGS = {
     "run_key": "Software\\Microsoft\\Windows\\CurrentVersion\\Run",
-    "advapi32": "advapi32.dll",
+    "library_name": "advapi32.dll",
     "reg_open_key": "RegOpenKeyExA",
     "reg_set_value": "RegSetValueExA",
     "mutex_name": "capibara-test-mutex",
