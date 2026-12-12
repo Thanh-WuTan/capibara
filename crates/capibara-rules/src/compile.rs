@@ -138,6 +138,50 @@ pub struct Compiled {
     pub inputs: BTreeMap<String, RelationId>,
 }
 
+impl Compiled {
+    /// Returns a copy that evaluates only what the given rules, by index,
+    /// need, and records how every derived fact was derived, not only the
+    /// matches of rules. Explanations then show why derived predicates such
+    /// as flows and reaches hold. Recording derivations costs memory, which
+    /// limiting the rules keeps small.
+    pub fn for_explaining(&self, rules: &[usize]) -> Compiled {
+        let mut needed: HashSet<RelationId> = rules
+            .iter()
+            .map(|&index| self.rules[index].relation)
+            .collect();
+        loop {
+            let before = needed.len();
+            let mut dependencies = Vec::new();
+            for rule in self
+                .program
+                .rules
+                .iter()
+                .filter(|rule| needed.contains(&rule.head))
+            {
+                for literal in &rule.body {
+                    literal.dependencies(&mut dependencies);
+                }
+            }
+            needed.extend(dependencies.into_iter().map(|(relation, _)| relation));
+            if needed.len() == before {
+                break;
+            }
+        }
+        let mut copy = self.clone();
+        copy.program
+            .rules
+            .retain(|rule| needed.contains(&rule.head));
+        let derived: HashSet<RelationId> =
+            copy.program.rules.iter().map(|rule| rule.head).collect();
+        for (index, relation) in copy.program.relations.iter_mut().enumerate() {
+            if derived.contains(&RelationId(index as u32)) && !relation.name.starts_with("magic:") {
+                relation.tracked = true;
+            }
+        }
+        copy
+    }
+}
+
 /// The built-in string tests and their arities.
 const BUILTINS: &[(&str, usize)] = &[
     ("prefix", 2),
@@ -371,15 +415,20 @@ pub fn compile(packs: &[PackSource]) -> (Option<Compiled>, Vec<Diagnostic>) {
 
     // Gather the clauses to compile.
     let mut units: Vec<Unit> = Vec::new();
+    let mut clause_numbers: HashMap<&str, usize> = HashMap::new();
     for clause in &derived.clauses {
         let head = predicates[&clause.head.predicate].relation;
+        let number = clause_numbers
+            .entry(clause.head.predicate.as_str())
+            .or_default();
+        *number += 1;
         units.push(Unit {
             clause,
             file: "derived.rules",
             pack: "",
             rule: None,
             head,
-            label: clause.head.predicate.clone(),
+            label: format!("{} clause {number}", clause.head.predicate),
         });
     }
     for (pack, file, contents) in &parsed {

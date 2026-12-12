@@ -66,19 +66,54 @@ pub fn run(compiled: &Compiled, facts: &Facts, budget: u64) -> Result<Run, EvalE
     Ok(Run { matches, outcome })
 }
 
-/// Returns the derivation of a match as indented lines: the rule clause,
-/// then the facts that matched its body, with the derivations of matches of
-/// other rules nested below them.
-pub fn explain(compiled: &Compiled, run: &Run, found: &Match) -> Vec<String> {
+/// A fact in the explanation of a match.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Explained {
+    /// How deep the fact is in the derivation: 0 for the match.
+    pub depth: usize,
+    /// The predicate, or `rule:` and the rule name for matches of rules.
+    pub predicate: String,
+    /// The arguments.
+    pub terms: Vec<Term>,
+    /// The label of the clause that derived the fact, for derived facts
+    /// whose derivation the engine recorded.
+    pub clause: Option<String>,
+}
+
+/// The deepest derivation that explanations show.
+const MAX_DEPTH: usize = 64;
+
+/// Returns the derivation of a match: the match, the clause that derived
+/// it, and the facts that matched the clause's body, each followed by its
+/// own derivation when the engine recorded one. Facts of the relations that
+/// goal-directed evaluation adds, which only say what a rule asked about,
+/// are left out.
+pub fn explain_tree(compiled: &Compiled, run: &Run, found: &Match) -> Vec<Explained> {
     let relation = compiled.rules[found.rule].relation;
-    let mut lines = Vec::new();
+    let mut facts = Vec::new();
     let row = run
         .outcome
         .database
         .relation(relation.0 as usize)
         .find(&[Value::Int(found.location)]);
     if let Some(row) = row {
-        explain_fact(compiled, run, relation, row, 0, &mut lines);
+        explain_fact(compiled, run, relation, row, 0, &mut facts);
+    }
+    facts
+}
+
+/// Returns the derivation of a match as indented lines: the rule clause,
+/// then the facts that matched its body, with the derivations of matches of
+/// other rules nested below them.
+pub fn explain(compiled: &Compiled, run: &Run, found: &Match) -> Vec<String> {
+    let mut lines = Vec::new();
+    for fact in explain_tree(compiled, run, found) {
+        let indent = "  ".repeat(fact.depth);
+        let terms: Vec<String> = fact.terms.iter().map(Term::to_string).collect();
+        lines.push(format!("{indent}{}({})", fact.predicate, terms.join(", ")));
+        if let Some(clause) = fact.clause {
+            lines.push(format!("{indent}  by {clause}"));
+        }
     }
     lines
 }
@@ -89,30 +124,42 @@ fn explain_fact(
     relation: RelationId,
     row: u32,
     depth: usize,
-    lines: &mut Vec<String>,
+    facts: &mut Vec<Explained>,
 ) {
-    let indent = "  ".repeat(depth);
     let database = &run.outcome.database;
-    let values = database.relation(relation.0 as usize).row(row);
-    let text: Vec<String> = values
+    let terms: Vec<Term> = database
+        .relation(relation.0 as usize)
+        .row(row)
         .iter()
         .map(|value| match value {
-            Value::Int(number) => Term::Int(*number).to_string(),
-            Value::Sym(_) => Term::str(database.text(value).unwrap_or("")).to_string(),
+            Value::Int(number) => Term::Int(*number),
+            Value::Sym(_) => Term::str(database.text(value).unwrap_or("")),
         })
         .collect();
-    let name = &compiled.program.info(relation).name;
-    lines.push(format!("{indent}{name}({})", text.join(", ")));
-    if depth > 16 {
-        return;
-    }
-    if let Some(Derivation { rule, premises }) = run.outcome.derivations.get(&(relation, row)) {
-        lines.push(format!(
-            "{indent}  by {}",
-            compiled.program.rules[*rule].label
-        ));
+    let predicate = compiled.program.info(relation).name.clone();
+    let derivation = (depth <= MAX_DEPTH)
+        .then(|| run.outcome.derivations.get(&(relation, row)))
+        .flatten();
+    facts.push(Explained {
+        depth,
+        predicate,
+        terms,
+        clause: derivation.map(|derivation| {
+            // Goal-directed evaluation names the demand that a copy of a
+            // clause serves, which explanations don't need.
+            let label = &compiled.program.rules[derivation.rule].label;
+            match label.find(" for magic:") {
+                Some(end) => label[..end].to_string(),
+                None => label.clone(),
+            }
+        }),
+    });
+    if let Some(Derivation { premises, .. }) = derivation {
         for &(premise, premise_row) in premises {
-            explain_fact(compiled, run, premise, premise_row, depth + 2, lines);
+            if compiled.program.info(premise).name.starts_with("magic:") {
+                continue;
+            }
+            explain_fact(compiled, run, premise, premise_row, depth + 2, facts);
         }
     }
 }
