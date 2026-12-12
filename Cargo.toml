@@ -13,6 +13,7 @@ publish = false
 capibara-disasm = { path = "crates/capibara-disasm" }
 capibara-engine = { path = "crates/capibara-engine" }
 capibara-facts = { path = "crates/capibara-facts" }
+capibara-interp = { path = "crates/capibara-interp" }
 capibara-ir = { path = "crates/capibara-ir" }
 capibara-loader = { path = "crates/capibara-loader" }
 capibara-metrics = { path = "crates/capibara-metrics" }
@@ -38,10 +39,17 @@ sha2 = "0.11"
 thiserror = "2.0.17"
 toml = "1"
 yaml-rust2 = { version = "0.13", default-features = false }
+# Builds Z3 from the source in the z3-src crate and links it statically.
+z3 = { version = "0.25", features = ["vendored"] }
 
 # The differential tests decode millions of instructions with iced-x86,
 # which is much slower without optimization.
 [profile.dev.package.iced-x86]
+opt-level = 3
+
+# Debug builds of Z3 write a .z3-trace file to the current directory, and
+# solve slowly. An optimized build does neither.
+[profile.dev.package.z3-sys]
 opt-level = 3
 
 [workspace.lints.rust]

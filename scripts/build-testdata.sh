@@ -64,6 +64,11 @@ ln -s "${rust_lld}" "${work}/ld.lld"
 "${clang}" --ld-path="${work}/ld.lld" -O2 -shared -fPIC "${freestanding[@]}" \
   -o "${out}/library-elf-x86_64-lld.so" "${src}/library.c"
 
+"${cc_gcc}" -O2 "${freestanding[@]}" -static -o "${out}/verdicts-elf-x86_64" \
+  "${src}/verdicts.c"
+"${clang}" -m32 -O2 "${freestanding[@]}" -static -fno-pic \
+  -o "${out}/verdicts-elf-i386" "${src}/verdicts.c"
+
 echo "Building PE files."
 cat > "${work}/kernel32.def" <<'EOF'
 LIBRARY kernel32.dll
@@ -92,6 +97,21 @@ build_pe x86_64-pc-windows-msvc x64 "${work}/kernel32-x64.lib" \
   "${out}/features-pe-x86_64.exe"
 build_pe i686-pc-windows-msvc x86 "${work}/kernel32-x86.lib" \
   "${out}/features-pe-i386.exe"
+
+# The verdicts programs keep a COFF symbol table, so that tests can find
+# their functions by name.
+build_verdicts() {
+  local target="$1" machine="$2" library="$3" output="$4"
+  "${clang}" --target="${target}" -O2 "${freestanding[@]}" \
+    -c -o "${work}/verdicts-${machine}.obj" "${src}/verdicts.c"
+  "${rust_lld}" -flavor link /entry:start /subsystem:console /nodefaultlib \
+    /Brepro /debug:symtab /machine:"${machine}" /out:"${output}" \
+    "${work}/verdicts-${machine}.obj" "${library}"
+}
+build_verdicts x86_64-pc-windows-msvc x64 "${work}/kernel32-x64.lib" \
+  "${out}/verdicts-pe-x86_64.exe"
+build_verdicts i686-pc-windows-msvc x86 "${work}/kernel32-x86.lib" \
+  "${out}/verdicts-pe-i386.exe"
 
 # The library imports GetTickCount from kernel32.dll and MessageBeep from
 # user32.dll, which it loads on first use.

@@ -4,3 +4,6 @@
 /fuzz/artifacts
 /fuzz/coverage
 /fuzz/fuzz-*.log
+
+# Debug builds of Z3 write this file to the current directory.
+.z3-trace

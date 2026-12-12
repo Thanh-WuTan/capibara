@@ -1,0 +1,21 @@
+[package]
+name = "capibara-interp"
+description = "Interprets p-code with concrete and symbolic values, and finds execution witnesses."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[dependencies]
+capibara-disasm.workspace = true
+capibara-ir.workspace = true
+capibara-loader.workspace = true
+capibara-platform.workspace = true
+z3.workspace = true
+
+[dev-dependencies]
+capibara-sleigh.workspace = true
+
+[lints]
+workspace = true
