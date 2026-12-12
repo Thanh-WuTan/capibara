@@ -14,7 +14,7 @@ pub use pack::{
     Dependency, Manifest, Pack, PackError, PackTest, is_pack_name, load_pack, load_tests,
     parse_manifest,
 };
-pub use run::{DEFAULT_BUDGET, Match, Run, explain, run};
+pub use run::{DEFAULT_BUDGET, Explained, Match, Run, explain, explain_tree, run};
 pub use store::{LockEntry, Store, StoreError};
 pub use syntax::{
     Atom, Clause, Comparison, Literal, MetaValue, Position, RuleDef, RuleFile, SyntaxError, Term,

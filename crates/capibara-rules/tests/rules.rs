@@ -402,8 +402,9 @@ fn computes_only_the_predicates_that_rules_need() {
     for label in [
         "core.nested clause 1",
         "demand of within from core.nested clause 1",
-        "within for magic:within:bf",
-        "calls_transitively for magic:calls_transitively:fb",
+        "within clause 1 for magic:within:bf",
+        "within clause 2 for magic:within:bf",
+        "calls_transitively clause 2 for magic:calls_transitively:fb",
     ] {
         assert!(labels.contains(&label), "{labels:?}");
     }

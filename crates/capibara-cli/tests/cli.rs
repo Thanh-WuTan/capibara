@@ -423,3 +423,44 @@ fn imports_capa_rules_into_a_pack() {
     assert!(!output.status.success());
     assert!(String::from_utf8_lossy(&output.stderr).contains("isn't empty"));
 }
+
+#[test]
+fn explains_matches_with_their_data_flow() {
+    let pack = starter_pack();
+    let file = corpus("features-pe-i386.exe");
+    let output = capibara(&[
+        "explain",
+        file.to_str().unwrap(),
+        "starter.host.linking.resolve_from_loaded_library",
+        "--no-installed",
+        "--pack",
+        pack.to_str().unwrap(),
+    ]);
+    assert!(output.status.success(), "{output:?}");
+    let text = stdout(&output);
+    assert!(text.contains("matches   1"), "{text}");
+    assert!(text.contains("match at 0x4016c1 in 0x4016b0"), "{text}");
+    assert!(
+        text.contains("call_api(0x4016b5, \"kernel32.dll\", \"LoadLibraryA\")"),
+        "{text}"
+    );
+    // The derivation of flows, which the engine records only to explain.
+    assert!(text.contains("by flows clause 1"), "{text}");
+    assert!(text.contains("result of the call at 0x4016b5"), "{text}");
+
+    // An unknown rule gets a suggestion.
+    let output = capibara(&[
+        "explain",
+        file.to_str().unwrap(),
+        "allocate_rwx",
+        "--no-installed",
+        "--pack",
+        pack.to_str().unwrap(),
+    ]);
+    assert!(!output.status.success());
+    let error = String::from_utf8_lossy(&output.stderr);
+    assert!(
+        error.contains("did you mean starter.host.memory.allocate_rwx?"),
+        "{error}"
+    );
+}

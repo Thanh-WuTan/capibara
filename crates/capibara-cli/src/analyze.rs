@@ -20,14 +20,14 @@ use capibara_sleigh::{Language, Sleigh};
 use crate::{AnalyzeArgs, ExtractArgs, RawArch};
 
 /// A file after loading, code recovery, and fact extraction.
-struct Analyzed {
-    image: Image,
-    program: Program,
-    facts: Facts,
+pub(crate) struct Analyzed {
+    pub(crate) image: Image,
+    pub(crate) program: Program,
+    pub(crate) facts: Facts,
 }
 
 /// Loads a file, recovers its code, and extracts its facts.
-fn analyze_file(path: &Path, raw: Option<RawArch>, base: u64) -> Result<Analyzed> {
+pub(crate) fn analyze_file(path: &Path, raw: Option<RawArch>, base: u64) -> Result<Analyzed> {
     let data = std::fs::read(path).with_context(|| format!("can't read {}", path.display()))?;
     let image = match raw {
         Some(RawArch::X86) => capibara_loader::load_raw(&data, Arch::X86, base),

@@ -1,6 +1,7 @@
 //! The `capibara` command.
 
 mod analyze;
+mod explain;
 mod lift;
 mod pack;
 
@@ -25,6 +26,14 @@ enum Command {
     /// of the installed packs and of --pack directories, and writes a
     /// report.
     Analyze(AnalyzeArgs),
+
+    /// Show why a rule matched a file.
+    ///
+    /// Prints, for each match, the clause that derived it and the facts that
+    /// matched the clause, with the derivations of derived predicates such
+    /// as flows and reaches, and says what each value of the data flow
+    /// graph is. Only the rule and what it uses run.
+    Explain(ExplainArgs),
 
     /// Write the facts of a file to a snapshot.
     ///
@@ -107,6 +116,47 @@ struct AnalyzeArgs {
     /// Write the report to this file instead of standard output.
     #[arg(long, short)]
     output: Option<PathBuf>,
+
+    /// The most join steps that rule evaluation may take.
+    #[arg(long, default_value_t = capibara_rules::DEFAULT_BUDGET)]
+    budget: u64,
+
+    /// The directory of installed packs. Defaults to CAPIBARA_HOME or
+    /// ~/.local/share/capibara.
+    #[arg(long, value_name = "DIRECTORY")]
+    home: Option<PathBuf>,
+
+    /// Treat the file as raw code for this architecture.
+    #[arg(long, value_enum)]
+    raw: Option<RawArch>,
+
+    /// The address of the first byte of a raw file.
+    #[arg(long, value_parser = parse_address, default_value = "0", requires = "raw")]
+    base: u64,
+}
+
+/// Options for the explain command.
+#[derive(clap::Args)]
+struct ExplainArgs {
+    /// The file: a PE or ELF file, or raw code with --raw.
+    file: PathBuf,
+
+    /// The rule, by its full name, such as
+    /// starter.host.memory.allocate_rwx.
+    rule: String,
+
+    /// Explain only the match at this address.
+    #[arg(long, value_parser = parse_address)]
+    at: Option<u64>,
+
+    /// Use the rules of the pack in this directory too. Repeat for more
+    /// packs.
+    #[arg(long, value_name = "DIRECTORY")]
+    pack: Vec<PathBuf>,
+
+    /// Don't use the installed packs.
+    #[arg(long)]
+    no_installed: bool,
 
     /// The most join steps that rule evaluation may take.
     #[arg(long, default_value_t = capibara_rules::DEFAULT_BUDGET)]
@@ -228,6 +278,7 @@ fn main() -> ExitCode {
     let cli = Cli::parse();
     let result = match cli.command {
         Command::Analyze(args) => analyze::analyze_command(&args),
+        Command::Explain(args) => explain::explain_command(&args),
         Command::Extract(args) => analyze::extract_command(&args),
         Command::Pack(args) => pack::run_command(&args),
         Command::Lift(args) => lift::run(&args),
