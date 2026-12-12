@@ -579,3 +579,64 @@ fn reports_verdicts_with_witnesses() {
         serde_json::json!({"confirmed": 0, "possible": 4, "unreachable": 1})
     );
 }
+
+#[test]
+fn rules_with_data_flow_match_only_related_calls() {
+    let pack = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../testdata/packs/dataflow");
+    for name in [
+        "dataflow-pe-x86_64.exe",
+        "dataflow-pe-x86_64-O0.exe",
+        "dataflow-pe-i386.exe",
+    ] {
+        let file = corpus(name);
+        let output = capibara(&[
+            "analyze",
+            file.to_str().unwrap(),
+            "--no-installed",
+            "--json",
+            "--profile",
+            "fast",
+            "--pack",
+            pack.to_str().unwrap(),
+        ]);
+        assert!(output.status.success(), "{output:?}");
+        let report: serde_json::Value = serde_json::from_str(&stdout(&output)).unwrap();
+        let functions = |rule: &str| -> Vec<String> {
+            let mut names: Vec<String> = report["capabilities"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .filter(|capability| capability["rule"] == format!("evaluation.{rule}"))
+                .flat_map(|capability| capability["locations"].as_array().unwrap())
+                .map(|location| {
+                    location["function_name"]
+                        .as_str()
+                        .unwrap()
+                        .trim_start_matches('_')
+                        .to_string()
+                })
+                .collect();
+            names.sort();
+            names
+        };
+        for pair in ["create_write", "allocate_rwx", "load_find"] {
+            assert_eq!(
+                functions(&format!("flow.{pair}")),
+                [format!("related_{pair}")],
+                "{name}"
+            );
+            assert_eq!(
+                functions(&format!("scope.{pair}")),
+                [format!("related_{pair}"), format!("unrelated_{pair}")],
+                "{name}"
+            );
+        }
+        // The file is opened in a helper, which only data flow follows.
+        assert_eq!(functions("flow.open_read"), ["related_open_read"], "{name}");
+        assert_eq!(
+            functions("scope.open_read"),
+            ["unrelated_open_read"],
+            "{name}"
+        );
+    }
+}
