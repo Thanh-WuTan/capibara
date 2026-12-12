@@ -64,7 +64,7 @@ impl Default for Options {
         Options {
             emulation: EmulationLimits::default(),
             max_roots: 256,
-            max_steps: 20_000_000,
+            max_steps: 10_000_000,
             max_rounds: 3,
             recovery: capibara_disasm::Options::default(),
         }
@@ -195,7 +195,7 @@ pub fn normalize(
             break;
         }
         summary.rounds += 1;
-        let known_strings: HashSet<String> = all
+        let mut known_strings: HashSet<String> = all
             .relation("string")
             .chain(all.relation("file_string"))
             .filter_map(|terms| {
@@ -205,6 +205,7 @@ pub fn normalize(
                     .map(str::to_string)
             })
             .collect();
+        known_strings.extend(printable_runs(data));
         {
             let mut emulator = Emulator::new(&image, &program, &language, lifter, known_strings);
             for root in roots {
@@ -411,6 +412,47 @@ pub fn normalize(
         facts: all,
         summary,
     }
+}
+
+/// The shortest run of printable characters in the file that counts as a
+/// string the file contains, the shortest string that the emulator reports.
+const SHORTEST_RUN: usize = 5;
+
+/// Returns the runs of printable ASCII characters, and of UTF-16 units of
+/// them, in the file's bytes, so that copies of the file's own strings,
+/// such as identifiers that a program copies into a table, aren't taken
+/// for hidden strings. File strings start at six characters, so they miss
+/// short ones.
+fn printable_runs(data: &[u8]) -> Vec<String> {
+    let printable = |byte: u8| (0x20..0x7f).contains(&byte) || byte == b'\t';
+    let mut runs = Vec::new();
+    let mut start = 0;
+    for (index, &byte) in data.iter().chain([&0]).enumerate() {
+        if !printable(byte) {
+            if index - start >= SHORTEST_RUN {
+                runs.push(String::from_utf8_lossy(&data[start..index]).into_owned());
+            }
+            start = index + 1;
+        }
+    }
+    for parity in 0..2 {
+        let mut text = String::new();
+        let units = (parity..data.len().saturating_sub(1))
+            .step_by(2)
+            .map(|index| (data[index], data[index + 1]))
+            .chain([(0, 0)]);
+        for (low, high) in units {
+            if printable(low) && high == 0 {
+                text.push(char::from(low));
+            } else {
+                if text.len() >= SHORTEST_RUN {
+                    runs.push(std::mem::take(&mut text));
+                }
+                text.clear();
+            }
+        }
+    }
+    runs
 }
 
 /// Points the calls and jumps that recovery couldn't resolve at the
