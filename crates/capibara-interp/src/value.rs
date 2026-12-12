@@ -41,22 +41,83 @@ pub trait Domain {
 /// apart, but not computed with.
 pub const MAX_CONCRETE: u32 = 16;
 
-/// A concrete value: its bytes, least significant first.
-#[derive(Clone, Debug, PartialEq, Eq)]
+/// The bytes that a concrete value holds without allocating.
+const INLINE: usize = 32;
+
+/// A concrete value: its bytes, least significant first. Values of up to
+/// 32 bytes, which are all but the widest vector registers, are stored
+/// without allocating, since the emulator makes millions of them.
+#[derive(Clone)]
 pub struct Concrete {
-    /// The bytes.
-    pub bytes: Vec<u8>,
+    length: u32,
+    inline: [u8; INLINE],
+    wide: Vec<u8>,
 }
 
 impl Concrete {
+    /// Makes a value from its bytes, least significant first.
+    pub fn from_bytes(bytes: &[u8]) -> Concrete {
+        let mut value = Concrete {
+            length: bytes.len() as u32,
+            inline: [0; INLINE],
+            wide: Vec::new(),
+        };
+        if bytes.len() <= INLINE {
+            value.inline[..bytes.len()].copy_from_slice(bytes);
+        } else {
+            value.wide = bytes.to_vec();
+        }
+        value
+    }
+
+    /// Makes a value of `size` bytes from a number, truncated or extended
+    /// with zeros.
+    fn from_number(number: u128, size: u32) -> Concrete {
+        let bytes = number.to_le_bytes();
+        let size = size as usize;
+        if size <= 16 {
+            Concrete::from_bytes(&bytes[..size])
+        } else {
+            let mut wide = vec![0u8; size];
+            wide[..16].copy_from_slice(&bytes);
+            Concrete::from_bytes(&wide)
+        }
+    }
+
+    /// Returns the bytes, least significant first.
+    pub fn bytes(&self) -> &[u8] {
+        if self.length as usize <= INLINE {
+            &self.inline[..self.length as usize]
+        } else {
+            &self.wide
+        }
+    }
+
     /// Returns the value as a number, if it has at most 16 bytes.
     pub fn number(&self) -> Option<u128> {
-        if self.bytes.len() > 16 {
+        let bytes = self.bytes();
+        if bytes.len() > 16 {
             return None;
         }
         let mut buffer = [0u8; 16];
-        buffer[..self.bytes.len()].copy_from_slice(&self.bytes);
+        buffer[..bytes.len()].copy_from_slice(bytes);
         Some(u128::from_le_bytes(buffer))
+    }
+}
+
+impl PartialEq for Concrete {
+    fn eq(&self, other: &Concrete) -> bool {
+        self.bytes() == other.bytes()
+    }
+}
+
+impl Eq for Concrete {}
+
+impl std::fmt::Debug for Concrete {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Concrete")
+            .field("bytes", &self.bytes())
+            .finish()
     }
 }
 
@@ -71,14 +132,12 @@ impl Small {
     fn of(value: &Concrete) -> Option<Small> {
         Some(Small {
             value: value.number()?,
-            size: value.bytes.len() as u32,
+            size: value.length,
         })
     }
 
     fn into_concrete(self) -> Concrete {
-        Concrete {
-            bytes: self.value.to_le_bytes()[..self.size as usize].to_vec(),
-        }
+        Concrete::from_number(self.value, self.size)
     }
 }
 
@@ -242,13 +301,11 @@ impl Domain for Numbers {
     type Value = Concrete;
 
     fn constant(&mut self, value: u128, size: u32) -> Concrete {
-        let mut bytes = value.to_le_bytes().to_vec();
-        bytes.resize(size as usize, 0);
-        Concrete { bytes }
+        Concrete::from_number(value, size)
     }
 
     fn size(&self, value: &Concrete) -> u32 {
-        value.bytes.len() as u32
+        value.length
     }
 
     fn known(&self, value: &Concrete) -> Option<u128> {
@@ -259,26 +316,49 @@ impl Domain for Numbers {
         if size > MAX_CONCRETE {
             return None;
         }
-        let small: Option<Vec<Small>> = inputs.iter().map(Small::of).collect();
-        Numbers::compute(opcode, &small?, size).map(Small::into_concrete)
+        let mut small = [Small { value: 0, size: 0 }; 4];
+        if inputs.len() > small.len() {
+            return None;
+        }
+        for (slot, input) in small.iter_mut().zip(inputs) {
+            *slot = Small::of(input)?;
+        }
+        Numbers::compute(opcode, &small[..inputs.len()], size).map(Small::into_concrete)
     }
 
     fn extract(&mut self, value: &Concrete, offset: u32, size: u32) -> Concrete {
-        let mut bytes: Vec<u8> = value
-            .bytes
-            .iter()
-            .skip(offset as usize)
-            .take(size as usize)
-            .copied()
-            .collect();
-        bytes.resize(size as usize, 0);
-        Concrete { bytes }
+        let bytes = value.bytes();
+        let start = (offset as usize).min(bytes.len());
+        let end = (offset as usize + size as usize).min(bytes.len());
+        if size as usize <= INLINE {
+            let mut inline = [0u8; INLINE];
+            inline[..end - start].copy_from_slice(&bytes[start..end]);
+            return Concrete {
+                length: size,
+                inline,
+                wide: Vec::new(),
+            };
+        }
+        let mut wide = bytes[start..end].to_vec();
+        wide.resize(size as usize, 0);
+        Concrete::from_bytes(&wide)
     }
 
     fn concat(&mut self, high: &Concrete, low: &Concrete) -> Concrete {
-        let mut bytes = low.bytes.clone();
-        bytes.extend_from_slice(&high.bytes);
-        Concrete { bytes }
+        let size = low.length as usize + high.length as usize;
+        if size <= INLINE {
+            let mut inline = [0u8; INLINE];
+            inline[..low.length as usize].copy_from_slice(low.bytes());
+            inline[low.length as usize..size].copy_from_slice(high.bytes());
+            return Concrete {
+                length: size as u32,
+                inline,
+                wide: Vec::new(),
+            };
+        }
+        let mut wide = low.bytes().to_vec();
+        wide.extend_from_slice(high.bytes());
+        Concrete::from_bytes(&wide)
     }
 }
 

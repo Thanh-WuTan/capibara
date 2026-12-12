@@ -30,7 +30,7 @@ struct ReplayDriver<'a> {
 fn bytes_value(bytes: &[u8], size: u32) -> Concrete {
     let mut bytes = bytes.to_vec();
     bytes.resize(size as usize, 0);
-    Concrete { bytes }
+    Concrete::from_bytes(&bytes)
 }
 
 impl Driver<Numbers> for ReplayDriver<'_> {

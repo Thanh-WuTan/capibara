@@ -243,8 +243,10 @@ fn listed_name(library: &str) -> String {
 impl System {
     /// Builds the model for a file. The stack grows down from `stack_top`.
     pub fn new(image: &Image, stack_top: u64) -> System {
+        // Addresses whose high bytes aren't printable characters, so that
+        // pointers into the model never look like parts of strings.
         let candidates: &[u64] = match image.arch {
-            Arch::X86 => &[0x7000_0000, 0x5000_0000, 0x3000_0000, 0x6000_0000],
+            Arch::X86 => &[0x1800_0000, 0x0800_0000, 0x8800_0000, 0x9800_0000],
             Arch::X86_64 => &[0x7ff0_0000_0000, 0x5ff0_0000_0000, 0x3ff0_0000_0000],
         };
         let free = |start: u64| {
