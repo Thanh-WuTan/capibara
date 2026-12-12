@@ -199,14 +199,18 @@ fn file_facts(facts: &mut Facts, data: &[u8], image: &Image) {
         facts.add("library", vec![library.as_str().into()]);
     }
     for import in &image.imports {
+        // Normalization gives functions that the program calls without a
+        // slot in memory a slot outside the image, which isn't an address
+        // that the file has.
+        let slot = if image.region_containing(import.address).is_some() {
+            import.address
+        } else {
+            0
+        };
         for name in import_names(&import.library, &import.name) {
             facts.add(
                 "import",
-                vec![
-                    import.library.as_str().into(),
-                    name.into(),
-                    import.address.into(),
-                ],
+                vec![import.library.as_str().into(), name.into(), slot.into()],
             );
         }
     }

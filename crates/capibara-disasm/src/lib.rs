@@ -111,6 +111,10 @@ pub struct Options {
     pub max_rounds: usize,
     /// The most cases in one jump table.
     pub max_jump_table_cases: usize,
+    /// Import slots for indirect calls and jumps whose targets normalization
+    /// found at run time, by the address of the call or jump. Recovery treats
+    /// such a call as a call to the import in the slot.
+    pub call_hints: BTreeMap<u64, u64>,
 }
 
 impl Default for Options {
@@ -119,6 +123,7 @@ impl Default for Options {
             max_instructions: 4_000_000,
             max_rounds: 6,
             max_jump_table_cases: 4096,
+            call_hints: BTreeMap::new(),
         }
     }
 }
@@ -267,6 +272,11 @@ pub struct Function {
     pub jump_tables: Vec<JumpTable>,
     /// Indirect jumps whose targets recovery couldn't resolve.
     pub unresolved_jumps: Vec<u64>,
+    /// Indirect calls and jumps that recovery couldn't resolve whose
+    /// targets are loaded from a fixed address, such as a global variable
+    /// that the program fills at run time, by site and address, sorted.
+    #[serde(default)]
+    pub loads: Vec<(u64, u64)>,
     /// Addresses that control reaches but that don't hold a valid
     /// instruction.
     pub invalid: Vec<u64>,
