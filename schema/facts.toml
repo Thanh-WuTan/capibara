@@ -109,6 +109,11 @@ arguments = ["function: int", "source: string"]
 description = "A reason that code recovery believes a function starts here: entry, symbol, exception_data, call, jump, pointer, reference, or pattern."
 
 [[predicate]]
+name = "address_taken"
+arguments = ["function: int"]
+description = "The program takes the address of a function: an instruction refers to it, a relocation stores it, or a pointer-sized word of data holds it. Indirect calls and callbacks can reach such functions."
+
+[[predicate]]
 name = "thunk"
 arguments = ["function: int"]
 description = "A function that only jumps elsewhere, such as a PLT stub."

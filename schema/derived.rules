@@ -30,3 +30,54 @@ flows_out(A, C) :- flows_out(A, X), return_flow(_, X, R), flows_locally(R, C).
 # callers of the same function.
 flows(A, B) :- flows_out(A, B).
 flows(A, C) :- flows(A, X), call_flow(_, X, P), flows_locally(P, C).
+
+# A function that execution can reach from an entry point of the file.
+# Functions whose address the program takes count as entry points, since
+# indirect calls and callbacks can reach them.
+reachable_function(F) :- entry(F, _), function(F).
+reachable_function(F) :- address_taken(F).
+reachable_function(G) :- reachable_function(F), calls(F, G).
+
+# A block that execution can reach from an entry point.
+reachable_block(F) :- reachable_function(F).
+reachable_block(C) :- reachable_block(B), edge(B, C, _).
+
+# An instruction that execution can reach from an entry point.
+reachable(S) :- in_block(S, B), reachable_block(B).
+
+# Execution can go from block B to block C of the same function.
+block_reaches(B, C) :- edge(B, C, _).
+block_reaches(B, D) :- block_reaches(B, C), edge(C, D, _).
+
+# Execution can go from instruction A to instruction B of the same
+# function without leaving it.
+follows(A, B) :- in_block(A, X), in_block(B, X), A < B.
+follows(A, B) :- in_block(A, X), in_block(B, Y), block_reaches(X, Y).
+
+# A call that execution can return to after instruction A: a call of the
+# function of A, or a call of a function that holds such a call.
+returns_to(A, C) :- in_function(A, F), call(C, F).
+returns_to(A, D) :- returns_to(A, C), in_function(C, F), call(D, F).
+
+# A function that execution can enter after instruction A: through A
+# itself, a later call, a call after one that A returns to, or a call in a
+# function that it entered.
+enters(A, G) :- call(A, G).
+enters(A, G) :- in_block(A, X), in_block(C, X), A < C, call(C, G).
+enters(A, G) :- in_block(A, X), block_reaches(X, Y), in_block(C, Y), call(C, G).
+enters(A, G) :- returns_to(A, R), in_block(R, X), in_block(C, X), R < C, call(C, G).
+enters(A, G) :-
+  returns_to(A, R),
+  in_block(R, X),
+  block_reaches(X, Y),
+  in_block(C, Y),
+  call(C, G).
+enters(A, H) :- enters(A, G), calls(G, H).
+
+# Execution can go from instruction A to instruction B: later in its
+# function, into the functions that it calls, and out of its function to
+# the code after any call to it. Like a search from A, it is cheapest when
+# rules know A.
+reaches(A, B) :- follows(A, B).
+reaches(A, B) :- returns_to(A, C), follows(C, B).
+reaches(A, B) :- enters(A, G), in_function(B, G).

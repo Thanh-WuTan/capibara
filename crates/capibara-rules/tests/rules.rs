@@ -525,3 +525,114 @@ fn flows_return_only_to_the_call_they_entered_from() {
         ]
     );
 }
+
+/// Facts for a program whose entry 0x100 calls 0x200, which calls 0x300.
+/// 0x400 is called by nothing, and 0x500 only by 0x400. 0x600 is a
+/// callback whose address the program takes.
+///
+/// 0x100 has blocks 0x100 -> 0x110, with a call to 0x200 at 0x112, then a
+/// write at 0x114. 0x200 has one block with a call to 0x300 at 0x201.
+fn reach_sample() -> Facts {
+    let mut facts = Facts::new();
+    let mut add = |predicate: &str, terms: Vec<Term>| facts.insert(predicate, terms).unwrap();
+    let int = Term::Int;
+    for function in [0x100, 0x200, 0x300, 0x400, 0x500, 0x600] {
+        add("function", vec![int(function)]);
+    }
+    add("entry", vec![int(0x100), "program".into()]);
+    add("address_taken", vec![int(0x600)]);
+    let blocks: &[(u64, u64, &[u64])] = &[
+        (0x100, 0x100, &[0x100, 0x101]),
+        (0x110, 0x100, &[0x110, 0x112, 0x114]),
+        (0x200, 0x200, &[0x200, 0x201, 0x202]),
+        (0x300, 0x300, &[0x300]),
+        (0x400, 0x400, &[0x400, 0x401]),
+        (0x500, 0x500, &[0x500]),
+        (0x600, 0x600, &[0x600]),
+    ];
+    for &(block, function, sites) in blocks {
+        add("block", vec![int(block), int(function)]);
+        for &site in sites {
+            add("in_block", vec![int(site), int(block)]);
+            add("in_function", vec![int(site), int(function)]);
+        }
+    }
+    add("edge", vec![int(0x100), int(0x110), "fall_through".into()]);
+    for (site, caller, callee) in [
+        (0x112, 0x100, 0x200),
+        (0x201, 0x200, 0x300),
+        (0x401, 0x400, 0x500),
+    ] {
+        add("call", vec![int(site), int(callee)]);
+        add("calls", vec![int(caller), int(callee)]);
+    }
+    for (site, name) in [
+        (0x101, "Open"),
+        (0x114, "Write"),
+        (0x300, "Create"),
+        (0x202, "Close"),
+        (0x500, "Hidden"),
+        (0x600, "Callback"),
+    ] {
+        add(
+            "call_api",
+            vec![int(site), "kernel32.dll".into(), name.into()],
+        );
+    }
+    facts
+}
+
+#[test]
+fn finds_what_execution_reaches() {
+    let source = pack(
+        "reach",
+        &[(
+            "reach.rule",
+            r#"
+            rule live {
+              meta { name = "reachable call" scope = instruction }
+              match(S) :- call_api(S, _, _), reachable(S).
+            }
+            rule dead {
+              meta { name = "unreachable call" scope = instruction }
+              match(S) :- call_api(S, _, _), not reachable(S).
+            }
+            rule then_create {
+              meta { name = "open, then create" scope = instruction }
+              match(B) :- call_api(A, _, "Open"), call_api(B, _, "Create"), reaches(A, B).
+            }
+            rule then_close {
+              meta { name = "create, then close" scope = instruction }
+              match(B) :- call_api(A, _, "Create"), call_api(B, _, "Close"), reaches(A, B).
+            }
+            rule then_write {
+              meta { name = "create, then write" scope = instruction }
+              match(B) :- call_api(A, _, "Create"), call_api(B, _, "Write"), reaches(A, B).
+            }
+            rule backward {
+              meta { name = "write, then open" scope = instruction }
+              match(B) :- call_api(A, _, "Write"), call_api(B, _, "Open"), reaches(A, B).
+            }
+            "#,
+        )],
+    );
+    let (compiled, _) = compile_ok(&[source]);
+    let found = matches(&compiled, &reach_sample());
+    let named = |rule: &str| -> Vec<u64> {
+        found
+            .iter()
+            .filter(|(name, _)| name == &format!("reach.{rule}"))
+            .map(|(_, location)| *location)
+            .collect()
+    };
+    assert_eq!(named("live"), [0x101, 0x114, 0x202, 0x300, 0x600]);
+    assert_eq!(named("dead"), [0x500]);
+    // Into a callee of a callee.
+    assert_eq!(named("then_create"), [0x300]);
+    // Out of 0x300 to the rest of its caller.
+    assert_eq!(named("then_close"), [0x202]);
+    // Out through two returns.
+    assert_eq!(named("then_write"), [0x114]);
+    // Nothing goes back.
+    assert!(named("backward").is_empty());
+}
