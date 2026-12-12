@@ -12,7 +12,7 @@
 # address of its first instruction, and an instruction, also called a
 # site, by its address.
 
-version = "0.1.0"
+version = "0.2.0"
 
 # The file.
 
@@ -219,3 +219,66 @@ description = "A property of an instruction: nzxor for an exclusive or of differ
 name = "block_characteristic"
 arguments = ["block: int", "name: string"]
 description = "A property of a block: tight_loop for a block that jumps to itself, and stack_string for a block that writes at least eight printable characters to the stack with immediate operands."
+
+# Data flow. Values are the nodes of a data flow graph that summarizes each
+# function: its parameters, the arguments and results of its calls, the
+# value it returns, the addresses of its stack slots, and the contents of
+# memory at fixed addresses. A value that is exactly another value, such as
+# an argument that is the unchanged result of an earlier call, is that
+# value. Values are numbered from 1 for each file, and the numbers mean
+# nothing across files.
+
+[[predicate]]
+name = "value"
+arguments = ["value: int", "function: int"]
+description = "A value of the data flow graph and the function it belongs to, or 0 for memory at a fixed address, which all functions share."
+
+[[predicate]]
+name = "arg"
+arguments = ["site: int", "index: int", "value: int"]
+description = "The value of an argument, by index from 0, at a call or tail call to a function whose parameters Capibara knows: a function of the file, whose parameters are the ones it reads, or an import with a known prototype."
+
+[[predicate]]
+name = "ret"
+arguments = ["site: int", "value: int"]
+description = "The value that a call returns, when the caller uses it or the callee is a function of the file that returns a value. The result of a tail call is what the calling function returns."
+
+[[predicate]]
+name = "param"
+arguments = ["function: int", "index: int", "value: int"]
+description = "A parameter that a function reads, by index from 0 in the order of the calling convention, and its value on entry."
+
+[[predicate]]
+name = "return_value"
+arguments = ["function: int", "value: int"]
+description = "The value that a function returns. The values at each return flow to it."
+
+[[predicate]]
+name = "flow"
+arguments = ["from: int", "to: int"]
+description = "Data flows from one value to another in one step: within a function, through registers, stack slots, and operations on them, or through memory at a fixed address."
+
+[[predicate]]
+name = "call_flow"
+arguments = ["site: int", "argument: int", "parameter: int"]
+description = "At a call to a function of the file, an argument flows to the callee's parameter with the same index."
+
+[[predicate]]
+name = "return_flow"
+arguments = ["site: int", "returned: int", "result: int"]
+description = "At a call to a function of the file, the callee's return value flows to the call's result."
+
+[[predicate]]
+name = "const"
+arguments = ["value: int", "number: int"]
+description = "A value is a constant, as an unsigned number of the value's size. Pointers to strings are constants, so const(V, A), string(A, Text, _) finds the string that a value points to."
+
+[[predicate]]
+name = "stack_address"
+arguments = ["value: int", "function: int", "offset: int"]
+description = "A value is the address of a stack slot of a function: the stack pointer on entry plus offset, as a 64-bit two's complement number, so that -8 is 0xfffffffffffffff8. In functions that align the stack, slots relative to the aligned stack pointer have offsets from 0x4000000000000000. Every use of the address of a slot is the same value, so calls that receive the same buffer share it."
+
+[[predicate]]
+name = "memory"
+arguments = ["value: int", "address: int"]
+description = "A value is the contents of memory at a fixed address in the image, such as a global variable. Writes to the address flow to it, and reads of the address flow from it, in every function."

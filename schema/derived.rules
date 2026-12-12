@@ -8,3 +8,25 @@ calls_transitively(F, H) :- calls_transitively(F, G), calls(G, H).
 # Site S is in function F or in a function that F calls transitively.
 within(S, F) :- in_function(S, F).
 within(S, F) :- calls_transitively(F, G), in_function(S, G).
+
+# Data flows from A to B within one function, including through calls whose
+# callee passes the value back as its result. Every value flows to itself.
+flows_locally(A, A) :- value(A, _).
+flows_locally(A, C) :- flows_locally(A, B), flow(B, C).
+flows_locally(A, R) :-
+  flows_locally(A, X),
+  call_flow(S, X, P),
+  flows_locally(P, Y),
+  return_flow(S, Y, R).
+
+# Data flows from A to B, possibly leaving the function of A through the
+# value that it returns, to any function that calls it.
+flows_out(A, B) :- flows_locally(A, B).
+flows_out(A, C) :- flows_out(A, X), return_flow(_, X, R), flows_locally(R, C).
+
+# Data flows from A to B: out of the function of A to its callers, and then
+# into the functions that they call. A flow that enters a function through
+# a call returns only to that call, so flows don't pass between unrelated
+# callers of the same function.
+flows(A, B) :- flows_out(A, B).
+flows(A, C) :- flows(A, X), call_flow(_, X, P), flows_locally(P, C).

@@ -412,3 +412,116 @@ fn computes_only_the_predicates_that_rules_need() {
         "{labels:?}"
     );
 }
+
+/// Data flow facts for two callers of an identity function G at 0x3000 and
+/// of a function H at 0x4000 that returns a key:
+///
+/// - 0x1000 passes a secret through G and writes the result, and sends the
+///   key that H returns;
+/// - 0x2000 passes something else through G and writes the result, and
+///   sends the key too;
+/// - G logs its parameter.
+fn flow_sample() -> Facts {
+    let mut facts = Facts::new();
+    let mut add = |predicate: &str, terms: Vec<Term>| facts.insert(predicate, terms).unwrap();
+    let int = Term::Int;
+    for (value, function) in [
+        (1, 0x1000),
+        (2, 0x1000),
+        (3, 0x2000),
+        (4, 0x2000),
+        (5, 0x3000),
+        (6, 0x3000),
+        (7, 0x4000),
+        (8, 0x4000),
+        (9, 0x1000),
+        (10, 0x2000),
+    ] {
+        add("value", vec![int(value), int(function)]);
+    }
+    for (site, name) in [
+        (0x1005, "GetSecret"),
+        (0x1020, "WriteFile"),
+        (0x1040, "Send"),
+        (0x2020, "WriteFile"),
+        (0x2040, "Send"),
+        (0x3005, "Log"),
+        (0x4005, "GetKey"),
+    ] {
+        add(
+            "call_api",
+            vec![int(site), "kernel32.dll".into(), name.into()],
+        );
+    }
+    add("ret", vec![int(0x1005), int(1)]);
+    add("ret", vec![int(0x4005), int(7)]);
+    // G passes its parameter to its return value and to Log.
+    add("param", vec![int(0x3000), int(0), int(5)]);
+    add("return_value", vec![int(0x3000), int(6)]);
+    add("flow", vec![int(5), int(6)]);
+    add("arg", vec![int(0x3005), int(0), int(5)]);
+    // H returns the key.
+    add("return_value", vec![int(0x4000), int(8)]);
+    add("flow", vec![int(7), int(8)]);
+    for (call, argument, result) in [(0x1010, 1, 2), (0x2010, 3, 4)] {
+        add("call", vec![int(call), int(0x3000)]);
+        add("arg", vec![int(call), int(0), int(argument)]);
+        add("ret", vec![int(call), int(result)]);
+        add("call_flow", vec![int(call), int(argument), int(5)]);
+        add("return_flow", vec![int(call), int(6), int(result)]);
+    }
+    for (call, result) in [(0x1030, 9), (0x2030, 10)] {
+        add("call", vec![int(call), int(0x4000)]);
+        add("ret", vec![int(call), int(result)]);
+        add("return_flow", vec![int(call), int(8), int(result)]);
+    }
+    add("arg", vec![int(0x1020), int(1), int(2)]);
+    add("arg", vec![int(0x2020), int(1), int(4)]);
+    add("arg", vec![int(0x1040), int(0), int(9)]);
+    add("arg", vec![int(0x2040), int(0), int(10)]);
+    facts
+}
+
+#[test]
+fn flows_return_only_to_the_call_they_entered_from() {
+    let source = pack(
+        "flow",
+        &[(
+            "flow.rule",
+            r#"
+            rule leak {
+              meta { name = "write a secret" scope = instruction }
+              match(S) :-
+                call_api(Source, _, "GetSecret"), ret(Source, A),
+                call_api(S, _, "WriteFile"), arg(S, 1, B), flows(A, B).
+            }
+            rule log {
+              meta { name = "log a secret" scope = instruction }
+              match(S) :-
+                call_api(Source, _, "GetSecret"), ret(Source, A),
+                call_api(S, _, "Log"), arg(S, 0, B), flows(A, B).
+            }
+            rule send {
+              meta { name = "send a key" scope = instruction }
+              match(S) :-
+                call_api(Source, _, "GetKey"), ret(Source, A),
+                call_api(S, _, "Send"), arg(S, 0, B), flows(A, B).
+            }
+            "#,
+        )],
+    );
+    let (compiled, _) = compile_ok(&[source]);
+    let found = matches(&compiled, &flow_sample());
+    assert_eq!(
+        found,
+        [
+            // The secret passes through G back to its own caller only.
+            ("flow.leak".to_string(), 0x1020),
+            // It also reaches the call that G makes.
+            ("flow.log".to_string(), 0x3005),
+            // The key leaves H for both of its callers.
+            ("flow.send".to_string(), 0x1040),
+            ("flow.send".to_string(), 0x2040),
+        ]
+    );
+}

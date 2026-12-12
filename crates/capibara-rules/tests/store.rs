@@ -68,13 +68,13 @@ fn installs_updates_and_resolves_packs() {
     git(&core, &["init", "-q"]);
     release(
         &core,
-        "[pack]\nname = \"core\"\nversion = \"1.0.0\"\nschema = \"^0.1\"\n",
+        "[pack]\nname = \"core\"\nversion = \"1.0.0\"\nschema = \"^0.2\"\n",
         RULE,
         "v1.0.0",
     );
     release(
         &core,
-        "[pack]\nname = \"core\"\nversion = \"1.1.0\"\nschema = \"^0.1\"\n",
+        "[pack]\nname = \"core\"\nversion = \"1.1.0\"\nschema = \"^0.2\"\n",
         RULE,
         "v1.1.0",
     );
@@ -83,7 +83,7 @@ fn installs_updates_and_resolves_packs() {
     std::fs::create_dir_all(&net).unwrap();
     git(&net, &["init", "-q"]);
     let manifest = format!(
-        "[pack]\nname = \"net\"\nversion = \"0.1.0\"\nschema = \"^0.1\"\n\n[dependencies]\ncore = {{ git = \"{}\", version = \"^1.0\" }}\n",
+        "[pack]\nname = \"net\"\nversion = \"0.1.0\"\nschema = \"^0.2\"\n\n[dependencies]\ncore = {{ git = \"{}\", version = \"^1.0\" }}\n",
         core.display()
     );
     let net_rule = "rule two { meta { name = \"two\" scope = function } match(F) :- capability(core.one, F). }\n";
@@ -146,7 +146,7 @@ fn installs_packs_from_directories() {
     std::fs::create_dir_all(source.join("rules/nested")).unwrap();
     std::fs::write(
         source.join("pack.toml"),
-        "[pack]\nname = \"local\"\nversion = \"0.2.0\"\nschema = \"^0.1\"\n",
+        "[pack]\nname = \"local\"\nversion = \"0.2.0\"\nschema = \"^0.2\"\n",
     )
     .unwrap();
     std::fs::write(source.join("rules/nested/a.rule"), RULE).unwrap();
@@ -158,6 +158,7 @@ fn installs_packs_from_directories() {
     let pack = load_pack(&store.root().join("packs/local")).unwrap();
     assert_eq!(pack.files.len(), 1);
     assert_eq!(pack.files[0].0, "rules/nested/a.rule");
-    assert!(pack.supports_schema("0.1.0"));
-    assert!(!pack.supports_schema("0.2.0"));
+    assert!(pack.supports_schema("0.2.0"));
+    assert!(!pack.supports_schema("0.1.0"));
+    assert!(!pack.supports_schema("0.3.0"));
 }

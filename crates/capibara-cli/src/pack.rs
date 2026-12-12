@@ -220,7 +220,7 @@ fn import_capa(rules: &Path, output: &Path, name: &str, version: &str) -> Result
         bail!("{name} isn't a pack name; use lowercase letters, digits, and underscores");
     }
     let manifest = format!(
-        "[pack]\nname = \"{name}\"\nversion = \"{version}\"\nschema = \"^0.1\"\ndescription = \"Rules translated from capa rules by capibara pack import-capa.\"\n"
+        "[pack]\nname = \"{name}\"\nversion = \"{version}\"\nschema = \"^0.2\"\ndescription = \"Rules translated from capa rules by capibara pack import-capa.\"\n"
     );
     parse_manifest(&manifest, &output.join("pack.toml"))
         .with_context(|| format!("can't make a pack named {name} with version {version}"))?;

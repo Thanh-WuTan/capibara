@@ -3,16 +3,19 @@
 rule host.memory.allocate_rwx {
   meta {
     name = "allocate memory that can be written and executed"
-    scope = function
+    scope = instruction
     mbc = ["C0007"]
-    description = "Calls VirtualAlloc with PAGE_EXECUTE_READWRITE (0x40), which code that loads or injects other code needs."
+    description = "Calls VirtualAlloc or VirtualAllocEx with PAGE_EXECUTE_READWRITE (0x40) as the protection, which code that loads or injects other code needs. The rule reads the argument itself, so a 0x40 elsewhere in the function doesn't match."
   }
 
-  match(F) :-
-    in_function(Call, F),
-    call_api(Call, Library, Name),
+  match(S) :-
+    call_api(S, Library, "VirtualAlloc"),
     iequal(Library, "kernel32.dll"),
-    prefix(Name, "VirtualAlloc"),
-    in_function(Site, F),
-    operand_number(Site, _, 0x40).
+    arg(S, 3, Protection),
+    const(Protection, 0x40).
+  match(S) :-
+    call_api(S, Library, "VirtualAllocEx"),
+    iequal(Library, "kernel32.dll"),
+    arg(S, 4, Protection),
+    const(Protection, 0x40).
 }

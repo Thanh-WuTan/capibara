@@ -14,3 +14,20 @@ rule host.linking.runtime_windows {
     in_function(Find, F),
     call_api(Find, _, "GetProcAddress").
 }
+
+rule host.linking.resolve_from_loaded_library {
+  meta {
+    name = "find a function in a library that the program loaded"
+    scope = instruction
+    attack = ["T1129"]
+    description = "The module that LoadLibrary returns reaches the first argument of GetProcAddress, through any number of functions. Unlike runtime_windows, the two calls don't need to be in the same function, and unrelated calls in one function don't match."
+  }
+
+  match(Find) :-
+    call_api(Load, _, Loader),
+    regex(Loader, "^LoadLibrary(Ex)?[AW]$"),
+    ret(Load, Module),
+    call_api(Find, _, "GetProcAddress"),
+    arg(Find, 0, Handle),
+    flows(Module, Handle).
+}
