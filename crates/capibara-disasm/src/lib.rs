@@ -14,7 +14,12 @@
 //!
 //! Instructions are keyed by address, so instructions that overlap at
 //! different offsets coexist.
+//!
+//! The crate also builds SSA form for recovered functions and summarizes
+//! the data flow between the values that rules care about, such as the
+//! arguments and results of calls.
 
+mod dataflow;
 mod explore;
 mod flow;
 mod patterns;
@@ -28,6 +33,7 @@ use capibara_ir::{
 use capibara_loader::{Arch, EntryKind, Image, ImportName};
 use serde::{Deserialize, Serialize};
 
+pub use dataflow::{DataFlow, DataValue, ValueKind, data_flow};
 pub use explore::recover;
 
 /// Returns what calls do to registers in a file, from the default calling

@@ -9,6 +9,7 @@ expect = [
   "starter.anti_analysis.timestamp_counter",
   "starter.data.encode.xor_loop",
   "starter.data.hash.fnv",
+  "starter.host.linking.resolve_from_loaded_library",
   "starter.host.linking.runtime_windows",
   "starter.host.memory.allocate_rwx",
 ]
@@ -25,6 +26,7 @@ expect = [
   "starter.host.process.exit_syscall",
 ]
 expect_not = [
+  "starter.host.linking.resolve_from_loaded_library",
   "starter.host.linking.runtime_windows",
   "starter.host.memory.allocate_rwx",
 ]

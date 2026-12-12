@@ -2,7 +2,9 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use capibara_disasm::{CallTarget, EdgeKind, Flow, Function, FunctionSource, Program};
+use capibara_disasm::{
+    CallTarget, EdgeKind, Flow, Function, FunctionSource, Program, ValueKind, data_flow,
+};
 use capibara_ir::{LanguageInfo, Opcode};
 use capibara_loader::{Arch, Format, Image, ImportName};
 use capibara_platform::{linux_syscall_name, ordinal_name};
@@ -37,7 +39,52 @@ pub fn extract(data: &[u8], image: &Image, program: &Program, language: &Languag
     }
     instruction_facts(&mut facts, image, program, language, &mut references);
     data_facts(&mut facts, image, program, &references);
+    data_flow_facts(&mut facts, image, program, language);
     facts
+}
+
+/// Adds the facts of the data flow graph. Values are numbered from 1.
+fn data_flow_facts(facts: &mut Facts, image: &Image, program: &Program, language: &LanguageInfo) {
+    let flow = data_flow(image, program, language);
+    let id = |value: usize| (value as u64 + 1).into();
+    for (index, value) in flow.values.iter().enumerate() {
+        facts.add("value", vec![id(index), value.function.into()]);
+        match value.kind {
+            ValueKind::StackAddress(offset) => facts.add(
+                "stack_address",
+                vec![id(index), value.function.into(), (offset as u64).into()],
+            ),
+            ValueKind::Memory(address) => facts.add("memory", vec![id(index), address.into()]),
+            _ => {}
+        }
+    }
+    for &(site, index, value) in &flow.arguments {
+        facts.add("arg", vec![site.into(), (index as u64).into(), id(value)]);
+    }
+    for &(site, value) in &flow.results {
+        facts.add("ret", vec![site.into(), id(value)]);
+    }
+    for &(function, index, value) in &flow.parameters {
+        facts.add(
+            "param",
+            vec![function.into(), (index as u64).into(), id(value)],
+        );
+    }
+    for &(function, value) in &flow.returns {
+        facts.add("return_value", vec![function.into(), id(value)]);
+    }
+    for &(from, to) in &flow.flows {
+        facts.add("flow", vec![id(from), id(to)]);
+    }
+    for &(site, argument, parameter) in &flow.call_flows {
+        facts.add("call_flow", vec![site.into(), id(argument), id(parameter)]);
+    }
+    for &(site, returned, result) in &flow.return_flows {
+        facts.add("return_flow", vec![site.into(), id(returned), id(result)]);
+    }
+    for &(value, number) in &flow.constants {
+        facts.add("const", vec![id(value), number.into()]);
+    }
 }
 
 fn arch_name(arch: Arch) -> &'static str {
