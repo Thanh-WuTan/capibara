@@ -147,6 +147,33 @@ build_dataflow x86_64-pc-windows-msvc x64 -O2 "${out}/dataflow-pe-x86_64.exe"
 build_dataflow x86_64-pc-windows-msvc x64 -O0 "${out}/dataflow-pe-x86_64-O0.exe"
 build_dataflow i686-pc-windows-msvc x86 -O2 "${out}/dataflow-pe-i386.exe"
 
+# The obfuscated programs import only what they need to find the rest.
+cat > "${work}/obfuscated-kernel32.def" <<'EOF2'
+LIBRARY kernel32.dll
+EXPORTS
+  ExitProcess@4
+  GetModuleHandleA@4
+  GetProcAddress@8
+EOF2
+"${dlltool}" -m i386 -k -d "${work}/obfuscated-kernel32.def" \
+  -l "${work}/obfuscated-kernel32-x86.lib"
+sed 's/@[0-9]*$//' "${work}/obfuscated-kernel32.def" \
+  > "${work}/obfuscated-kernel32-x64.def"
+"${dlltool}" -m i386:x86-64 -d "${work}/obfuscated-kernel32-x64.def" \
+  -l "${work}/obfuscated-kernel32-x64.lib"
+
+build_obfuscated() {
+  local target="$1" machine="$2" output="$3"
+  "${clang}" --target="${target}" -O2 "${freestanding[@]}" \
+    -c -o "${work}/obfuscated-${machine}.obj" "${src}/obfuscated.c"
+  "${rust_lld}" -flavor link /entry:start /subsystem:console /nodefaultlib \
+    /Brepro /debug:symtab /machine:"${machine}" /out:"${output}" \
+    "${work}/obfuscated-${machine}.obj" \
+    "${work}/obfuscated-kernel32-${machine}.lib"
+}
+build_obfuscated x86_64-pc-windows-msvc x64 "${out}/obfuscated-pe-x86_64.exe"
+build_obfuscated i686-pc-windows-msvc x86 "${out}/obfuscated-pe-i386.exe"
+
 # The library imports GetTickCount from kernel32.dll and MessageBeep from
 # user32.dll, which it loads on first use.
 cat > "${work}/library-kernel32.def" <<'EOF'
