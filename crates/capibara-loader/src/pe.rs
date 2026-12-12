@@ -353,6 +353,7 @@ fn read_thunks(
             name,
             address: slots.wrapping_add(index * pointer_size),
             delayed,
+            resolved_by: None,
         });
     }
 }

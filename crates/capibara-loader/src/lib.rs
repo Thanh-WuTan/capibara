@@ -246,6 +246,11 @@ pub struct Import {
     pub address: u64,
     /// True for PE imports that Windows loads on first use.
     pub delayed: bool,
+    /// For functions that the file doesn't import but that normalization
+    /// found it to look up at run time, the name of the normalization pass
+    /// that found them.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub resolved_by: Option<String>,
 }
 
 /// A function or variable that the file exports.

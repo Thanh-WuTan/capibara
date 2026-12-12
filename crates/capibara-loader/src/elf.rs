@@ -584,6 +584,7 @@ fn read_dynamic<'data, Elf>(
                     name: ImportName::Name(name.clone()),
                     address: relocation.offset,
                     delayed: false,
+                    resolved_by: None,
                 });
             }
         }
@@ -622,6 +623,7 @@ fn read_dynamic<'data, Elf>(
                     name: ImportName::Name(name.clone()),
                     address: 0,
                     delayed: false,
+                    resolved_by: None,
                 });
             }
             continue;

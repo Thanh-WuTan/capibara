@@ -43,6 +43,9 @@ struct Draft {
     calls: Vec<CallSite>,
     jump_tables: Vec<JumpTable>,
     unresolved_jumps: Vec<u64>,
+    /// Unresolved indirect calls and jumps whose targets are loaded from a
+    /// fixed address, by site.
+    loads: BTreeMap<u64, u64>,
     invalid: BTreeSet<u64>,
     returns_directly: bool,
 }
@@ -64,6 +67,9 @@ impl Draft {
 enum Resolution {
     /// Nothing.
     Unresolved,
+    /// Nothing yet: the target is loaded from a fixed address, such as a
+    /// global variable that the program fills at run time.
+    Loaded(u64),
     /// A single target.
     Target(CallTarget),
     /// A jump table.
@@ -954,6 +960,11 @@ impl<'a> Recovery<'a> {
     /// Resolves an indirect jump or call, reusing the result of an earlier
     /// round when the path is the same.
     fn resolve(&mut self, address: u64, draft: &Draft, call: bool) -> Resolution {
+        if let Some(&slot) = self.options.call_hints.get(&address)
+            && self.image.import_at(slot).is_some()
+        {
+            return Resolution::Target(CallTarget::Import(slot));
+        }
         let path = self.path_to(address, draft);
         // The analysis depends on the function as well as the path, since
         // it substitutes registers that hold a constant on every path into
@@ -1009,7 +1020,10 @@ impl<'a> Recovery<'a> {
             .collect();
         if free.is_empty() {
             return match self.constant_target(&target, &inputs, got) {
-                CallTarget::Unknown => Resolution::Unresolved,
+                CallTarget::Unknown => match self.loaded_from(&target, got) {
+                    Some(slot) => Resolution::Loaded(slot),
+                    None => Resolution::Unresolved,
+                },
                 target => Resolution::Target(target),
             };
         }
@@ -1087,9 +1101,13 @@ impl<'a> Recovery<'a> {
     }
 
     /// Resolves the target of an indirect call.
-    fn resolve_call(&mut self, address: u64, draft: &Draft) -> CallTarget {
+    fn resolve_call(&mut self, address: u64, draft: &mut Draft) -> CallTarget {
         match self.resolve(address, draft, true) {
             Resolution::Target(target) => target,
+            Resolution::Loaded(slot) => {
+                draft.loads.insert(address, slot);
+                CallTarget::Unknown
+            }
             Resolution::Unresolved | Resolution::Table(_) => CallTarget::Unknown,
         }
     }
@@ -1143,6 +1161,22 @@ impl<'a> Recovery<'a> {
         }
     }
 
+    /// Returns the fixed address that a target is loaded from, if it is a
+    /// load of a pointer from a constant address.
+    fn loaded_from(&self, target: &Expr, got: Option<(u32, u64)>) -> Option<u64> {
+        let Expr::Load(address, size) = target else {
+            return None;
+        };
+        if *size != self.image.arch.pointer_size() {
+            return None;
+        }
+        let value_of = |id: u32| {
+            got.filter(|(got_id, _)| *got_id == id)
+                .map(|(_, value)| value)
+        };
+        address.eval(&value_of, &|_, _| None)
+    }
+
     /// Reads memory for the value analysis.
     fn read(&self, address: u64, size: u8) -> Option<u64> {
         let mut buffer = [0u8; 8];
@@ -1163,12 +1197,20 @@ impl<'a> Recovery<'a> {
         let resolution = self.resolve(address, draft, false);
         if !matches!(
             resolution,
-            Resolution::Unresolved | Resolution::Target(CallTarget::Unknown)
+            Resolution::Unresolved
+                | Resolution::Loaded(_)
+                | Resolution::Target(CallTarget::Unknown)
         ) {
             draft.unresolved_jumps.retain(|&jump| jump != address);
+            draft.loads.remove(&address);
         }
         match resolution {
-            Resolution::Unresolved | Resolution::Target(CallTarget::Unknown) => {
+            Resolution::Unresolved
+            | Resolution::Loaded(_)
+            | Resolution::Target(CallTarget::Unknown) => {
+                if let Resolution::Loaded(slot) = resolution {
+                    draft.loads.insert(address, slot);
+                }
                 if !again {
                     draft.unresolved_jumps.push(address);
                 }
@@ -1452,6 +1494,11 @@ impl<'a> Recovery<'a> {
                     calls,
                     jump_tables: draft.jump_tables.clone(),
                     unresolved_jumps: unresolved,
+                    loads: draft
+                        .loads
+                        .iter()
+                        .map(|(&site, &slot)| (site, slot))
+                        .collect(),
                     invalid: draft.invalid.iter().copied().collect(),
                     returns: !self.noreturn.contains(&entry),
                     thunk,
