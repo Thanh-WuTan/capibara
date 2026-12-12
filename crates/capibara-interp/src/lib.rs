@@ -23,6 +23,6 @@ pub use replay::{Replay, replay};
 pub use search::{
     ChainStep, Context, FreeValue, Limits, Search, Target, Witness, block_paths, find_witness,
 };
-pub use system::{FoundBy, Module, System, library_key};
+pub use system::{FoundBy, Module, System, library_key, model_format};
 pub use value::{Concrete, Domain, MAX_CONCRETE, Numbers, Terms};
 pub use verdict::{Reachability, Verdict, decide};

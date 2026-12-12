@@ -23,7 +23,7 @@ use capibara_report::{
 use capibara_rules::{Compiled, Pack, Scope, Severity, Store, compile, explain, load_pack, run};
 use capibara_sleigh::{Language, Sleigh};
 
-use crate::{AnalyzeArgs, ExtractArgs, Profile, RawArch, SignaturesArgs};
+use crate::{AnalyzeArgs, ExtractArgs, Profile, RawArch, RawOs, SignaturesArgs};
 
 /// A file after loading, code recovery, fact extraction, and
 /// normalization.
@@ -75,15 +75,26 @@ pub(crate) fn pack_signatures(packs: &[Pack]) -> Result<Signatures> {
 /// `normalization` unless that is None.
 pub(crate) fn analyze_file(
     path: &Path,
-    raw: Option<RawArch>,
+    raw: Option<(RawArch, Option<RawOs>)>,
     base: u64,
     signatures: &Signatures,
     normalization: Option<&capibara_normalize::Options>,
 ) -> Result<Analyzed> {
     let data = std::fs::read(path).with_context(|| format!("can't read {}", path.display()))?;
     let image = match raw {
-        Some(RawArch::X86) => capibara_loader::load_raw(&data, Arch::X86, base),
-        Some(RawArch::X86_64) => capibara_loader::load_raw(&data, Arch::X86_64, base),
+        Some((arch, os)) => {
+            let arch = match arch {
+                RawArch::X86 => Arch::X86,
+                RawArch::X86_64 => Arch::X86_64,
+            };
+            let mut image = capibara_loader::load_raw(&data, arch, base);
+            image.os = match os {
+                Some(RawOs::Windows) => capibara_loader::Os::Windows,
+                Some(RawOs::Linux) => capibara_loader::Os::Linux,
+                None => capibara_loader::Os::Unknown,
+            };
+            image
+        }
         None => capibara_loader::load(&data)
             .with_context(|| format!("can't load {}", path.display()))?,
     };
@@ -147,7 +158,7 @@ pub(crate) fn extract_command(args: &ExtractArgs) -> Result<()> {
     let normalization = (!args.no_normalize).then(capibara_normalize::Options::default);
     let analyzed = analyze_file(
         &args.file,
-        args.raw,
+        args.raw.map(|arch| (arch, args.os)),
         args.base,
         &signatures,
         normalization.as_ref(),
@@ -272,7 +283,7 @@ pub(crate) fn analyze_command(args: &AnalyzeArgs) -> Result<()> {
     let normalization = normalization_options(args.profile);
     let analyzed = analyze_file(
         &args.file,
-        args.raw,
+        args.raw.map(|arch| (arch, args.os)),
         args.base,
         &signatures,
         normalization.as_ref(),

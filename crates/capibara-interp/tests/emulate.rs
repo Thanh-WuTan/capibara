@@ -183,3 +183,31 @@ fn the_entry_point_runs_to_the_end() {
         );
     }
 }
+
+#[test]
+fn shellcode_finds_functions_in_the_windows_model() {
+    for (name, arch) in [
+        ("shellcode-x86_64.bin", capibara_loader::Arch::X86_64),
+        ("shellcode-i386.bin", capibara_loader::Arch::X86),
+    ] {
+        let path = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+            .join("../../testdata/bin")
+            .join(name);
+        let image = capibara_loader::load_raw(&std::fs::read(path).unwrap(), arch, 0);
+        let mut sleigh =
+            Sleigh::new(Language::by_id(image.arch.sleigh_language()).unwrap()).unwrap();
+        let program = recover(&image, &mut sleigh, &Options::default());
+        let language = sleigh.language().clone();
+        let mut emulator = Emulator::new(&image, &program, &language, &mut sleigh, HashSet::new());
+        let emulation = emulator.run(0, &EmulationLimits::default());
+        assert_eq!(emulation.end, Some(End::Returned), "{name}");
+        assert_eq!(
+            calls(&emulation),
+            [
+                ("VirtualAlloc".to_string(), FoundBy::ExportTable),
+                ("Sleep".to_string(), FoundBy::ExportTable),
+            ],
+            "{name}"
+        );
+    }
+}

@@ -15,7 +15,7 @@
 use std::collections::{BTreeSet, HashSet};
 use std::sync::Arc;
 
-use capibara_loader::{Arch, Format, Image, ImportName};
+use capibara_loader::{Arch, Format, Image, ImportName, Os};
 use capibara_platform::exported_names;
 
 /// The size of the area that holds the model's structures, modules, and
@@ -111,6 +111,9 @@ pub struct System {
     /// The function addresses whose entries in an export directory the
     /// program read.
     walked: HashSet<u64>,
+    /// The bytes of modules that the program read, such as the names of
+    /// their exports.
+    module_reads: usize,
 }
 
 fn put(bytes: &mut Vec<u8>, offset: usize, value: &[u8]) {
@@ -240,6 +243,18 @@ fn listed_name(library: &str) -> String {
     }
 }
 
+/// Returns the format whose process the model imitates for a file. Raw
+/// code, such as shellcode, runs in a Linux process if the user said it
+/// runs on Linux, and in a Windows process otherwise, since code without a
+/// loader most often finds its functions through the Windows module list.
+pub fn model_format(image: &Image) -> Format {
+    match (image.format, image.os) {
+        (Format::Raw, Os::Linux | Os::Android) => Format::Elf,
+        (Format::Raw, _) => Format::Pe,
+        (format, _) => format,
+    }
+}
+
 impl System {
     /// Builds the model for a file. The stack grows down from `stack_top`.
     pub fn new(image: &Image, stack_top: u64) -> System {
@@ -262,9 +277,10 @@ impl System {
             .copied()
             .find(|&start| free(start))
             .unwrap_or(candidates[0]);
+        let format = model_format(image);
         let mut system = System {
             arch: image.arch,
-            format: image.format,
+            format,
             area,
             image_base: image.base,
             stack_top,
@@ -273,8 +289,15 @@ impl System {
             heap_next: area + HEAP,
             by_name: HashSet::new(),
             walked: HashSet::new(),
+            module_reads: 0,
         };
-        match image.format {
+        match format {
+            // Raw code runs in a host program, which has a module of its own.
+            Format::Pe if image.format == Format::Raw => {
+                for library in ["host.exe", "ntdll.dll", "kernel32.dll", "kernelbase.dll"] {
+                    system.add_module(library);
+                }
+            }
             Format::Pe => {
                 system.modules.push(Module {
                     name: "program.exe".into(),
@@ -296,7 +319,7 @@ impl System {
             }
         }
         for library in &image.libraries {
-            let key = library_key(image.format, library);
+            let key = library_key(format, library);
             if system.module(&key).is_none() {
                 system.add_module(&key);
             }
@@ -482,7 +505,19 @@ impl System {
         if let Some(function) = self.function_table_entry(address) {
             self.walked.insert(function);
         }
+        if (self.area + MODULES..self.area + MODULES + MAX_MODULES as u64 * MODULE_SIZE)
+            .contains(&address)
+        {
+            self.module_reads += 1;
+        }
         self.peek(address)
+    }
+
+    /// Returns how many bytes of modules the program read, which code that
+    /// walks export directories does all the time and other code never
+    /// does.
+    pub fn module_reads(&self) -> usize {
+        self.module_reads
     }
 
     /// Returns the function whose address an export directory holds at

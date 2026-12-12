@@ -753,3 +753,29 @@ fn snapshots_record_the_sources_of_facts() {
     assert!(!plain.contains(") from "));
     assert!(plain.lines().count() < normalized.lines().count());
 }
+
+#[test]
+fn raw_code_runs_in_the_process_of_its_system() {
+    let file = corpus("shellcode-x86_64.bin");
+    let output = capibara(&[
+        "extract",
+        "--raw",
+        "x86_64",
+        "--os",
+        "windows",
+        file.to_str().unwrap(),
+    ]);
+    assert!(output.status.success(), "{output:?}");
+    let facts = stdout(&output);
+    assert!(facts.contains("os(\"windows\")."));
+    for name in ["VirtualAlloc", "Sleep"] {
+        assert!(
+            facts.lines().any(|line| line.starts_with("call_api(")
+                && line.ends_with(&format!("\"{name}\") from api_hashing."))),
+            "no hidden {name}"
+        );
+    }
+    // The system applies only to raw files.
+    let output = capibara(&["extract", "--os", "windows", file.to_str().unwrap()]);
+    assert!(!output.status.success());
+}

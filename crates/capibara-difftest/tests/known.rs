@@ -19,8 +19,19 @@ fn decoders_agree_on_the_corpus() {
     let mut report = Report::new(3);
     let mut files = 0;
     for entry in std::fs::read_dir(dir).unwrap() {
-        let data = std::fs::read(entry.unwrap().path()).unwrap();
-        let image = capibara_loader::load(&data).unwrap();
+        let path = entry.unwrap().path();
+        let data = std::fs::read(&path).unwrap();
+        // Files of raw code, such as shellcode, name their architecture.
+        let image = if path.extension().is_some_and(|extension| extension == "bin") {
+            let arch = if path.to_string_lossy().contains("x86_64") {
+                capibara_loader::Arch::X86_64
+            } else {
+                capibara_loader::Arch::X86
+            };
+            capibara_loader::load_raw(&data, arch, 0)
+        } else {
+            capibara_loader::load(&data).unwrap()
+        };
         let sleigh = match image.arch {
             capibara_loader::Arch::X86 => &mut x86,
             capibara_loader::Arch::X86_64 => &mut x86_64,

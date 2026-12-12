@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """Prints the hash constants and encrypted strings of the obfuscated test
-programs, obfuscated.c and obfuscated-linux.c.
+programs: obfuscated.c, obfuscated-linux.c, and shellcode.c.
 
 Run it after changing a hash, the key, or a hidden string, and copy its
 output into the programs.
@@ -9,7 +9,7 @@ output into the programs.
 KEY = 0x5A
 
 MODULES = ["kernel32.dll"]
-FUNCTIONS = ["VirtualAlloc", "IsDebuggerPresent", "CreateProcessA", "LoadLibraryA"]
+FUNCTIONS = ["VirtualAlloc", "IsDebuggerPresent", "CreateProcessA", "LoadLibraryA", "Sleep"]
 STRINGS = {
     "run_key": "Software\\Microsoft\\Windows\\CurrentVersion\\Run",
     "library_name": "advapi32.dll",
