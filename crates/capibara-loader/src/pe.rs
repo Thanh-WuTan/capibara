@@ -212,6 +212,7 @@ pub(crate) fn load<Pe: ImageNtHeaders>(data: &[u8]) -> Result<Image, LoadError> 
         symbols: Vec::new(),
         function_starts: Vec::new(),
         pointers: Vec::new(),
+        guard_slots: Vec::new(),
         got: None,
         clr: None,
         packing_signs: Vec::new(),
@@ -584,8 +585,9 @@ fn read_runtime_functions(image: &mut Image, directory: Directory) {
     image.function_starts.extend(starts);
 }
 
-/// Reads the safe exception handler table and the Control Flow Guard
-/// function table from the load configuration.
+/// Reads the safe exception handler table, the Control Flow Guard function
+/// table, and the slots of Control Flow Guard's functions from the load
+/// configuration.
 fn read_load_config(image: &mut Image, directory: Directory) {
     let Some(size) = image.read_u32(directory.address) else {
         return;
@@ -651,7 +653,15 @@ fn read_load_config(image: &mut Image, directory: Directory) {
             });
         }
     }
+    // The check and dispatch function pointers come just before the
+    // function table.
+    let slots: Vec<u64> = [guard_table - 2 * pointer_size, guard_table - pointer_size]
+        .into_iter()
+        .filter_map(field)
+        .filter(|&slot| slot != 0 && image.region_containing(slot).is_some())
+        .collect();
     image.function_starts.extend(starts);
+    image.guard_slots.extend(slots);
 }
 
 /// Reads function symbols from the COFF symbol table, which MinGW

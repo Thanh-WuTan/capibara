@@ -418,3 +418,36 @@ fn calls_change_only_slots_whose_address_escapes() {
         .unwrap();
     assert_eq!(offsets[argument.0 as usize], Some(-12));
 }
+
+#[test]
+fn calls_to_unknown_functions_get_changes_from_the_code_around_them() {
+    let path =
+        PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../testdata/bin/dataflow-pe-i386.exe");
+    let image = load(&std::fs::read(path).unwrap()).unwrap();
+    let mut sleigh = Sleigh::new(Language::by_id(Language::X86).unwrap()).unwrap();
+    let program = recover(&image, &mut sleigh, &Options::default());
+    let model = program.call_model(&image, sleigh.language());
+    let function = program
+        .functions
+        .values()
+        .find(|function| function.name.as_deref() == Some("_call_pointers"))
+        .unwrap();
+    let calls: Vec<u64> = function.calls.iter().map(|call| call.address).collect();
+    assert_eq!(calls.len(), 2);
+    // The first callee removes the two arguments that were pushed for it,
+    // like a stdcall function; after the second, the caller removes them.
+    assert_eq!(model.stack_changes.get(&calls[0]), Some(&(4 + 8)));
+    assert_eq!(model.stack_changes.get(&calls[1]), Some(&4));
+    // So the stack pointer is known at the return.
+    let ssa = program.ssa(function, sleigh.language(), &model);
+    let offsets = ssa.stack_offsets();
+    let returns_known = ssa.returns.iter().all(|record| {
+        ssa.blocks[record.block]
+            .ops
+            .iter()
+            .filter_map(|op| op.output)
+            .filter(|id| Some(ssa.value(*id).cell) == ssa.stack_pointer)
+            .all(|id| offsets[id.0 as usize].is_some())
+    });
+    assert!(returns_known);
+}

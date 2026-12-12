@@ -434,6 +434,11 @@ pub struct Image {
     /// Slots that relocations show to hold addresses, sorted by slot.
     #[serde(skip)]
     pub pointers: Vec<Pointer>,
+    /// The slots that hold Control Flow Guard's check and dispatch
+    /// functions, from the PE load configuration. Code calls the check
+    /// function through its slot before every indirect call.
+    #[serde(default)]
+    pub guard_slots: Vec<u64>,
     /// The address of the ELF global offset table that PLT entries use,
     /// from `DT_PLTGOT`. 32-bit position-independent code reaches imports
     /// through this address.
@@ -579,6 +584,7 @@ pub fn load_raw(data: &[u8], arch: Arch, base: u64) -> Image {
         symbols: Vec::new(),
         function_starts: Vec::new(),
         pointers: Vec::new(),
+        guard_slots: Vec::new(),
         got: None,
         clr: None,
         packing_signs: Vec::new(),
