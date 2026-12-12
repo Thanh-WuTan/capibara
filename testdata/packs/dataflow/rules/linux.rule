@@ -1,0 +1,45 @@
+# Pairs of rules for Linux, like the pairs for Windows.
+
+rule scope.socket_connect {
+  meta { name = "connect a socket that the program creates" scope = function }
+  match(F) :-
+    call_api(Create, _, "socket"), in_function(Create, F),
+    call_api(Connect, _, "connect"), in_function(Connect, F).
+}
+
+rule flow.socket_connect {
+  meta { name = "connect a socket that the program creates" scope = function }
+  match(F) :-
+    call_api(Create, _, "socket"), ret(Create, Socket),
+    call_api(Connect, _, "connect"), arg(Connect, 0, Used), flows(Socket, Used),
+    in_function(Connect, F).
+}
+
+rule scope.open_read_posix {
+  meta { name = "read a file that the program opens" scope = function }
+  match(F) :-
+    call_api(Open, _, Name), regex(Name, "^open(at)?(64)?$"), in_function(Open, F),
+    call_api(Read, _, "read"), in_function(Read, F).
+}
+
+rule flow.open_read_posix {
+  meta { name = "read a file that the program opens" scope = function }
+  match(F) :-
+    call_api(Open, _, Name), regex(Name, "^open(at)?(64)?$"), ret(Open, Descriptor),
+    call_api(Read, _, "read"), arg(Read, 0, Used), flows(Descriptor, Used),
+    in_function(Read, F).
+}
+
+rule scope.map_executable {
+  meta { name = "map memory that can be written and executed" scope = function }
+  match(F) :-
+    call_api(Call, _, Name), regex(Name, "^mmap(64)?$"), in_function(Call, F),
+    operand_number(Site, _, 7), in_function(Site, F).
+}
+
+rule flow.map_executable {
+  meta { name = "map memory that can be written and executed" scope = function }
+  match(F) :-
+    call_api(Call, _, Name), regex(Name, "^mmap(64)?$"), arg(Call, 2, Protection),
+    const(Protection, 7), in_function(Call, F).
+}

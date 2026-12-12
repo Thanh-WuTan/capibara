@@ -1,0 +1,65 @@
+# Pairs of rules for Windows. A scope rule requires both calls in one
+# function, as capa's function-scope rules do. The flow rule with the same
+# name requires that the data passes from one call to the other.
+
+rule scope.create_write {
+  meta { name = "write to a file that the program creates" scope = function }
+  match(F) :-
+    call_api(Create, _, Name), prefix(Name, "CreateFile"), in_function(Create, F),
+    call_api(Write, _, "WriteFile"), in_function(Write, F).
+}
+
+rule flow.create_write {
+  meta { name = "write to a file that the program creates" scope = function }
+  match(F) :-
+    call_api(Create, _, Name), prefix(Name, "CreateFile"), ret(Create, Handle),
+    call_api(Write, _, "WriteFile"), arg(Write, 0, Used), flows(Handle, Used),
+    in_function(Write, F).
+}
+
+rule scope.open_read {
+  meta { name = "read a file that the program opens" scope = function }
+  match(F) :-
+    call_api(Open, _, Name), prefix(Name, "CreateFile"), in_function(Open, F),
+    call_api(Read, _, "ReadFile"), in_function(Read, F).
+}
+
+rule flow.open_read {
+  meta { name = "read a file that the program opens" scope = function }
+  match(F) :-
+    call_api(Open, _, Name), prefix(Name, "CreateFile"), ret(Open, Handle),
+    call_api(Read, _, "ReadFile"), arg(Read, 0, Used), flows(Handle, Used),
+    in_function(Read, F).
+}
+
+rule scope.allocate_rwx {
+  meta { name = "allocate memory that can be written and executed" scope = function }
+  match(F) :-
+    call_api(Call, _, Name), prefix(Name, "VirtualAlloc"), in_function(Call, F),
+    operand_number(Site, _, 0x40), in_function(Site, F).
+}
+
+rule flow.allocate_rwx {
+  meta { name = "allocate memory that can be written and executed" scope = function }
+  match(F) :-
+    call_api(Call, _, "VirtualAlloc"), arg(Call, 3, Protection),
+    const(Protection, 0x40), in_function(Call, F).
+  match(F) :-
+    call_api(Call, _, "VirtualAllocEx"), arg(Call, 4, Protection),
+    const(Protection, 0x40), in_function(Call, F).
+}
+
+rule scope.load_find {
+  meta { name = "find a function in a library that the program loads" scope = function }
+  match(F) :-
+    call_api(Load, _, Name), prefix(Name, "LoadLibrary"), in_function(Load, F),
+    call_api(Find, _, "GetProcAddress"), in_function(Find, F).
+}
+
+rule flow.load_find {
+  meta { name = "find a function in a library that the program loads" scope = function }
+  match(F) :-
+    call_api(Load, _, Name), prefix(Name, "LoadLibrary"), ret(Load, Module),
+    call_api(Find, _, "GetProcAddress"), arg(Find, 0, Used), flows(Module, Used),
+    in_function(Find, F).
+}
