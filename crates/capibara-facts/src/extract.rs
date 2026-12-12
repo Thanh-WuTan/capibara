@@ -3,7 +3,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use capibara_disasm::{
-    CallTarget, EdgeKind, Flow, Function, FunctionSource, Program, ValueKind, data_flow,
+    CallTarget, DataValue, EdgeKind, Flow, Function, FunctionSource, Program, ValueKind, data_flow,
 };
 use capibara_ir::{LanguageInfo, Opcode};
 use capibara_loader::{Arch, Format, Image, ImportName};
@@ -67,10 +67,42 @@ pub fn extract_with_signatures(
     facts
 }
 
-/// Adds the facts of the data flow graph. Values are numbered from 1.
+/// Returns the number that identifies a value of the data flow graph: a
+/// hash of its function and what it is. The same value gets the same number
+/// in every extraction of a file, even when code recovery finds more code,
+/// so the facts of two extractions can be combined.
+fn value_number(value: &DataValue) -> u64 {
+    let (kind, first, second) = match value.kind {
+        ValueKind::Parameter(index) => (1u8, index as u64, 0),
+        ValueKind::Result(site) => (2, site, 0),
+        ValueKind::Argument(site, index) => (3, site, index as u64),
+        ValueKind::Return => (4, 0, 0),
+        ValueKind::StackAddress(offset) => (5, offset as u64, 0),
+        ValueKind::Memory(address) => (6, address, 0),
+    };
+    // FNV-1a, 64 bits.
+    let mut hash: u64 = 0xcbf2_9ce4_8422_2325;
+    let bytes = value
+        .function
+        .to_le_bytes()
+        .into_iter()
+        .chain([kind])
+        .chain(first.to_le_bytes())
+        .chain(second.to_le_bytes());
+    for byte in bytes {
+        hash ^= u64::from(byte);
+        hash = hash.wrapping_mul(0x0000_0100_0000_01b3);
+    }
+    // Keep numbers positive as 64-bit two's complement and above the
+    // numbers that print in decimal, so they don't look like counts.
+    (hash >> 1) | 0x1000
+}
+
+/// Adds the facts of the data flow graph.
 fn data_flow_facts(facts: &mut Facts, image: &Image, program: &Program, language: &LanguageInfo) {
     let flow = data_flow(image, program, language);
-    let id = |value: usize| (value as u64 + 1).into();
+    let numbers: Vec<u64> = flow.values.iter().map(value_number).collect();
+    let id = |value: usize| numbers[value].into();
     for (index, value) in flow.values.iter().enumerate() {
         facts.add("value", vec![id(index), value.function.into()]);
         match value.kind {

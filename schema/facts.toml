@@ -267,8 +267,10 @@ description = "A property of a block: tight_loop for a block that jumps to itsel
 # value it returns, the addresses of its stack slots, and the contents of
 # memory at fixed addresses. A value that is exactly another value, such as
 # an argument that is the unchanged result of an earlier call, is that
-# value. Values are numbered from 1 for each file, and the numbers mean
-# nothing across files.
+# value. Each value has a number that Capibara computes from its function
+# and what it is, so the same value has the same number in every
+# extraction of a file, before and after normalization. The numbers mean
+# nothing else.
 
 [[predicate]]
 name = "value"
