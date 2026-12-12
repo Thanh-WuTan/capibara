@@ -31,6 +31,9 @@ pub struct EmulationLimits {
     /// The most nested calls into the file's code. Deeper calls are
     /// skipped and return zero.
     pub depth: usize,
+    /// The most instructions to run without finding anything: a call to a
+    /// library function, a store of a function's address, or a string.
+    pub idle: usize,
 }
 
 impl Default for EmulationLimits {
@@ -38,6 +41,7 @@ impl Default for EmulationLimits {
         EmulationLimits {
             steps: 1_000_000,
             depth: 12,
+            idle: 250_000,
         }
     }
 }
@@ -109,6 +113,9 @@ pub enum End {
     Exited,
     /// The emulation reached its limit of instructions.
     Steps,
+    /// The emulation ran its limit of instructions without finding
+    /// anything.
+    Idle,
     /// Execution reached an address without code.
     NoCode(u64),
     /// The interpreter couldn't run an instruction.
@@ -210,8 +217,8 @@ impl Driver<Numbers> for SystemDriver<'_> {
         inputs: &[Concrete],
         size: u32,
     ) -> Option<Concrete> {
-        let inputs: Vec<Vec<u8>> = inputs.iter().map(|value| value.bytes.clone()).collect();
-        crate::simd::user_op(name, &inputs, size as usize).map(|bytes| Concrete { bytes })
+        let inputs: Vec<Vec<u8>> = inputs.iter().map(|value| value.bytes().to_vec()).collect();
+        crate::simd::user_op(name, &inputs, size as usize).map(|bytes| Concrete::from_bytes(&bytes))
     }
 }
 
@@ -230,7 +237,17 @@ pub struct Emulator<'a> {
     looked_at: HashSet<u64>,
     /// Strings that the file contains, which the emulator doesn't report.
     known_strings: HashSet<String>,
+    /// Every run of [`GRAM`] bytes in the known strings, for telling
+    /// strings that the program assembles from its own strings, such as
+    /// formatted messages, from hidden ones.
+    known_grams: HashSet<[u8; GRAM]>,
 }
+
+/// The length of the runs of known strings that a recovered string may
+/// share.
+const GRAM: usize = 8;
+/// The shortest string that the emulator reports.
+const SHORTEST: usize = 5;
 
 /// The state of one emulation.
 struct Run<'m> {
@@ -286,8 +303,37 @@ impl<'a> Emulator<'a> {
             stack_top,
             loops: HashSet::new(),
             looked_at: HashSet::new(),
+            known_grams: known_strings
+                .iter()
+                .flat_map(|text| {
+                    text.as_bytes()
+                        .windows(GRAM)
+                        .map(|window| window.try_into().unwrap_or([0; GRAM]))
+                        .collect::<Vec<[u8; GRAM]>>()
+                })
+                .collect(),
             known_strings,
         }
+    }
+
+    /// Returns true if runs of known strings cover at least half of a
+    /// string, as when the program formats a message or joins its own
+    /// strings.
+    fn mostly_known(&self, text: &str) -> bool {
+        let bytes = text.as_bytes();
+        if bytes.len() < GRAM {
+            return false;
+        }
+        let mut covered = vec![false; bytes.len()];
+        for (start, window) in bytes.windows(GRAM).enumerate() {
+            let window: [u8; GRAM] = window.try_into().unwrap_or([0; GRAM]);
+            if self.known_grams.contains(&window) {
+                covered[start..start + GRAM]
+                    .iter_mut()
+                    .for_each(|slot| *slot = true);
+            }
+        }
+        2 * covered.iter().filter(|&&slot| slot).count() >= bytes.len()
     }
 
     /// Notes the instructions in loops of the function at `entry`.
@@ -364,9 +410,37 @@ impl<'a> Emulator<'a> {
 
         self.enter(entry);
         let mut pc = entry;
+        // Calls and stores that were seen before don't count as findings,
+        // so that a loop that calls a library function doesn't keep an
+        // emulation going.
+        let mut distinct: HashSet<(u64, String)> = HashSet::new();
+        let mut counted = (0, 0, 0);
+        let mut last_found = 0;
         loop {
             if run.found.steps >= limits.steps {
                 run.found.end = Some(End::Steps);
+                break;
+            }
+            let now = (
+                run.found.calls.len(),
+                run.found.slots.len(),
+                run.found.strings.len(),
+            );
+            if now != counted {
+                let mut new = now.2 > counted.2;
+                for call in &run.found.calls[counted.0..] {
+                    new |= distinct.insert((call.site, call.name.clone()));
+                }
+                for write in &run.found.slots[counted.1..] {
+                    new |= distinct.insert((write.slot, write.name.clone()));
+                }
+                counted = now;
+                if new {
+                    last_found = run.found.steps;
+                }
+            }
+            if run.found.steps - last_found >= limits.idle {
+                run.found.end = Some(End::Idle);
                 break;
             }
             if pc == ret {
@@ -540,7 +614,7 @@ impl<'a> Emulator<'a> {
     /// Returns a byte of memory without noting reads of the model.
     fn peek(&self, run: &Run, address: u64) -> u8 {
         if let Some(value) = run.machine.stored_byte(address) {
-            return value.bytes.first().copied().unwrap_or(0);
+            return value.bytes().first().copied().unwrap_or(0);
         }
         if let Some(byte) = self.image.read_u8(address) {
             return byte;
@@ -876,6 +950,22 @@ impl<'a> Emulator<'a> {
     }
 
     fn report(&self, run: &mut Run, site: u64, start: u64, end: u64, text: String, wide: bool) {
+        // A string starts at the first byte that the program wrote, when
+        // the bytes before it are data of the image that it didn't touch,
+        // such as an array that happens to have no zero at its end.
+        let unit = if wide { 2 } else { 1 };
+        let mut start = start;
+        let mut text = text;
+        while start < end
+            && !run.writers.contains_key(&start)
+            && self.image.region_containing(start).is_some()
+        {
+            start += unit;
+            text.remove(0);
+        }
+        if text.chars().count() < SHORTEST || self.mostly_known(&text) {
+            return;
+        }
         if self.known_strings.contains(&text)
             || text.chars().filter(char::is_ascii_alphanumeric).count() < 3
             || !run.reported.insert((start, text.clone()))
