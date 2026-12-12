@@ -41,7 +41,7 @@ impl Default for EmulationLimits {
         EmulationLimits {
             steps: 1_000_000,
             depth: 12,
-            idle: 250_000,
+            idle: 100_000,
         }
     }
 }
