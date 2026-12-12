@@ -1,8 +1,24 @@
 //! Static single assignment form over p-code.
 //!
 //! In SSA form, every value has exactly one definition, so data flow is a
-//! graph from definitions to uses. Capibara builds SSA form for registers
-//! and p-code temporaries. Memory stays in loads and stores.
+//! graph from definitions to uses. Capibara builds SSA form for registers,
+//! p-code temporaries, and stack slots. Other memory stays in loads and
+//! stores.
+//!
+//! A stack slot is memory at a fixed offset from the value that the stack
+//! pointer had on entry to the function. Programs keep local variables
+//! there, spill registers there, and pass arguments there on 32-bit x86,
+//! so data flow through the stack must be visible. Capibara builds SSA
+//! form in two passes. The first pass covers registers and temporaries,
+//! and finds the offset of every value that is the stack pointer on entry
+//! plus a constant. The second pass turns each load and store at such an
+//! address into a read or write of a slot in [`STACK_SPACE`], which then
+//! gets SSA form like a register.
+//!
+//! A call can change a slot only if the function let its address escape,
+//! by storing the address or keeping it in a register. Capibara assumes
+//! that a callee changes only the slot that an escaped address points to,
+//! not the slots after it.
 //!
 //! Registers overlap: on x86-64, a write to EAX changes RAX, and a read of
 //! AL reads part of RAX. Capibara groups overlapping registers into storage
@@ -25,6 +41,24 @@
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 use serde::{Deserialize, Serialize};
+
+/// The address space of stack slots in SSA form. Languages don't have this
+/// space: SSA form uses it for memory at a fixed offset from the stack
+/// pointer on entry to the function. Offsets in the space come from
+/// [`stack_space_offset`].
+pub const STACK_SPACE: SpaceId = SpaceId(u32::MAX);
+
+/// The bytes above the stack pointer at a call whose slots a
+/// [`CallRecord`] holds, enough for the arguments of almost every
+/// function.
+const ARGUMENT_WINDOW: u64 = 0x100;
+
+/// Returns the offset in [`STACK_SPACE`] of a signed offset from the stack
+/// pointer on entry. The mapping keeps the order of offsets, so slots
+/// below and above the entry stack pointer sort as they lie in memory.
+pub fn stack_space_offset(offset: i64) -> u64 {
+    (offset as u64) ^ (1 << 63)
+}
 
 use crate::graph::{Dominators, Graph};
 use crate::{Instruction, LanguageInfo, Opcode, SpaceId, SpaceKind, Varnode};
@@ -54,6 +88,12 @@ impl Cell {
         varnode.space == self.space
             && varnode.offset >= self.offset
             && varnode.offset + u64::from(varnode.size) <= self.offset + u64::from(self.size)
+    }
+
+    /// Returns the offset from the stack pointer on entry of a stack slot,
+    /// or `None` for cells in other spaces.
+    pub fn stack_offset(&self) -> Option<i64> {
+        (self.space == STACK_SPACE).then_some((self.offset ^ (1 << 63)) as i64)
     }
 }
 
@@ -155,6 +195,55 @@ pub struct CallModel {
     /// The stack change of particular calls, by the address of the call
     /// instruction, for callees that remove their own arguments.
     pub stack_changes: std::collections::HashMap<u64, u64>,
+    /// The registers that can hold arguments, whose values each
+    /// [`CallRecord`] holds.
+    pub argument_registers: Vec<Varnode>,
+    /// The register that holds the value that a function returns.
+    pub return_register: Option<Varnode>,
+    /// The addresses of jumps that leave a function for another function,
+    /// which get a [`CallRecord`] like calls.
+    pub tail_calls: std::collections::HashSet<u64>,
+}
+
+/// The values that matter for data flow at a call: the possible arguments
+/// before it and the result after it.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct CallRecord {
+    /// The address of the call instruction.
+    pub address: u64,
+    /// The block of the call.
+    pub block: usize,
+    /// The index of the `CALL` or `CALLIND` operation in the block.
+    pub index: usize,
+    /// The offset of the stack pointer from its value on entry to the
+    /// function, at the call, when it points at the return address. `None`
+    /// if the offset isn't known.
+    pub stack: Option<i64>,
+    /// The values of the argument registers that the function set, with
+    /// the whole cell of each register.
+    pub registers: Vec<(Varnode, ValueId)>,
+    /// The stack slots above the stack pointer at the call that the
+    /// function set: their offset from the stack pointer at the call, so
+    /// that the first stack argument of a 32-bit function is at 4, their
+    /// size, and their values.
+    pub stack_slots: Vec<(u64, u32, ValueId)>,
+    /// The value of the return register after the call. Tail calls have
+    /// none, since control doesn't come back.
+    pub result: Option<ValueId>,
+    /// True for a jump to another function instead of a call.
+    pub tail: bool,
+}
+
+/// The value of the return register at a return.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ReturnRecord {
+    /// The address of the return instruction.
+    pub address: u64,
+    /// The block of the return.
+    pub block: usize,
+    /// The value of the return register's cell, if the function set it or
+    /// read it.
+    pub value: Option<ValueId>,
 }
 
 /// A function in SSA form.
@@ -164,6 +253,12 @@ pub struct Ssa {
     pub blocks: Vec<SsaBlock>,
     /// Every value, indexed by its identifier.
     pub values: Vec<Value>,
+    /// The calls, in the order of their blocks and operations.
+    pub calls: Vec<CallRecord>,
+    /// The returns.
+    pub returns: Vec<ReturnRecord>,
+    /// The cell of the stack pointer.
+    pub stack_pointer: Option<Cell>,
 }
 
 impl Ssa {
@@ -200,6 +295,206 @@ impl Ssa {
         }
         uses
     }
+
+    /// Returns the offset from the stack pointer on entry of each value
+    /// that is the entry stack pointer plus a constant: the stack pointer
+    /// itself, the frame pointer, and addresses of stack slots. The analysis
+    /// follows copies, additions and subtractions of constants, and phi
+    /// functions whose inputs agree.
+    ///
+    /// Functions that align the stack, with an AND of a mask such as
+    /// `and esp, -16`, lose track of the distance to the entry stack
+    /// pointer. The aligned stack pointer gets an offset of its own, from
+    /// [`realigned_base`], so that slots relative to it still get
+    /// consistent offsets.
+    pub fn stack_offsets(&self) -> Vec<Option<i64>> {
+        #[derive(Clone, Copy, PartialEq, Eq)]
+        enum Offset {
+            Unknown,
+            Known(i64),
+            Varies,
+        }
+        let mut state = vec![Offset::Unknown; self.values.len()];
+        let Some(sp) = self.stack_pointer else {
+            return vec![None; self.values.len()];
+        };
+        for (index, value) in self.values.iter().enumerate() {
+            if value.definition == Definition::Entry {
+                state[index] = if value.cell == sp {
+                    Offset::Known(0)
+                } else {
+                    Offset::Varies
+                };
+            }
+        }
+        let sign_extend = |value: u64, size: u32| -> i64 {
+            if size >= 8 {
+                value as i64
+            } else {
+                let shift = 64 - 8 * size;
+                ((value << shift) as i64) >> shift
+            }
+        };
+        // Offsets only move from unknown to known to varying, so this
+        // reaches a fixed point; the limit guards against long chains.
+        for _ in 0..64 {
+            let mut changed = false;
+            for block in &self.blocks {
+                for phi in &block.phis {
+                    let mut merged = Offset::Unknown;
+                    for input in &phi.inputs {
+                        merged = match (merged, state[input.0 as usize]) {
+                            (Offset::Unknown, other) | (other, Offset::Unknown) => other,
+                            (Offset::Known(a), Offset::Known(b)) if a == b => Offset::Known(a),
+                            _ => Offset::Varies,
+                        };
+                    }
+                    let slot = &mut state[phi.output.0 as usize];
+                    if *slot != merged {
+                        *slot = merged;
+                        changed = true;
+                    }
+                }
+                for op in &block.ops {
+                    let Some(output) = op.output else {
+                        continue;
+                    };
+                    let value = |operand: &Operand| match operand {
+                        Operand::Value { id } => state[id.0 as usize],
+                        Operand::Constant { .. } => Offset::Varies,
+                    };
+                    let constant = |operand: &Operand| match operand {
+                        Operand::Constant { value, size } => Some(sign_extend(*value, *size)),
+                        Operand::Value { .. } => None,
+                    };
+                    let shifted = |base: Offset, delta: i64| match base {
+                        Offset::Known(offset) => Offset::Known(offset.wrapping_add(delta)),
+                        other => other,
+                    };
+                    let result = match (op.opcode, op.inputs.as_slice()) {
+                        (Opcode::Copy, [input]) => value(input),
+                        (Opcode::IntAdd, [a, b]) => match (constant(a), constant(b)) {
+                            (None, Some(delta)) => shifted(value(a), delta),
+                            (Some(delta), None) => shifted(value(b), delta),
+                            _ => Offset::Varies,
+                        },
+                        (Opcode::IntSub, [a, b]) => match constant(b) {
+                            Some(delta) if constant(a).is_none() => {
+                                shifted(value(a), delta.wrapping_neg())
+                            }
+                            _ => Offset::Varies,
+                        },
+                        (Opcode::IntAnd, [a, b]) => match (value(a), constant(b)) {
+                            (Offset::Known(_), Some(mask)) if (-4096..-1).contains(&mask) => {
+                                Offset::Known(realigned_base(op.address))
+                            }
+                            (Offset::Unknown, Some(_)) => Offset::Unknown,
+                            _ => Offset::Varies,
+                        },
+                        _ => Offset::Varies,
+                    };
+                    let slot = &mut state[output.0 as usize];
+                    if *slot != result {
+                        *slot = result;
+                        changed = true;
+                    }
+                }
+            }
+            if !changed {
+                break;
+            }
+        }
+        state
+            .into_iter()
+            .map(|offset| match offset {
+                Offset::Known(offset) => Some(offset),
+                _ => None,
+            })
+            .collect()
+    }
+}
+
+/// Returns the offset that [`Ssa::stack_offsets`] gives the stack pointer
+/// after the instruction at `address` aligns it. The offsets are far from
+/// the offsets of slots relative to the entry stack pointer, so that the
+/// two kinds of slots never share cells.
+pub fn realigned_base(address: u64) -> i64 {
+    0x4000_0000_0000_0000 + (((address & 0xffff_ffff) as i64) << 24)
+}
+
+/// What the first pass of SSA construction learns about the stack.
+#[derive(Default)]
+struct StackLayout {
+    /// The slot that each load or store accesses, by the address of its
+    /// instruction and its index in the instruction: the offset from the
+    /// entry stack pointer and the size.
+    slots: HashMap<(u64, usize), (i64, u32)>,
+    /// The offset of the stack pointer at each call, by the address of
+    /// the call instruction.
+    calls: HashMap<u64, i64>,
+    /// Offsets whose addresses escape, sorted.
+    escaped: Vec<i64>,
+}
+
+impl StackLayout {
+    /// Works out the layout from SSA form without stack slots.
+    fn new(
+        ssa: &Ssa,
+        accesses: &[((u64, usize), Operand, u32)],
+        calls: &[(u64, ValueId)],
+    ) -> StackLayout {
+        let offsets = ssa.stack_offsets();
+        let offset_of = |operand: &Operand| match operand {
+            Operand::Value { id } => offsets[id.0 as usize],
+            Operand::Constant { .. } => None,
+        };
+        let mut layout = StackLayout::default();
+        for (key, address, size) in accesses {
+            if let Some(offset) = offset_of(address) {
+                layout.slots.insert(*key, (offset, *size));
+            }
+        }
+        for (address, id) in calls {
+            if let Some(offset) = offsets[id.0 as usize] {
+                layout.calls.insert(*address, offset);
+            }
+        }
+        // An address escapes when the function stores it or keeps it in a
+        // register other than the stack pointer.
+        let mut escaped = BTreeSet::new();
+        for block in &ssa.blocks {
+            for op in &block.ops {
+                if op.opcode == Opcode::Store
+                    && let Some(offset) = op.inputs.get(2).and_then(offset_of)
+                {
+                    escaped.insert(offset);
+                }
+            }
+        }
+        for (index, value) in ssa.values.iter().enumerate() {
+            if let Some(offset) = offsets[index]
+                && Some(value.cell) != ssa.stack_pointer
+                && value.cell.space != STACK_SPACE
+                && ssa
+                    .stack_pointer
+                    .is_some_and(|sp| sp.space == value.cell.space)
+            {
+                escaped.insert(offset);
+            }
+        }
+        layout.escaped = escaped.into_iter().collect();
+        layout
+    }
+
+    /// Returns true if a call may change a stack slot.
+    fn escapes(&self, cell: &Cell) -> bool {
+        let Some(start) = cell.stack_offset() else {
+            return false;
+        };
+        let end = start.saturating_add(i64::from(cell.size));
+        let first = self.escaped.partition_point(|&offset| offset < start);
+        self.escaped.get(first).is_some_and(|&offset| offset < end)
+    }
 }
 
 /// Divides the register space and the temporaries into storage cells.
@@ -209,10 +504,10 @@ struct Cells {
 }
 
 impl Cells {
-    /// Builds cells from the registers and from the temporaries and
-    /// registers that the instructions use. Overlapping ranges merge into
-    /// one cell.
-    fn new(language: &LanguageInfo, instructions: &[&Instruction]) -> Cells {
+    /// Builds cells from the registers, from the temporaries and registers
+    /// that the instructions use, and from the stack slots. Overlapping
+    /// ranges merge into one cell.
+    fn new(language: &LanguageInfo, instructions: &[&Instruction], slots: &[Varnode]) -> Cells {
         let mut ranges: HashMap<SpaceId, Vec<(u64, u64)>> = HashMap::new();
         let mut add = |varnode: &Varnode| {
             if Self::is_ssa_space(language, varnode.space) && varnode.size > 0 {
@@ -230,6 +525,7 @@ impl Cells {
                 op.output.iter().chain(&op.inputs).for_each(&mut add);
             }
         }
+        slots.iter().for_each(&mut add);
         let mut cells = HashMap::new();
         for (space, mut list) in ranges {
             list.sort_unstable();
@@ -253,10 +549,11 @@ impl Cells {
     }
 
     fn is_ssa_space(language: &LanguageInfo, space: SpaceId) -> bool {
-        language.space(space).is_some_and(|info| {
-            info.kind == SpaceKind::Internal
-                || (info.kind == SpaceKind::Processor && info.name == "register")
-        })
+        space == STACK_SPACE
+            || language.space(space).is_some_and(|info| {
+                info.kind == SpaceKind::Internal
+                    || (info.kind == SpaceKind::Processor && info.name == "register")
+            })
     }
 
     /// Returns the cell that contains a varnode in an SSA space.
@@ -279,27 +576,60 @@ pub fn build_ssa(
     calls: &CallModel,
 ) -> Ssa {
     let all: Vec<&Instruction> = blocks.iter().flatten().copied().collect();
-    let cells = Cells::new(language, &all);
+    let empty = StackLayout::default();
+    let first = build_pass(language, blocks, graph, calls, &all, &empty);
+    let layout = StackLayout::new(&first.ssa, &first.accesses, &first.call_stacks);
+    if layout.slots.is_empty() && layout.calls.is_empty() {
+        return first.ssa;
+    }
+    build_pass(language, blocks, graph, calls, &all, &layout).ssa
+}
+
+/// Runs one pass of SSA construction with a stack layout, which is empty
+/// in the first pass.
+fn build_pass<'a>(
+    language: &'a LanguageInfo,
+    blocks: &[Vec<&Instruction>],
+    graph: &Graph,
+    calls: &'a CallModel,
+    all: &[&Instruction],
+    layout: &'a StackLayout,
+) -> Builder<'a> {
+    let slots: Vec<Varnode> = layout
+        .slots
+        .values()
+        .map(|&(offset, size)| Varnode::new(STACK_SPACE, stack_space_offset(offset), size))
+        .collect();
+    let cells = Cells::new(language, all, &slots);
+    let stack_pointer = calls.stack_pointer.and_then(|sp| cells.cell(&sp));
     let mut builder = Builder {
         language,
-        cells: &cells,
+        cells,
         calls,
+        layout,
         ssa: Ssa {
             blocks: vec![SsaBlock::default(); blocks.len()],
             values: Vec::new(),
+            calls: Vec::new(),
+            returns: Vec::new(),
+            stack_pointer,
         },
         stacks: HashMap::new(),
         log: Vec::new(),
         entry_values: BTreeMap::new(),
+        accesses: Vec::new(),
+        call_stacks: Vec::new(),
     };
     builder.run(blocks, graph);
-    builder.ssa
+    builder
 }
 
 struct Builder<'a> {
     language: &'a LanguageInfo,
-    cells: &'a Cells,
+    cells: Cells,
     calls: &'a CallModel,
+    /// The stack slots of loads and stores, from the first pass.
+    layout: &'a StackLayout,
     ssa: Ssa,
     /// The current value of each cell during renaming.
     stacks: HashMap<Cell, Vec<ValueId>>,
@@ -308,6 +638,11 @@ struct Builder<'a> {
     log: Vec<Cell>,
     /// The value of each cell at the start of the function.
     entry_values: BTreeMap<Cell, ValueId>,
+    /// The address operand and size of each load and store, by the address
+    /// of its instruction and its index there, for the stack layout.
+    accesses: Vec<((u64, usize), Operand, u32)>,
+    /// The value of the stack pointer at each call.
+    call_stacks: Vec<(u64, ValueId)>,
 }
 
 impl Builder<'_> {
@@ -342,13 +677,12 @@ impl Builder<'_> {
         // where definitions meet. Others are local to a block.
         let mut defined_in: HashMap<Cell, BTreeSet<usize>> = HashMap::new();
         let mut live_across = BTreeSet::new();
-        let read_cells: BTreeSet<Cell> = blocks
-            .iter()
-            .flatten()
-            .flat_map(|instruction| &instruction.ops)
-            .flat_map(|op| &op.inputs)
-            .filter_map(|varnode| self.cells.cell(varnode))
-            .collect();
+        let mut read_cells: BTreeSet<Cell> = BTreeSet::new();
+        for instruction in blocks.iter().flatten() {
+            for (position, op) in instruction.ops.iter().enumerate() {
+                read_cells.extend(self.op_cells(instruction.address, position, op).0);
+            }
+        }
         let clobbered: Vec<Cell> = read_cells
             .iter()
             .copied()
@@ -357,19 +691,14 @@ impl Builder<'_> {
         for (index, block) in blocks.iter().enumerate() {
             let mut written = BTreeSet::new();
             for instruction in block {
-                for op in &instruction.ops {
-                    for input in &op.inputs {
-                        if let Some(cell) = self.cells.cell(input)
-                            && !written.contains(&cell)
-                        {
+                for (position, op) in instruction.ops.iter().enumerate() {
+                    let (reads, write) = self.op_cells(instruction.address, position, op);
+                    for cell in reads {
+                        if !written.contains(&cell) {
                             live_across.insert(cell);
                         }
                     }
-                    if let Some(cell) = op
-                        .output
-                        .as_ref()
-                        .and_then(|output| self.cells.cell(output))
-                    {
+                    if let Some(cell) = write {
                         written.insert(cell);
                         defined_in.entry(cell).or_default().insert(index);
                     }
@@ -507,6 +836,9 @@ impl Builder<'_> {
 
     /// Returns true if calls preserve the cell.
     fn unaffected(&self, cell: &Cell) -> bool {
+        if cell.space == STACK_SPACE {
+            return !self.layout.escapes(cell);
+        }
         if self
             .language
             .space(cell.space)
@@ -633,11 +965,180 @@ impl Builder<'_> {
             .map_or(8, |space| space.address_size)
     }
 
+    /// Returns the stack slot that a load or store accesses, if the first
+    /// pass found one.
+    fn slot(&self, address: u64, position: usize) -> Option<Varnode> {
+        let &(offset, size) = self.layout.slots.get(&(address, position))?;
+        Some(Varnode::new(STACK_SPACE, stack_space_offset(offset), size))
+    }
+
+    /// Returns the cells that an operation reads and the cell it writes,
+    /// with loads and stores of stack slots as reads and writes of the
+    /// slots.
+    fn op_cells(
+        &self,
+        address: u64,
+        position: usize,
+        op: &crate::PcodeOp,
+    ) -> (Vec<Cell>, Option<Cell>) {
+        if let Some(slot) = self.slot(address, position) {
+            let slot = self.cells.cell(&slot);
+            return match op.opcode {
+                Opcode::Load => (
+                    slot.into_iter().collect(),
+                    op.output
+                        .as_ref()
+                        .and_then(|output| self.cells.cell(output)),
+                ),
+                _ => (
+                    op.inputs
+                        .get(2)
+                        .and_then(|input| self.cells.cell(input))
+                        .into_iter()
+                        .collect(),
+                    slot,
+                ),
+            };
+        }
+        let mut reads: Vec<Cell> = op
+            .inputs
+            .iter()
+            .filter_map(|input| self.cells.cell(input))
+            .collect();
+        // Returns read the return register, and calls read the argument
+        // registers, without naming them.
+        let implicit: &[Varnode] = match op.opcode {
+            Opcode::Return => self.calls.return_register.as_slice(),
+            Opcode::Call | Opcode::CallInd => &self.calls.argument_registers,
+            _ => &[],
+        };
+        reads.extend(
+            implicit
+                .iter()
+                .filter_map(|register| self.cells.cell(register)),
+        );
+        (
+            reads,
+            op.output
+                .as_ref()
+                .and_then(|output| self.cells.cell(output)),
+        )
+    }
+
+    /// Returns the current value of a cell without creating an entry
+    /// value for it.
+    fn existing(&self, cell: Cell) -> Option<ValueId> {
+        self.stacks
+            .get(&cell)
+            .and_then(|stack| stack.last())
+            .or_else(|| self.entry_values.get(&cell))
+            .copied()
+    }
+
+    /// Records the values that a call may use as arguments.
+    fn record_call(&mut self, block: usize, address: u64) -> CallRecord {
+        let registers = self
+            .calls
+            .argument_registers
+            .iter()
+            .filter_map(|register| {
+                let cell = self.cells.cell(register)?;
+                Some((*register, self.existing(cell)?))
+            })
+            .collect();
+        let stack = self.layout.calls.get(&address).copied();
+        let mut stack_slots = Vec::new();
+        if let Some(stack) = stack
+            && let Some(cells) = self.cells.cells.get(&STACK_SPACE)
+        {
+            let start = stack_space_offset(stack);
+            let first = cells.partition_point(|cell| cell.offset < start);
+            for cell in &cells[first..] {
+                let relative = cell.offset.wrapping_sub(start);
+                if relative >= ARGUMENT_WINDOW {
+                    break;
+                }
+                if let Some(id) = self.existing(*cell) {
+                    stack_slots.push((relative, cell.size, id));
+                }
+            }
+        }
+        CallRecord {
+            address,
+            block,
+            index: self.ssa.blocks[block].ops.len(),
+            stack,
+            registers,
+            stack_slots,
+            result: None,
+            tail: false,
+        }
+    }
+
     /// Renames the operations of one block.
     fn rename_block(&mut self, block: usize, instructions: &[&Instruction], clobbered: &[Cell]) {
         for instruction in instructions {
             let address = instruction.address;
-            for op in &instruction.ops {
+            // A conditional branch before the end of an instruction, as in
+            // CMOV or REP MOVSB, makes the writes after it conditional. The
+            // values before them, by cell, merge with the values after.
+            let mut conditional: Vec<(Cell, ValueId)> = Vec::new();
+            for (position, op) in instruction.ops.iter().enumerate() {
+                if op.opcode == Opcode::CBranch
+                    && position + 1 < instruction.ops.len()
+                    && conditional.is_empty()
+                {
+                    let mut later = BTreeSet::new();
+                    for (index, after) in instruction.ops.iter().enumerate().skip(position + 1) {
+                        if let (_, Some(cell)) = self.op_cells(address, index, after) {
+                            later.insert(cell);
+                        }
+                    }
+                    conditional = later
+                        .into_iter()
+                        .map(|cell| (cell, self.current(cell)))
+                        .collect();
+                }
+                if let Some(slot) = self.slot(address, position) {
+                    if op.opcode == Opcode::Load {
+                        let value = self.read(block, address, &slot);
+                        self.write(
+                            block,
+                            address,
+                            Opcode::Copy,
+                            op.output.as_ref(),
+                            vec![value],
+                        );
+                    } else if let Some(input) = op.inputs.get(2) {
+                        let value = self.read(block, address, input);
+                        self.write(block, address, Opcode::Copy, Some(&slot), vec![value]);
+                    }
+                    continue;
+                }
+                let mut record = None;
+                let tail = matches!(
+                    op.opcode,
+                    Opcode::Branch | Opcode::CBranch | Opcode::BranchInd
+                ) && self.calls.tail_calls.contains(&address);
+                if matches!(op.opcode, Opcode::Call | Opcode::CallInd) || tail {
+                    if let Some(sp) = self.calls.stack_pointer.and_then(|sp| self.cells.cell(&sp)) {
+                        let current = self.current(sp);
+                        self.call_stacks.push((address, current));
+                    }
+                    record = Some(self.record_call(block, address));
+                }
+                if op.opcode == Opcode::Return {
+                    let value = self
+                        .calls
+                        .return_register
+                        .and_then(|register| self.cells.cell(&register))
+                        .and_then(|cell| self.existing(cell));
+                    self.ssa.returns.push(ReturnRecord {
+                        address,
+                        block,
+                        value,
+                    });
+                }
                 let inputs: Vec<Operand> = op
                     .inputs
                     .iter()
@@ -657,9 +1158,43 @@ impl Builder<'_> {
                         }
                     })
                     .collect();
+                if matches!(op.opcode, Opcode::Load | Opcode::Store) && inputs.len() >= 2 {
+                    let size = match op.opcode {
+                        Opcode::Load => op.output.map_or(0, |output| output.size),
+                        _ => op.inputs.get(2).map_or(0, |value| value.size),
+                    };
+                    self.accesses.push(((address, position), inputs[1], size));
+                }
+                if let Some(record) = &mut record {
+                    record.index = self.ssa.blocks[block].ops.len();
+                }
                 self.write(block, address, op.opcode, op.output.as_ref(), inputs);
                 if matches!(op.opcode, Opcode::Call | Opcode::CallInd) {
                     self.call_effects(block, address, clobbered);
+                }
+                if let Some(mut record) = record {
+                    if tail {
+                        record.tail = true;
+                    } else {
+                        record.result = self
+                            .calls
+                            .return_register
+                            .and_then(|register| self.cells.cell(&register))
+                            .and_then(|cell| self.existing(cell));
+                    }
+                    self.ssa.calls.push(record);
+                }
+            }
+            for (cell, before) in conditional {
+                let after = self.current(cell);
+                if after != before {
+                    self.define(
+                        block,
+                        cell,
+                        address,
+                        Opcode::MultiEqual,
+                        vec![Operand::Value { id: before }, Operand::Value { id: after }],
+                    );
                 }
             }
         }

@@ -288,3 +288,133 @@ fn calls_remove_the_arguments_that_prototypes_say() {
     });
     assert!(adds_twenty);
 }
+
+/// Recovers raw 32-bit code at 0x1000 with a function at 0x1100 that only
+/// returns, and builds SSA form for the function at 0x1000.
+fn ssa_with_callee(code: &[u8]) -> (Ssa, Sleigh) {
+    let mut code = code.to_vec();
+    code.resize(0x100, 0xcc);
+    code.push(0xc3);
+    let (_, _, ssa, _, sleigh) = ssa_of(Arch::X86, &code);
+    (ssa, sleigh)
+}
+
+/// Follows copies back from a value to the value they copy.
+fn copied_from(ssa: &Ssa, mut id: ValueId) -> ValueId {
+    while let Some(op) = ssa.definition(id) {
+        match (op.opcode, op.inputs.as_slice()) {
+            (Opcode::Copy, [Operand::Value { id: input }]) => id = *input,
+            _ => break,
+        }
+    }
+    id
+}
+
+/// Returns the value that an instruction writes to a register.
+fn written(ssa: &Ssa, sleigh: &Sleigh, address: u64, register: &str) -> ValueId {
+    ssa.blocks
+        .iter()
+        .flat_map(|block| &block.ops)
+        .filter(|op| op.address == address)
+        .filter_map(|op| op.output)
+        .find(|id| is_cell_of(sleigh, ssa, *id, register))
+        .unwrap_or_else(|| panic!("no write to {register} at {address:#x}"))
+}
+
+#[test]
+fn values_pass_through_stack_slots() {
+    // push ebp; mov ebp, esp; sub esp, 8; mov eax, [ebp+8];
+    // mov [ebp-4], eax; mov ecx, [ebp-4]; mov eax, ecx; leave; ret
+    let code = [
+        0x55, 0x89, 0xe5, 0x83, 0xec, 0x08, 0x8b, 0x45, 0x08, 0x89, 0x45, 0xfc, 0x8b, 0x4d, 0xfc,
+        0x89, 0xc8, 0xc9, 0xc3,
+    ];
+    let (_, _, ssa, _, sleigh) = ssa_of(Arch::X86, &code);
+    let offsets = ssa.stack_offsets();
+    // The frame pointer is four bytes below the entry stack pointer.
+    let ebp = written(&ssa, &sleigh, 0x1001, "EBP");
+    assert_eq!(offsets[ebp.0 as usize], Some(-4));
+    // The value returned in EAX is the first argument, which went through
+    // a local variable at [ebp-4].
+    assert_eq!(ssa.returns.len(), 1);
+    let returned = copied_from(&ssa, ssa.returns[0].value.unwrap());
+    let value = ssa.value(returned);
+    assert_eq!(value.definition, Definition::Entry);
+    assert_eq!(value.cell.stack_offset(), Some(4));
+    // leave restores the caller's frame pointer from the stack.
+    let restored = copied_from(&ssa, written(&ssa, &sleigh, 0x1011, "EBP"));
+    assert_eq!(ssa.value(restored).definition, Definition::Entry);
+    assert!(is_cell_of(&sleigh, &ssa, restored, "EBP"));
+    check_invariants(&ssa, |_| 0);
+}
+
+#[test]
+fn calls_record_their_arguments_on_the_stack() {
+    // push 0x40; push eax; call 0x1100; ret
+    let (ssa, sleigh) = ssa_with_callee(&[0x6a, 0x40, 0x50, 0xe8, 0xf8, 0x00, 0x00, 0x00, 0xc3]);
+    assert_eq!(ssa.calls.len(), 1);
+    let call = &ssa.calls[0];
+    assert_eq!(call.address, 0x1003);
+    // Two pushes and the return address.
+    assert_eq!(call.stack, Some(-12));
+    assert_eq!(ssa.blocks[call.block].ops[call.index].opcode, Opcode::Call);
+    let slot = |offset: u64| {
+        call.stack_slots
+            .iter()
+            .find(|(relative, _, _)| *relative == offset)
+            .map(|&(_, size, id)| (size, copied_from(&ssa, id)))
+            .unwrap_or_else(|| panic!("no slot at {offset}: {:?}", call.stack_slots))
+    };
+    let (size, first) = slot(4);
+    assert_eq!(size, 4);
+    assert!(is_cell_of(&sleigh, &ssa, first, "EAX"));
+    assert_eq!(ssa.value(first).definition, Definition::Entry);
+    let (_, second) = slot(8);
+    let constant = ssa.definition(second).map(|op| op.inputs.clone());
+    assert_eq!(
+        constant,
+        Some(vec![Operand::Constant {
+            value: 0x40,
+            size: 4
+        }])
+    );
+    // EAX holds the result after the call.
+    let result = call.result.unwrap();
+    assert!(is_cell_of(&sleigh, &ssa, result, "EAX"));
+    assert_eq!(ssa.definition(result).unwrap().opcode, Opcode::Indirect);
+}
+
+#[test]
+fn calls_change_only_slots_whose_address_escapes() {
+    // push ebp; mov ebp, esp; sub esp, 0x10; mov dword [ebp-8], 1;
+    // mov dword [ebp-4], 2; lea eax, [ebp-8]; push eax; call 0x1100;
+    // mov ecx, [ebp-8]; mov edx, [ebp-4]; leave; ret
+    let (ssa, sleigh) = ssa_with_callee(&[
+        0x55, 0x89, 0xe5, 0x83, 0xec, 0x10, 0xc7, 0x45, 0xf8, 0x01, 0x00, 0x00, 0x00, 0xc7, 0x45,
+        0xfc, 0x02, 0x00, 0x00, 0x00, 0x8d, 0x45, 0xf8, 0x50, 0xe8, 0xe3, 0x00, 0x00, 0x00, 0x8b,
+        0x4d, 0xf8, 0x8b, 0x55, 0xfc, 0xc9, 0xc3,
+    ]);
+    // The callee may have written through the pointer it received.
+    let ecx = copied_from(&ssa, written(&ssa, &sleigh, 0x101d, "ECX"));
+    let changed = ssa.definition(ecx).unwrap();
+    assert_eq!(
+        (changed.opcode, changed.address),
+        (Opcode::Indirect, 0x1018)
+    );
+    assert_eq!(ssa.value(ecx).cell.stack_offset(), Some(-12));
+    // The other local keeps its value.
+    let edx = copied_from(&ssa, written(&ssa, &sleigh, 0x1020, "EDX"));
+    assert_eq!(
+        ssa.definition(edx).map(|op| op.inputs.clone()),
+        Some(vec![Operand::Constant { value: 2, size: 4 }])
+    );
+    // The argument is the address of the first local.
+    let offsets = ssa.stack_offsets();
+    let (_, _, argument) = ssa.calls[0]
+        .stack_slots
+        .iter()
+        .find(|(relative, _, _)| *relative == 4)
+        .copied()
+        .unwrap();
+    assert_eq!(offsets[argument.0 as usize], Some(-12));
+}
