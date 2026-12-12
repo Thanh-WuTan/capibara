@@ -137,6 +137,9 @@ pub struct Pack {
     pub manifest: Manifest,
     /// The rule files, by path relative to the pack, sorted.
     pub files: Vec<(String, String)>,
+    /// The signature files of library functions, by path relative to the
+    /// pack, sorted.
+    pub signatures: Vec<(String, String)>,
 }
 
 impl Pack {
@@ -171,13 +174,30 @@ fn read(path: &Path) -> Result<String, PackError> {
 pub fn load_pack(root: &Path) -> Result<Pack, PackError> {
     let manifest_path = root.join("pack.toml");
     let manifest = parse_manifest(&read(&manifest_path)?, &manifest_path)?;
+    let files = read_tree(root, "rules", "rule")?;
+    let signatures = read_tree(root, "signatures", "sig")?;
+    Ok(Pack {
+        root: root.to_path_buf(),
+        manifest,
+        files,
+        signatures,
+    })
+}
+
+/// Reads the files with an extension under a directory of a pack, by path
+/// relative to the pack, sorted. A missing directory has no files.
+fn read_tree(
+    root: &Path,
+    directory: &str,
+    extension: &str,
+) -> Result<Vec<(String, String)>, PackError> {
+    let top = root.join(directory);
     let mut files = Vec::new();
-    let rules = root.join("rules");
-    let mut stack = vec![rules.clone()];
+    let mut stack = vec![top.clone()];
     while let Some(directory) = stack.pop() {
         let entries = match std::fs::read_dir(&directory) {
             Ok(entries) => entries,
-            Err(source) if source.kind() == std::io::ErrorKind::NotFound && directory == rules => {
+            Err(source) if source.kind() == std::io::ErrorKind::NotFound && directory == top => {
                 break;
             }
             Err(source) => {
@@ -195,10 +215,7 @@ pub fn load_pack(root: &Path) -> Result<Pack, PackError> {
             let path = entry.path();
             if path.is_dir() {
                 stack.push(path);
-            } else if path
-                .extension()
-                .is_some_and(|extension| extension == "rule")
-            {
+            } else if path.extension().is_some_and(|found| found == extension) {
                 let relative = path
                     .strip_prefix(root)
                     .unwrap_or(&path)
@@ -209,11 +226,7 @@ pub fn load_pack(root: &Path) -> Result<Pack, PackError> {
         }
     }
     files.sort();
-    Ok(Pack {
-        root: root.to_path_buf(),
-        manifest,
-        files,
-    })
+    Ok(files)
 }
 
 /// A test of a pack: a snapshot and the rules that must and must not

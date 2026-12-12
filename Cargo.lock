@@ -96,6 +96,7 @@ dependencies = [
  "capibara-rules",
  "capibara-sleigh",
  "clap",
+ "regex",
  "serde",
  "serde_json",
 ]

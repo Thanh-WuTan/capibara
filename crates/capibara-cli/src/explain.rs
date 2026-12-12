@@ -9,7 +9,7 @@ use capibara_facts::{Facts, Term};
 use capibara_rules::{Explained, Store, explain_tree, run};
 
 use crate::ExplainArgs;
-use crate::analyze::{analyze_file, compile_packs, gather_packs};
+use crate::analyze::{analyze_file, compile_packs, gather_packs, pack_signatures};
 
 /// The arguments of data flow predicates that are values, by predicate.
 const VALUE_COLUMNS: &[(&str, &[usize])] = &[
@@ -56,7 +56,8 @@ pub(crate) fn explain_command(args: &ExplainArgs) -> Result<()> {
     };
     let rule = &compiled.rules[index];
     let narrowed = compiled.for_explaining(&[index]);
-    let analyzed = analyze_file(&args.file, args.raw, args.base)?;
+    let signatures = pack_signatures(&packs)?;
+    let analyzed = analyze_file(&args.file, args.raw, args.base, &signatures)?;
     let result = run(&narrowed, &analyzed.facts, args.budget)?;
     let matches: Vec<_> = result
         .matches
