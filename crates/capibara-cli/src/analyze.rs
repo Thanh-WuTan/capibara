@@ -6,7 +6,9 @@ use std::path::Path;
 
 use anyhow::{Context, Result, bail};
 use capibara_disasm::{Options, Program, recover};
-use capibara_facts::{Facts, Metadata, extract, schema, write_snapshot};
+use capibara_facts::{
+    Facts, Metadata, Signatures, extract_with_signatures, parse_signatures, schema, write_snapshot,
+};
 use capibara_ir::Lifter;
 use capibara_loader::{Arch, Format, Image};
 use capibara_metrics::classical;
@@ -17,7 +19,7 @@ use capibara_report::{
 use capibara_rules::{Compiled, Pack, Scope, Severity, Store, compile, explain, load_pack, run};
 use capibara_sleigh::{Language, Sleigh};
 
-use crate::{AnalyzeArgs, ExtractArgs, RawArch};
+use crate::{AnalyzeArgs, ExtractArgs, RawArch, SignaturesArgs};
 
 /// A file after loading, code recovery, and fact extraction.
 pub(crate) struct Analyzed {
@@ -26,8 +28,26 @@ pub(crate) struct Analyzed {
     pub(crate) facts: Facts,
 }
 
-/// Loads a file, recovers its code, and extracts its facts.
-pub(crate) fn analyze_file(path: &Path, raw: Option<RawArch>, base: u64) -> Result<Analyzed> {
+/// Returns the signatures of library functions that packs ship.
+pub(crate) fn pack_signatures(packs: &[Pack]) -> Result<Signatures> {
+    let mut signatures = Signatures::new();
+    for pack in packs {
+        for (file, text) in &pack.signatures {
+            let path = pack.root.join(file);
+            signatures.extend(parse_signatures(text, &path.display().to_string())?);
+        }
+    }
+    Ok(signatures)
+}
+
+/// Loads a file, recovers its code, and extracts its facts, identifying
+/// library functions with `signatures`.
+pub(crate) fn analyze_file(
+    path: &Path,
+    raw: Option<RawArch>,
+    base: u64,
+    signatures: &Signatures,
+) -> Result<Analyzed> {
     let data = std::fs::read(path).with_context(|| format!("can't read {}", path.display()))?;
     let image = match raw {
         Some(RawArch::X86) => capibara_loader::load_raw(&data, Arch::X86, base),
@@ -39,7 +59,7 @@ pub(crate) fn analyze_file(path: &Path, raw: Option<RawArch>, base: u64) -> Resu
         .with_context(|| format!("no embedded language for {}", image.arch))?;
     let mut sleigh = Sleigh::new(language)?;
     let program = recover(&image, &mut sleigh, &Options::default());
-    let facts = extract(&data, &image, &program, sleigh.language());
+    let facts = extract_with_signatures(&data, &image, &program, sleigh.language(), signatures);
     Ok(Analyzed {
         image,
         program,
@@ -63,7 +83,12 @@ fn snapshot_metadata(image: &Image) -> Metadata {
 }
 
 pub(crate) fn extract_command(args: &ExtractArgs) -> Result<()> {
-    let analyzed = analyze_file(&args.file, args.raw, args.base)?;
+    let mut packs = Vec::new();
+    for directory in &args.pack {
+        packs.push(load_pack(directory)?);
+    }
+    let signatures = pack_signatures(&packs)?;
+    let analyzed = analyze_file(&args.file, args.raw, args.base, &signatures)?;
     let metadata = snapshot_metadata(&analyzed.image);
     let mut out: Box<dyn Write> = match &args.output {
         Some(path) => Box::new(std::io::BufWriter::new(
@@ -74,6 +99,44 @@ pub(crate) fn extract_command(args: &ExtractArgs) -> Result<()> {
     };
     write_snapshot(&analyzed.facts, &metadata, &mut out)?;
     out.flush()?;
+    Ok(())
+}
+
+pub(crate) fn signatures_command(args: &SignaturesArgs) -> Result<()> {
+    let data =
+        std::fs::read(&args.file).with_context(|| format!("can't read {}", args.file.display()))?;
+    let image = capibara_loader::load(&data)
+        .with_context(|| format!("can't load {}", args.file.display()))?;
+    let language = Language::by_id(image.arch.sleigh_language())
+        .with_context(|| format!("no embedded language for {}", image.arch))?;
+    let mut sleigh = Sleigh::new(language)?;
+    let program = recover(&image, &mut sleigh, &Options::default());
+    let only = args
+        .only
+        .as_deref()
+        .map(regex::Regex::new)
+        .transpose()
+        .context("invalid --only pattern")?;
+    let mut signatures =
+        capibara_facts::make_signatures(&image, &program, &args.library, args.min_size);
+    if let Some(only) = &only {
+        signatures.retain(|signature| only.is_match(&signature.name));
+    }
+    if signatures.is_empty() {
+        bail!(
+            "{} has no named functions of at least {} bytes",
+            args.file.display(),
+            args.min_size
+        );
+    }
+    let text = capibara_facts::write_signatures(&signatures);
+    match &args.output {
+        Some(path) => {
+            std::fs::write(path, text).with_context(|| format!("can't write {}", path.display()))?
+        }
+        None => std::io::stdout().lock().write_all(text.as_bytes())?,
+    }
+    eprintln!("{} signatures", signatures.len());
     Ok(())
 }
 
@@ -142,7 +205,8 @@ pub(crate) fn analyze_command(args: &AnalyzeArgs) -> Result<()> {
     let store = Store::open(args.home.clone().unwrap_or_else(Store::default_root));
     let packs = gather_packs(&store, &args.pack, !args.no_installed)?;
     let compiled = compile_packs(&packs)?;
-    let analyzed = analyze_file(&args.file, args.raw, args.base)?;
+    let signatures = pack_signatures(&packs)?;
+    let analyzed = analyze_file(&args.file, args.raw, args.base, &signatures)?;
     let report = build_report(&analyzed, &packs, &compiled, args.budget)?;
     let text = if args.json {
         report.to_json()
@@ -216,11 +280,23 @@ fn build_report(
             }
         }
     }
+    // Library functions, from the facts, by entry.
+    let mut libraries: BTreeMap<u64, (String, String)> = BTreeMap::new();
+    for terms in facts.relation("library_function") {
+        if let (Some(entry), Some(library), Some(name)) =
+            (terms[0].as_int(), terms[1].as_str(), terms[2].as_str())
+        {
+            libraries
+                .entry(entry)
+                .or_insert_with(|| (library.to_string(), name.to_string()));
+        }
+    }
     let name_of = |entry: u64| {
         program
             .functions
             .get(&entry)
             .and_then(|function| function.name.clone())
+            .or_else(|| libraries.get(&entry).map(|(_, name)| name.clone()))
     };
 
     let mut capabilities: BTreeMap<usize, Capability> = BTreeMap::new();
@@ -259,6 +335,8 @@ fn build_report(
             }),
             function: function.map(address),
             function_name: function.and_then(name_of),
+            library: function
+                .and_then(|entry| libraries.get(&entry).map(|(library, _)| library.clone())),
         });
     }
     let mut capabilities: Vec<Capability> = capabilities.into_values().collect();

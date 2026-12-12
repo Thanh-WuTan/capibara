@@ -11,6 +11,7 @@ use capibara_platform::{linux_syscall_name, ordinal_name};
 use iced_x86::{Decoder, DecoderOptions, Mnemonic, OpKind, Register};
 
 use crate::db::Facts;
+use crate::signatures::{Signatures, identify};
 
 /// Strings shorter than this aren't facts.
 const MIN_STRING: usize = 4;
@@ -30,6 +31,18 @@ const STACK_STRING_BYTES: usize = 8;
 /// loaded file, `program` its recovered code, and `language` the lifter's
 /// language, for the names of user operations.
 pub fn extract(data: &[u8], image: &Image, program: &Program, language: &LanguageInfo) -> Facts {
+    extract_with_signatures(data, image, program, language, &Signatures::new())
+}
+
+/// Extracts the facts of a file like [`extract`], and identifies library
+/// functions with `signatures` too.
+pub fn extract_with_signatures(
+    data: &[u8],
+    image: &Image,
+    program: &Program,
+    language: &LanguageInfo,
+    signatures: &Signatures,
+) -> Facts {
     let mut facts = Facts::new();
     file_facts(&mut facts, data, image);
     file_strings(&mut facts, data);
@@ -40,6 +53,16 @@ pub fn extract(data: &[u8], image: &Image, program: &Program, language: &Languag
     instruction_facts(&mut facts, image, program, language, &mut references);
     data_facts(&mut facts, image, program, &references);
     address_taken_facts(&mut facts, image, program, &references);
+    for found in identify(image, program, signatures) {
+        facts.add(
+            "library_function",
+            vec![
+                found.function.into(),
+                found.library.into(),
+                found.name.into(),
+            ],
+        );
+    }
     data_flow_facts(&mut facts, image, program, language);
     facts
 }
@@ -847,7 +870,10 @@ fn address_taken_facts(
             continue;
         }
         let start = section.address.next_multiple_of(size) - section.address;
-        for word in bytes[start as usize..].chunks_exact(size as usize) {
+        let Some(aligned) = bytes.get(start as usize..) else {
+            continue;
+        };
+        for word in aligned.chunks_exact(size as usize) {
             let value = match size {
                 4 => u64::from(u32::from_le_bytes(word.try_into().expect("four bytes"))),
                 _ => u64::from_le_bytes(word.try_into().expect("eight bytes")),

@@ -1851,6 +1851,8 @@ insn_prefix(0x40101a, "rep").
 insn_prefix(0x40102c, "rep").
 insn_prefix(0x401494, "lock").
 insn_prefix(0x40149f, "lock").
+library_function(0x401010, "libc", "memcpy").
+library_function(0x401020, "libc", "memset").
 loop(0x4010f0, 0x4010e0).
 loop(0x401220, 0x401200).
 loop(0x401280, 0x401240).

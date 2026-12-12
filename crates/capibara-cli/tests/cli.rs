@@ -168,7 +168,7 @@ fn analyze_writes_a_json_report() {
         String::from_utf8_lossy(&output.stderr)
     );
     let report: serde_json::Value = serde_json::from_str(&stdout(&output)).unwrap();
-    assert_eq!(report["schema_version"], "0.1.0");
+    assert_eq!(report["schema_version"], "0.2.0");
     assert_eq!(report["sample"]["format"], "pe");
     assert_eq!(report["analysis"]["packs"][0]["name"], "starter");
     let rules: Vec<&str> = report["capabilities"]
@@ -463,4 +463,53 @@ fn explains_matches_with_their_data_flow() {
         error.contains("did you mean starter.host.memory.allocate_rwx?"),
         "{error}"
     );
+}
+
+#[test]
+fn signatures_identify_library_functions_in_stripped_files() {
+    let scratch = Scratch::new("signatures");
+    let pack = scratch.0.join("libs");
+    std::fs::create_dir_all(pack.join("signatures")).unwrap();
+    std::fs::create_dir_all(pack.join("rules")).unwrap();
+    std::fs::write(
+        pack.join("pack.toml"),
+        "[pack]\nname = \"libs\"\nversion = \"0.1.0\"\nschema = \"^0.2\"\n",
+    )
+    .unwrap();
+    std::fs::write(
+        pack.join("rules/parse.rule"),
+        "rule parse {\n  meta {\n    name = \"parse text\"\n    scope = function\n  }\n  match(F) :- library_function(F, \"unwind\", \"_Z5parsePKc\").\n}\n",
+    )
+    .unwrap();
+    let signatures = pack.join("signatures/unwind.sig");
+    let named = corpus("unwind-elf-x86_64");
+    let output = capibara(&[
+        "signatures",
+        named.to_str().unwrap(),
+        "--library",
+        "unwind",
+        "-o",
+        signatures.to_str().unwrap(),
+    ]);
+    assert!(output.status.success(), "{output:?}");
+    let text = std::fs::read_to_string(&signatures).unwrap();
+    assert!(text.contains("library unwind\n"), "{text}");
+    assert!(text.contains(" _Z5parsePKc\n"), "{text}");
+
+    let stripped = corpus("unwind-elf-x86_64-stripped");
+    let output = capibara(&[
+        "analyze",
+        stripped.to_str().unwrap(),
+        "--no-installed",
+        "--json",
+        "--pack",
+        pack.to_str().unwrap(),
+    ]);
+    assert!(output.status.success(), "{output:?}");
+    let report: serde_json::Value = serde_json::from_str(&stdout(&output)).unwrap();
+    let capabilities = report["capabilities"].as_array().unwrap();
+    assert_eq!(capabilities.len(), 1, "{report}");
+    let location = &capabilities[0]["locations"][0];
+    assert_eq!(location["library"], "unwind");
+    assert_eq!(location["function_name"], "_Z5parsePKc");
 }

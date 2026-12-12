@@ -12,7 +12,7 @@ use capibara_metrics::{FileMetrics, FunctionMetrics};
 use serde::{Deserialize, Serialize};
 
 /// The version of the report schema.
-pub const SCHEMA_VERSION: &str = "0.1.0";
+pub const SCHEMA_VERSION: &str = "0.2.0";
 
 /// Writes an address as the report does.
 pub fn address(value: u64) -> String {
@@ -99,8 +99,11 @@ pub struct Location {
     /// The entry of the function that holds the location, for block and
     /// instruction rules.
     pub function: Option<String>,
-    /// A name of that function, from a symbol or an export.
+    /// A name of that function, from a symbol, an export, or a signature.
     pub function_name: Option<String>,
+    /// The library, when the function is library code that Capibara
+    /// identified, such as zlib.
+    pub library: Option<String>,
 }
 
 /// A capability that a rule found.
@@ -273,15 +276,19 @@ impl Report {
                 .locations
                 .iter()
                 .take(3)
-                .map(
-                    |location| match (&location.function_name, &location.function) {
+                .map(|location| {
+                    let place = match (&location.function_name, &location.function) {
                         (Some(name), _) => format!("{} in {name}", location.address),
                         (None, Some(function)) if *function != location.address => {
                             format!("{} in {function}", location.address)
                         }
                         _ => location.address.clone(),
-                    },
-                )
+                    };
+                    match &location.library {
+                        Some(library) => format!("{place} of {library}"),
+                        None => place,
+                    }
+                })
                 .collect();
             let more = capability.locations.len().saturating_sub(3);
             let _ = writeln!(out, "  {}", capability.name);

@@ -23,7 +23,7 @@ fn report() -> Report {
             dotnet: None,
         },
         analysis: Analysis {
-            fact_schema: "0.1.0".into(),
+            fact_schema: "0.2.0".into(),
             functions: 3,
             instructions: 40,
             decoded: 41,
@@ -52,6 +52,7 @@ fn report() -> Report {
                     address: format!("{:#x}", 0x1000 + index * 0x10),
                     function: Some(format!("{:#x}", 0x1000 + index * 0x10)),
                     function_name: None,
+                    library: None,
                 })
                 .collect(),
             evidence: vec!["rule:core.host.process.create(0x1000)".into()],

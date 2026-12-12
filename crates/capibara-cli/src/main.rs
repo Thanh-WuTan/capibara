@@ -41,6 +41,13 @@ enum Command {
     /// share tests without sharing samples.
     Extract(ExtractArgs),
 
+    /// Make signatures of the library functions in a file with symbols.
+    ///
+    /// Writes a signature for each function that a symbol names, for rule
+    /// packs to ship under signatures/. Capibara then identifies the same
+    /// functions in other files that link the library, without symbols.
+    Signatures(SignaturesArgs),
+
     /// Install, update, list, check, and test rule packs.
     Pack(PackArgs),
 
@@ -186,6 +193,11 @@ struct ExtractArgs {
     #[arg(long, short)]
     output: Option<PathBuf>,
 
+    /// Identify library functions with the signatures of the pack in this
+    /// directory. Repeat for more packs.
+    #[arg(long, value_name = "DIRECTORY")]
+    pack: Vec<PathBuf>,
+
     /// Treat the file as raw code for this architecture.
     #[arg(long, value_enum)]
     raw: Option<RawArch>,
@@ -193,6 +205,31 @@ struct ExtractArgs {
     /// The address of the first byte of a raw file.
     #[arg(long, value_parser = parse_address, default_value = "0", requires = "raw")]
     base: u64,
+}
+
+/// Options for the signatures command.
+#[derive(clap::Args)]
+struct SignaturesArgs {
+    /// A PE or ELF file with symbols, such as a program linked with the
+    /// library and not stripped.
+    file: PathBuf,
+
+    /// The name of the library, such as zlib.
+    #[arg(long)]
+    library: String,
+
+    /// Write the signatures to this file instead of standard output.
+    #[arg(long, short)]
+    output: Option<PathBuf>,
+
+    /// The smallest function, in bytes, to make a signature for. Small
+    /// functions are too alike to tell apart.
+    #[arg(long, default_value_t = capibara_facts::DEFAULT_MIN_SIZE)]
+    min_size: u64,
+
+    /// Only functions whose names match this regular expression.
+    #[arg(long, value_name = "REGEX")]
+    only: Option<String>,
 }
 
 /// Options for the pack commands.
@@ -280,6 +317,7 @@ fn main() -> ExitCode {
         Command::Analyze(args) => analyze::analyze_command(&args),
         Command::Explain(args) => explain::explain_command(&args),
         Command::Extract(args) => analyze::extract_command(&args),
+        Command::Signatures(args) => analyze::signatures_command(&args),
         Command::Pack(args) => pack::run_command(&args),
         Command::Lift(args) => lift::run(&args),
     };

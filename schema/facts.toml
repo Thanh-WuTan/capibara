@@ -114,6 +114,11 @@ arguments = ["function: int"]
 description = "The program takes the address of a function: an instruction refers to it, a relocation stores it, or a pointer-sized word of data holds it. Indirect calls and callbacks can reach such functions."
 
 [[predicate]]
+name = "library_function"
+arguments = ["function: int", "library: string", "name: string"]
+description = "A function is code of a library, such as the C library or zlib, linked into the file. Capibara identifies library functions by signatures that rule packs ship, and in ELF files by symbols that name functions of the C library."
+
+[[predicate]]
 name = "thunk"
 arguments = ["function: int"]
 description = "A function that only jumps elsewhere, such as a PLT stub."
