@@ -29,7 +29,28 @@ pub const DEFAULT_BUDGET: u64 = 2_000_000_000;
 
 /// Runs compiled rules over facts, within a budget of join steps.
 pub fn run(compiled: &Compiled, facts: &Facts, budget: u64) -> Result<Run, EvalError> {
+    run_on_sources(compiled, facts, budget, None)
+}
+
+/// Runs compiled rules over the facts of some sources only, or of all
+/// sources if `sources` is None, within a budget of join steps.
+pub fn run_on_sources(
+    compiled: &Compiled,
+    facts: &Facts,
+    budget: u64,
+    sources: Option<&[&str]>,
+) -> Result<Run, EvalError> {
     let mut database = compiled.database.clone();
+    // Only the relations that some clause reads need facts, which matters
+    // for programs narrowed to a few rules.
+    let mut read = Vec::new();
+    for rule in &compiled.program.rules {
+        for literal in &rule.body {
+            literal.dependencies(&mut read);
+        }
+    }
+    let read: std::collections::HashSet<RelationId> =
+        read.into_iter().map(|(relation, _)| relation).collect();
     for predicate in facts.predicates() {
         let Some(relation) = compiled.inputs.get(predicate) else {
             continue;
@@ -38,9 +59,17 @@ pub fn run(compiled: &Compiled, facts: &Facts, budget: u64) -> Result<Run, EvalE
             .restricted_inputs
             .range((predicate.to_string(), Vec::new())..)
             .take_while(|((name, _), _)| name == predicate)
+            .filter(|(_, relation)| read.contains(relation))
             .map(|((_, sources), &relation)| (sources.as_slice(), relation))
             .collect();
+        let whole = read.contains(relation);
+        if !whole && restricted.is_empty() {
+            continue;
+        }
         for (terms, source) in facts.relation_with_sources(predicate) {
+            if sources.is_some_and(|sources| !sources.contains(&source)) {
+                continue;
+            }
             let values: Vec<Value> = terms
                 .iter()
                 .map(|term| match term {
@@ -48,7 +77,9 @@ pub fn run(compiled: &Compiled, facts: &Facts, budget: u64) -> Result<Run, EvalE
                     Term::Str(text) => database.intern(text),
                 })
                 .collect();
-            database.insert(relation.0 as usize, &values);
+            if whole {
+                database.insert(relation.0 as usize, &values);
+            }
             for (sources, relation) in &restricted {
                 if sources.iter().any(|name| name == source) {
                     database.insert(relation.0 as usize, &values);
