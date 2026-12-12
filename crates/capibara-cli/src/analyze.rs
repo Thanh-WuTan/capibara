@@ -380,8 +380,12 @@ fn witness_report(witness: &Witness) -> WitnessReport {
         memory: witness
             .memory
             .iter()
-            .map(|(&at, &byte)| InputValue {
-                input: address(at),
+            .map(|(&(epoch, at), &byte)| InputValue {
+                input: if epoch == 0 {
+                    address(at)
+                } else {
+                    format!("{} after {epoch} skipped calls", address(at))
+                },
                 value: hex_bytes(&[byte]),
             })
             .collect(),

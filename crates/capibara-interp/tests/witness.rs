@@ -164,3 +164,98 @@ fn verdicts_follow_the_conditions_on_the_code() {
         assert_eq!(verdict("action_dead"), Verdict::Unreachable, "{name}");
     }
 }
+
+/// A driver that records the free memory that a machine asks for.
+#[derive(Default)]
+struct Recording {
+    free: Vec<(u64, u32)>,
+}
+
+impl capibara_interp::Driver<capibara_interp::Numbers> for Recording {
+    fn initial_register(
+        &mut self,
+        domain: &mut capibara_interp::Numbers,
+        _: &str,
+        size: u32,
+    ) -> capibara_interp::Concrete {
+        capibara_interp::Domain::constant(domain, 0, size)
+    }
+
+    fn free_memory(
+        &mut self,
+        domain: &mut capibara_interp::Numbers,
+        address: u64,
+        epoch: u32,
+    ) -> capibara_interp::Concrete {
+        self.free.push((address, epoch));
+        capibara_interp::Domain::constant(domain, 0x5a, 1)
+    }
+
+    fn unknown(
+        &mut self,
+        _: &mut capibara_interp::Numbers,
+        _: u64,
+        _: u32,
+    ) -> Option<capibara_interp::Concrete> {
+        None
+    }
+
+    fn decide(
+        &mut self,
+        _: &mut capibara_interp::Numbers,
+        _: &capibara_interp::Concrete,
+    ) -> Option<bool> {
+        None
+    }
+
+    fn address(
+        &mut self,
+        _: &mut capibara_interp::Numbers,
+        _: &capibara_interp::Concrete,
+    ) -> Option<u64> {
+        None
+    }
+}
+
+#[test]
+fn skipped_calls_free_writable_data() {
+    use capibara_interp::{Domain, Machine, Numbers};
+    let loaded = loaded("verdicts-elf-x86_64");
+    let data = loaded
+        .image
+        .sections
+        .iter()
+        .find(|section| section.permissions.write && !section.permissions.execute)
+        .expect("a writable section");
+    let code = loaded
+        .image
+        .sections
+        .iter()
+        .find(|section| section.permissions.execute)
+        .expect("a code section");
+    let mut domain = Numbers;
+    let mut driver = Recording::default();
+    let mut machine: Machine<Numbers> = Machine::new(loaded.sleigh.language(), &loaded.image);
+    // Before any skipped call, the image gives both.
+    machine
+        .load(&mut domain, &mut driver, data.address, 1)
+        .unwrap();
+    machine
+        .load(&mut domain, &mut driver, code.address, 1)
+        .unwrap();
+    assert!(driver.free.is_empty());
+    // A store survives until a call is skipped.
+    let value = domain.constant(7, 1);
+    machine.store(&mut domain, data.address, &value);
+    machine.skip_call();
+    let read = machine
+        .load(&mut domain, &mut driver, data.address, 1)
+        .unwrap();
+    assert_eq!(domain.known(&read), Some(0x5a));
+    assert_eq!(driver.free, [(data.address, 1)]);
+    // Code isn't writable, so it keeps the image's bytes.
+    machine
+        .load(&mut domain, &mut driver, code.address, 1)
+        .unwrap();
+    assert_eq!(driver.free.len(), 1);
+}

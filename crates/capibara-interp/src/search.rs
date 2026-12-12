@@ -11,7 +11,9 @@
 //! Calls that aren't on the chain don't run. Their results, and the values
 //! of operations that the interpreter doesn't model, are free inputs of the
 //! witness, in the order the path meets them. So are the registers on entry
-//! and memory that neither the image nor the path wrote. The witness lists
+//! and memory that neither the image nor the path wrote. A call that
+//! doesn't run may have changed any writable data of the image, such as a
+//! global variable, so after it, reads of that data are free inputs too. The witness lists
 //! the values that the solver chose for all of them, and
 //! [`crate::replay`] checks it by running the same chain with numbers.
 
@@ -96,9 +98,12 @@ pub struct Witness {
     /// The values of the registers that the path reads before writing, by
     /// name, least significant byte first.
     pub registers: BTreeMap<String, Vec<u8>>,
-    /// The bytes of memory that the path reads before writing and that the
-    /// image doesn't hold.
-    pub memory: BTreeMap<u64, u8>,
+    /// The bytes of memory that the path reads and that neither the image
+    /// nor the path gave a value, by the number of calls that the path
+    /// skipped before the read and the address. After a skipped call,
+    /// writable data of the image counts too, since the call may have
+    /// changed it.
+    pub memory: BTreeMap<(u32, u64), u8>,
     /// The free values, in the order the path meets them.
     pub free_values: Vec<FreeValue>,
 }
@@ -320,7 +325,7 @@ pub fn block_paths(function: &Function, site: u64, visits: usize, limit: usize) 
 #[derive(Clone, Default)]
 struct Inputs {
     registers: BTreeMap<String, BV>,
-    memory: BTreeMap<u64, BV>,
+    memory: BTreeMap<(u32, u64), BV>,
     free_values: Vec<(u64, BV)>,
 }
 
@@ -369,11 +374,11 @@ impl Driver<Terms> for SymbolicDriver {
             .clone()
     }
 
-    fn free_memory(&mut self, _: &mut Terms, address: u64) -> BV {
+    fn free_memory(&mut self, _: &mut Terms, address: u64, epoch: u32) -> BV {
         self.inputs
             .memory
-            .entry(address)
-            .or_insert_with(|| BV::new_const(format!("memory_{address:x}"), 8))
+            .entry((epoch, address))
+            .or_insert_with(|| BV::new_const(format!("memory_{epoch}_{address:x}"), 8))
             .clone()
     }
 
@@ -496,7 +501,7 @@ pub fn find_witness(context: &Context, target: Target, limits: &Limits) -> Searc
                         .inputs
                         .memory
                         .iter()
-                        .map(|(&address, value)| (address, bytes(value)[0]))
+                        .map(|(&key, value)| (key, bytes(value)[0]))
                         .collect(),
                     free_values: driver
                         .inputs
@@ -744,5 +749,6 @@ pub(crate) fn stub_call<D: Domain>(
         };
         machine.set_register(domain, &name, value);
     }
+    machine.skip_call();
     true
 }
