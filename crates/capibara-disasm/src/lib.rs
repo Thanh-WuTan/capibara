@@ -53,6 +53,24 @@ pub fn call_model(image: &Image, language: &LanguageInfo) -> CallModel {
         }),
         stack_change: convention.extrapop,
         stack_changes: Default::default(),
+        argument_registers: convention
+            .inputs
+            .iter()
+            .filter(|entry| entry.class == capibara_platform::ValueClass::General)
+            .filter_map(|entry| match &entry.location {
+                capibara_platform::Location::Register(name) => register(name),
+                _ => None,
+            })
+            .collect(),
+        return_register: convention
+            .outputs
+            .iter()
+            .filter(|entry| entry.class == capibara_platform::ValueClass::General)
+            .find_map(|entry| match &entry.location {
+                capibara_platform::Location::Register(name) => register(name),
+                _ => None,
+            }),
+        tail_calls: Default::default(),
     }
 }
 
@@ -354,6 +372,13 @@ impl Program {
     /// all remove the same number of bytes.
     pub fn call_model(&self, image: &Image, language: &LanguageInfo) -> CallModel {
         let mut model = call_model(image, language);
+        model.tail_calls = self
+            .functions
+            .values()
+            .flat_map(|function| &function.calls)
+            .filter(|call| call.tail)
+            .map(|call| call.address)
+            .collect();
         if model.stack_change.is_some() {
             // The caller removes the arguments, whatever the callee.
             return model;

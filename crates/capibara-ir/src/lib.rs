@@ -21,5 +21,6 @@ pub use lifter::{
 pub use opcode::Opcode;
 pub use space::{AddressSpace, Register, Registers, SpaceId, SpaceKind, Varnode};
 pub use ssa::{
-    CallModel, Cell, Definition, Operand, Phi, Ssa, SsaBlock, SsaOp, Value, ValueId, build_ssa,
+    CallModel, CallRecord, Cell, Definition, Operand, Phi, ReturnRecord, STACK_SPACE, Ssa,
+    SsaBlock, SsaOp, Value, ValueId, build_ssa, realigned_base, stack_space_offset,
 };
