@@ -3,7 +3,7 @@
 | | |
 |---|---|
 | Status | Draft |
-| Last updated | 2026-12-10 |
+| Last updated | 2026-12-12 |
 | Scope | First release: PE and ELF files for x86 and x86-64 |
 
 ## Summary
@@ -100,7 +100,7 @@ This document covers the first release: static analysis of PE and ELF files for 
 | NFR-2 | Deterministic: the same input, rules, settings, and Capibara version always produce the same output. Budgets count units of work, not wall-clock time, wherever possible. |
 | NFR-3 | Safe with hostile input: malformed or adversarial files must not crash or hang Capibara. Capibara never executes the sample natively. |
 | NFR-4 | Bounded: every analysis step has a configurable budget. When a budget runs out, Capibara returns partial results and marks them as partial. |
-| NFR-5 | Performance: initial target of under 60 seconds for a 1 MB PE or ELF file with the default profile on a current laptop. This target is revised after milestone M2. |
+| NFR-5 | Performance: under 60 seconds for a 1 MB PE or ELF file with the default profile on a current laptop. After milestone M2, which added data flow and witness search, files of about a million instructions take under 50 seconds with the default profile, so the target stays. |
 | NFR-6 | Platforms: Linux on x86-64 first. Windows and macOS builds by milestone M5. |
 | NFR-7 | Offline builds: the build doesn't download anything. Third-party sources are vendored at pinned versions. |
 | NFR-8 | Stable interfaces: the fact schema and the report schema follow semantic versioning. |
@@ -183,7 +183,7 @@ Capibara is a Rust workspace. Each component is a crate.
 | `capibara-cli` | Provides the `capibara` command. |
 | `capibara-difftest` | Compares Sleigh's decoding with the `iced-x86` decoder. A development tool, not part of the `capibara` command. |
 
-Milestones M0 and M1 built every crate except `capibara-interp` and `capibara-normalize`, which arrive with M2 and M3.
+Milestones M0, M1, and M2 built every crate except `capibara-normalize`, which arrives with M3.
 
 The repository has the following layout:
 
@@ -303,7 +303,7 @@ The instruction graph is keyed by address, so overlapping instructions at differ
 Statically linked library code, such as the C runtime, can make up most of a file. Rules that match inside library code produce noise, and analyzing that code uses budget. Capibara identifies library functions in two ways:
 
 - From symbols, when the file has them.
-- From signatures. A signature is a hash of a function's bytes, with bytes that depend on addresses masked out, together with the function's size. Signatures are data files that rule packs can ship. The community can share signatures for common libraries without changing Capibara.
+- From signatures. A signature is a hash of a function's bytes, with bytes that depend on addresses masked out, together with the function's size. Signatures are data files that rule packs can ship. The community can share signatures for common libraries without changing Capibara. [data-flow-and-verdicts.md](data-flow-and-verdicts.md#library-functions) describes the format that M2 chose.
 
 Capibara records identified functions with the `library_function` fact. It still analyzes them, with smaller budgets, because capabilities often run through library code, such as a statically linked HTTP client. Rules can exclude library functions, and the report marks matches inside them.
 
@@ -341,7 +341,7 @@ The concrete and symbolic modes need a model of the operating system. The first 
 - The export name lists from the platform data.
 - Stubs for a small set of API functions, such as memory allocation, string functions, `LoadLibrary`, `GetProcAddress`, and `dlsym`.
 
-The symbolic mode uses Z3 through the `z3` crate at first. Milestone M4 evaluates Bitwuzla for faster bit-vector solving.
+The symbolic mode uses Z3 through the `z3` crate at first, which builds Z3 from source and links it statically. Milestone M4 evaluates Bitwuzla for faster bit-vector solving. M2 built the concrete and symbolic modes, and the stubs for calls that witnesses don't follow; [data-flow-and-verdicts.md](data-flow-and-verdicts.md#the-interpreter) describes them.
 
 ### Normalization
 
@@ -369,7 +369,7 @@ The schema follows semantic versioning. Adding a predicate is a minor version ch
 
 From milestone M3, every fact carries a source tag that names the stage or pass that produced it. Rules can restrict a match to facts from a given source, and the metrics use the tags to compare the program before and after normalization.
 
-The following table shows a first draft of the extracted predicates. Argument positions start at zero. Library names are stored in lowercase. Schema 0.1, which M1 defines in `schema/facts.toml`, has the predicates that don't need data flow, with more detail than this draft. The predicates for data flow, reachability, library functions, and the formal metrics arrive with the milestones that compute them.
+The following table shows a first draft of the extracted predicates. Argument positions start at zero. Library names are stored in lowercase. Schema 0.2, in `schema/facts.toml`, has these predicates, with more detail than this draft, except the predicates for the formal metrics, which arrive with the milestones that compute them. M1 defined schema 0.1 without data flow, and M2 added data flow, reachability, and library functions. In schema 0.2, a value points to a string when `const(Value, Address)` and `string(Address, Text, Encoding)` hold.
 
 | Predicate | Meaning |
 |---|---|
@@ -404,6 +404,11 @@ The schema also defines derived predicates. Capibara ships their definitions, wr
 |---|---|
 | `calls_transitively(F, G)` | Function `F` calls function `G` directly or through other functions. |
 | `within(Site, F)` | A site is in function `F` or in a function that `F` calls transitively. |
+| `flows(A, B)` | Data flows from value `A` to value `B`, through calls and returns, where a flow that enters a function returns only to the call it entered from. |
+| `reachable(Site)` | Execution can reach a site from an entry point. |
+| `reaches(SiteA, SiteB)` | Execution can go from one site to another, possibly across functions. |
+
+The engine computes derived predicates goal-directed, for the arguments that rules ask about, with the magic sets transformation.
 
 Finally, the engine provides `capability(Rule, Scope)` for every rule. It holds when the rule matched at that scope. The scope is a site, a block, a function, or the file, depending on the scope that the rule declares.
 
@@ -638,6 +643,7 @@ Capibara reports each metric per function and per file, and it lists the most ob
 | `capibara explain <file> <rule>` | Shows the derivation of a match. |
 | `capibara query <file> <query>` | Runs an ad hoc query in the rule language. |
 | `capibara extract <file> -o <snapshot>` | Writes the fact database to a snapshot. |
+| `capibara signatures <file> --library <name>` | Makes signatures of library functions from a file with symbols. |
 | `capibara pack <subcommand>` | Manages rule packs. |
 | `capibara cache clear` | Deletes cached fact databases. |
 | `capibara lift <file>` | Prints p-code, for development and debugging. |
@@ -844,6 +850,8 @@ Exit criteria:
 
 ### M2: Data flow and verdicts
 
+Status: complete. [data-flow-and-verdicts.md](data-flow-and-verdicts.md) reports the results.
+
 Deliverables:
 
 - Data flow within and across functions, including stack slots.
@@ -929,8 +937,6 @@ Exit criteria:
 ## Open questions
 
 - Should Capibara patch the vendored x86 specification for the bugs that M0 found, or only report them upstream and work around them?
-- What format should library function signatures use?
-- How should derived predicates such as `within` be evaluated? Bottom-up evaluation computes them for every function, which exhausts the budget on large files. Goal-directed evaluation, such as the magic sets transformation, or computing them on demand while rules run, would avoid that.
 - Which API functions does the operating system model need for the first release?
 - Which project license should Capibara use?
 - How should Capibara use GMP, which Bitwuzla and ApproxMC need, given its license?

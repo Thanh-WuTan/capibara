@@ -47,9 +47,10 @@ These are the crates that Capibara's own crates name directly. Star counts are a
 | `clap` | Command-line parsing | MIT or Apache 2.0 | The clap-rs project | The most widely used command-line parser for Rust. |
 | `serde`, `serde_json` | Serialization of reports and JSON output | MIT or Apache 2.0 | David Tolnay and the serde-rs project | The standard serialization crates for Rust. |
 | `thiserror`, `anyhow` | Error types | MIT or Apache 2.0 | David Tolnay | Standard error-handling crates. |
+| `z3`, `z3-sys`, `z3-src` | The Z3 SMT solver, for witness search | MIT, and MIT for Z3 itself | The prove-rs project, and Microsoft Research for Z3 | `z3` is the standard Rust binding of Z3: about 550 stars and 160 forks, with version 0.25.0 released in November 2026. Z3 is the most widely used SMT solver, with over 10,000 stars. The `vendored` feature builds Z3 from the source that the `z3-src` crate ships, with CMake, and links it statically, without network access at build time. The `z3` crate needs Z3 4.13.3 or later, and `z3-src` 504.1.0 ships Z3 5.4.1. The build also brings in the `cmake` crate, from the Rust project. |
 | `libfuzzer-sys` | Fuzz targets in `fuzz/` | MIT or Apache 2.0, and NCSA for libFuzzer | The rust-fuzz project | About 200 to 250 stars. The standard libFuzzer binding, which `cargo-fuzz` uses. Not part of the main build. |
 
-In total, the workspace depends on 81 third-party crates, counting every platform and test dependency. All of them are under MIT, Apache 2.0, Unlicense, zlib, or Unicode 3.0 terms, alone or as alternatives.
+In total, the workspace depends on 86 third-party crates, counting every platform and test dependency. All of them are under MIT, Apache 2.0, Unlicense, zlib, or Unicode 3.0 terms, alone or as alternatives.
 
 ## Libraries planned for later milestones
 
@@ -59,7 +60,7 @@ M0 reviewed the licenses of the libraries that the design document names. Each o
 |---|---|---|---|
 | Nemo | M1 | MIT or Apache 2.0 | Rule engine candidate. |
 | Scallop | M1 | MIT | Rule engine candidate. |
-| Z3 | M2 | MIT | SMT solver. |
+| Z3 | M2 | MIT | SMT solver. Added in M2; see above. |
 | Bitwuzla | M4 | MIT | SMT solver. Needs GMP. |
 | ApproxMC | M4 | MIT | Model counter. Needs GMP, and uses CryptoMiniSat and Arjun, which are MIT. Arjun includes code from SharpSAT-td, whose license must be checked when ApproxMC is added. |
 | CaDiCaL | M4 | MIT | SAT solver for proof size metrics. |

@@ -6,7 +6,7 @@ The design is in [docs/design.md](docs/design.md).
 
 ## Status
 
-Capibara is in early development. Two milestones are complete.
+Capibara is in early development. Three milestones are complete.
 
 Milestone M0 built the Sleigh bridge: Ghidra's C++ Sleigh library, built from vendored sources without network access, with embedded x86 and x86-64 specifications and a differential test against the iced-x86 decoder. [docs/sleigh-bridge.md](docs/sleigh-bridge.md) reports what it built and measured.
 
@@ -20,7 +20,19 @@ Milestone M1 built the core pipeline:
 - Rule packs with a lock file, tests against snapshots, and import of capa rules.
 - JSON and text reports with the classical obfuscation metrics.
 
-[docs/core-pipeline.md](docs/core-pipeline.md) reports what M1 built and measured. On 79 benign files, Capibara with capa's translated rules finds 96.3 percent of the rules that capa matches. Data flow, verdicts backed by execution witnesses, and deobfuscation arrive in later milestones.
+[docs/core-pipeline.md](docs/core-pipeline.md) reports what M1 built and measured. On 79 benign files, Capibara with capa's translated rules finds 96.3 percent of the rules that capa matches.
+
+Milestone M2 added data flow and verdicts:
+
+- Stack slots in SSA form, and a data flow graph of parameters, arguments, results, and return values, which rules follow with the `flows` predicate, through calls and returns.
+- Reachability, and the `reaches` predicate.
+- Goal-directed evaluation of derived predicates.
+- Library functions identified by symbols and by signatures that packs ship.
+- An interpreter for concrete and symbolic values, with Z3, that finds execution witnesses and replays them.
+- A verdict for every match: confirmed by a witness, possible, or unreachable.
+- The `explain` command.
+
+[docs/data-flow-and-verdicts.md](docs/data-flow-and-verdicts.md) reports what M2 built and measured. Deobfuscation and the formal obfuscation metrics arrive in later milestones.
 
 ## Building
 
@@ -37,7 +49,7 @@ Then run:
 cargo build --release
 ```
 
-The first build compiles the Sleigh library and the processor specifications, which takes about half a minute. The build doesn't download anything after Cargo fetches the Rust crates.
+The first build compiles the Sleigh library and the processor specifications, which takes about half a minute, and the Z3 solver, which takes about 7 minutes. The build doesn't download anything after Cargo fetches the Rust crates, one of which holds Z3's source.
 
 ## Analyzing a file
 
@@ -48,16 +60,24 @@ capibara analyze --pack examples/packs/starter testdata/bin/features-pe-x86_64.e
 ```
 
 ```
-capabilities (6)
-  query the processor with CPUID
+verdicts      8 confirmed, 0 possible, 0 unreachable (default profile)
+
+capabilities (7)
+  query the processor with CPUID [confirmed]
     starter.anti_analysis.cpuid [instruction] T1497.001
-    at 0x140001635 in 0x140001630
+    at 0x140001635 in 0x140001630 (confirmed)
   ...
 ```
 
+Each capability and each location has a verdict. Confirmed locations come with a witness: the chain of calls from an entry point, and the inputs that drive execution there, which Capibara replayed. `--profile fast` skips the search for witnesses, and `--profile deep` searches harder.
+
 With `--json`, it writes the report as JSON, for scripts and agents. The same file, rules, and version always give the same report.
 
+`capibara explain file rule` shows why a rule matched: the facts and clauses that derive each match, including how data flows and how execution reaches code.
+
 `capibara extract file -o file.cfacts` writes the facts that rules match against to a snapshot.
+
+`capibara signatures file --library name -o name.sig` makes signatures of the library functions that a file with symbols contains. A pack ships them under `signatures/`, and Capibara then identifies the same functions in stripped files.
 
 ## Rule packs
 
@@ -126,6 +146,8 @@ scripts/fuzz.sh recover 600 -timeout=10
 
 To compare Capibara's matches with capa's, run `capa -j` and `capibara analyze --json` with the same rules on the same files, write each report to a file named after the input in one directory per tool, and pass both directories to `scripts/compare-capa.py`. [docs/core-pipeline.md](docs/core-pipeline.md#comparison-with-capa) describes the setup that M1 used.
 
+To compare rules that follow data flow with rules that only require calls in one function, run `scripts/compare-rules.py -v target/release/capibara testdata/packs/dataflow` with the files to compare. [testdata/packs/dataflow](testdata/packs/dataflow) describes the pack.
+
 ## Repository layout
 
 | Path | Contents |
@@ -134,8 +156,9 @@ To compare Capibara's matches with capa's, run `capa -j` and `capibara analyze -
 | `crates/capibara-sleigh` | The bridge to Ghidra's Sleigh library. |
 | `crates/capibara-loader` | The PE and ELF loader. |
 | `crates/capibara-platform` | Calling conventions and other platform data. |
-| `crates/capibara-disasm` | Code recovery. |
-| `crates/capibara-facts` | The fact schema, fact extraction, and snapshots. |
+| `crates/capibara-disasm` | Code recovery, SSA construction for recovered functions, and the data flow graph. |
+| `crates/capibara-interp` | The concrete and symbolic interpreter, witness search and replay, and verdicts. |
+| `crates/capibara-facts` | The fact schema, fact extraction, snapshots, and library function signatures. |
 | `crates/capibara-rules` | The rule language, rule packs, and capa import. |
 | `crates/capibara-engine` | The Datalog engine. |
 | `crates/capibara-metrics` | The classical obfuscation metrics. |
@@ -146,9 +169,9 @@ To compare Capibara's matches with capa's, run `capa -j` and `capibara analyze -
 | `data/` | Platform data files. |
 | `examples/` | Example rule packs. |
 | `fuzz/` | Fuzz targets. |
-| `testdata/` | The sources and built files of the test corpus. |
+| `testdata/` | The sources and built files of the test corpus, and the pack that compares data flow rules with scope rules. |
 | `third_party/` | Vendored `lifting-bits/sleigh` and Ghidra sources. |
-| `scripts/` | Scripts to vendor sources, build the corpus, fuzz, generate the function prototypes, export Ghidra's analysis for comparison, and compare matches with capa. |
+| `scripts/` | Scripts to vendor sources, build the corpus, fuzz, generate the function prototypes, export Ghidra's analysis for comparison, compare matches with capa, and compare rule pairs. |
 | `docs/` | The design document and other documentation. |
 
 ## License

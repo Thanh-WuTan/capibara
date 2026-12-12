@@ -2,6 +2,8 @@
 
 This document describes the pipeline that milestone M1 built, from loading a file to writing a report, and reports what M1 measured. The design document, [design.md](design.md), gives the reasons for the overall approach. This document records the decisions that M1 made and the evidence behind them.
 
+Milestone M2 extended this pipeline with data flow, reachability, library functions, and verdicts, in fact schema 0.2 and report schema 0.2. [data-flow-and-verdicts.md](data-flow-and-verdicts.md) describes those changes; this document describes the pipeline as M1 left it.
+
 ## Summary
 
 - `capibara analyze` loads a PE or ELF file, recovers its code, extracts facts, runs the rules of the installed rule packs, and writes a report as text or JSON. On python3, about 900,000 instructions, it takes about 11 seconds without rules.
@@ -279,8 +281,8 @@ The inputs are regression tests in `crates/capibara-loader/tests/regressions` an
 ## Follow-up work
 
 - Look into the functions that vivisect and Capibara recover differently, which account for most of the locations that only capa reports.
-- Use the prototypes for argument facts in M2.
-- Evaluate derived predicates such as `within` goal-directed, for example with the magic sets transformation, so that rules that use them finish on large files.
 - Translate COM features of capa rules into the bytes of their GUIDs.
 - Profile the engine with capa's rules, so that large files stay well within the budget.
-- Extend the report with the fields that later milestones add: profiles, separate evidence, and hidden features.
+- Extend the report with the fields that later milestones add: separate evidence and hidden features.
+
+M2 did three of the follow-ups of M1: argument facts from the prototypes, goal-directed evaluation of derived predicates, and analysis profiles in the report.
