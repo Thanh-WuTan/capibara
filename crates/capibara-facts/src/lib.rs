@@ -11,8 +11,8 @@ mod signatures;
 mod snapshot;
 
 pub use db::{
-    Argument, FactError, Facts, PredicateDef, Schema, SchemaError, Term, Type, check,
-    is_identifier, parse_schema, schema,
+    Argument, FactError, Facts, ORIGINAL, PredicateDef, Schema, SchemaError, SourceDef, Term, Type,
+    check, is_identifier, parse_schema, schema,
 };
 pub use extract::{extract, extract_with_signatures};
 pub use signatures::{

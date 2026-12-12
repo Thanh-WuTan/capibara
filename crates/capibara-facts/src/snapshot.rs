@@ -11,10 +11,12 @@
 //! # sha256: 9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08
 //! import("kernel32.dll", "CreateFileA", 0x402000).
 //! insn(0x401000, "push").
+//! call_api(0x401020, "kernel32.dll", "VirtualAlloc") from api_hashing.
 //! ```
 //!
 //! Lines that start with `#` are comments. The comments of the form
-//! `# key: value` before the first fact are the snapshot's metadata.
+//! `# key: value` before the first fact are the snapshot's metadata. Facts
+//! from a source other than the original one name it after `from`.
 //! Facts are sorted by predicate and then by value, so snapshots of the same
 //! sample are identical and compare well in version control.
 
@@ -23,7 +25,7 @@ use std::io::{self, BufRead, Write};
 
 use thiserror::Error;
 
-use crate::db::{Facts, Term};
+use crate::db::{Facts, ORIGINAL, Term};
 
 /// What a snapshot records besides its facts.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -62,7 +64,7 @@ pub fn write_snapshot(facts: &Facts, metadata: &Metadata, out: &mut dyn Write) -
         writeln!(out, "# {key}: {value}")?;
     }
     for predicate in facts.predicates() {
-        for terms in facts.relation(predicate) {
+        for (terms, source) in facts.relation_with_sources(predicate) {
             write!(out, "{predicate}(")?;
             for (index, term) in terms.iter().enumerate() {
                 if index > 0 {
@@ -70,7 +72,11 @@ pub fn write_snapshot(facts: &Facts, metadata: &Metadata, out: &mut dyn Write) -
                 }
                 write!(out, "{term}")?;
             }
-            writeln!(out, ").")?;
+            if source == ORIGINAL {
+                writeln!(out, ").")?;
+            } else {
+                writeln!(out, ") from {source}.")?;
+            }
         }
     }
     Ok(())
@@ -97,12 +103,13 @@ pub fn read_snapshot(input: &mut dyn BufRead) -> Result<(Facts, Metadata), Snaps
             continue;
         }
         seen_fact = true;
-        let (predicate, terms) = parse_fact(text).map_err(|message| SnapshotError::Syntax {
-            line: number,
-            message,
-        })?;
+        let (predicate, terms, source) =
+            parse_fact(text).map_err(|message| SnapshotError::Syntax {
+                line: number,
+                message,
+            })?;
         facts
-            .insert(&predicate, terms)
+            .insert_from(source.as_deref().unwrap_or(ORIGINAL), &predicate, terms)
             .map_err(|error| SnapshotError::Syntax {
                 line: number,
                 message: error.to_string(),
@@ -111,8 +118,10 @@ pub fn read_snapshot(input: &mut dyn BufRead) -> Result<(Facts, Metadata), Snaps
     Ok((facts, metadata))
 }
 
-/// Parses one fact: `name(term, ...).`.
-pub fn parse_fact(text: &str) -> Result<(String, Vec<Term>), String> {
+/// Parses one fact, `name(term, ...).`, or a fact with its source,
+/// `name(term, ...) from source.`, and returns the predicate, the terms,
+/// and the source if the fact names one.
+pub fn parse_fact(text: &str) -> Result<(String, Vec<Term>, Option<String>), String> {
     let open = text.find('(').ok_or("expected (")?;
     let predicate = text[..open].trim();
     if !crate::db::is_identifier(predicate) {
@@ -136,10 +145,21 @@ pub fn parse_fact(text: &str) -> Result<(String, Vec<Term>), String> {
         terms.push(term);
         rest = after;
     }
-    if rest.trim() != "." {
+    let rest = rest.trim();
+    let source = match rest.strip_prefix("from") {
+        Some(after) if after.starts_with(char::is_whitespace) => {
+            let name = after.trim_start().trim_end_matches('.').trim_end();
+            if !crate::db::is_identifier(name) {
+                return Err(format!("bad source name {name:?}"));
+            }
+            Some(name.to_string())
+        }
+        _ => None,
+    };
+    if !rest.ends_with('.') || (source.is_none() && rest != ".") {
         return Err("expected . at the end of the fact".into());
     }
-    Ok((predicate.to_string(), terms))
+    Ok((predicate.to_string(), terms, source))
 }
 
 /// Parses a term at the start of `text` and returns it with the rest of the
@@ -218,6 +238,17 @@ mod tests {
             )
             .unwrap();
         facts.insert("function", vec![0x401000.into()]).unwrap();
+        facts
+            .insert_from(
+                "api_hashing",
+                "call_api",
+                vec![
+                    0x401020.into(),
+                    "kernel32.dll".into(),
+                    "VirtualAlloc".into(),
+                ],
+            )
+            .unwrap();
         let mut metadata = Metadata::default();
         metadata.entries.insert("schema".into(), "0.1.0".into());
         let mut text = Vec::new();
@@ -227,6 +258,23 @@ mod tests {
         assert_eq!(read_metadata, metadata);
         let text = String::from_utf8(text).unwrap();
         assert!(text.contains("function(0x401000)."), "{text}");
+        assert!(
+            text.contains(
+                "call_api(0x401020, \"kernel32.dll\", \"VirtualAlloc\") from api_hashing."
+            ),
+            "{text}"
+        );
+        assert_eq!(
+            read.source_of(
+                "call_api",
+                &[
+                    0x401020.into(),
+                    "kernel32.dll".into(),
+                    "VirtualAlloc".into()
+                ]
+            ),
+            Some("api_hashing")
+        );
     }
 
     #[test]
@@ -239,6 +287,10 @@ mod tests {
             ("function(zz).", "expected a number"),
             ("nonsense(1).", "unknown predicate"),
             ("function(1, 2).", "takes 1 arguments"),
+            ("function(1) from.", "expected ."),
+            ("function(1) from Bad.", "bad source"),
+            ("function(1) from nowhere.", "unknown source"),
+            ("function(1) from original", "expected ."),
         ] {
             let error = read_snapshot(&mut format!("{text}\n").as_bytes()).unwrap_err();
             assert!(error.to_string().contains(expected), "{text}: {error}");

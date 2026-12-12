@@ -130,16 +130,33 @@ pub struct PredicateDef {
     pub description: String,
 }
 
+/// A source of facts: the stage of the analysis that found them.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct SourceDef {
+    /// The name, such as `original` or `api_hashing`.
+    pub name: String,
+    /// What facts from this source are.
+    pub description: String,
+}
+
 /// The fact schema.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Schema {
     /// The version, such as `0.1.0`.
     pub version: String,
+    /// The sources of facts. The first is the source of facts that
+    /// extraction finds before normalization.
+    pub sources: Vec<SourceDef>,
     /// The predicates, in the order of the schema file.
     pub predicates: Vec<PredicateDef>,
 }
 
 impl Schema {
+    /// Returns the index of a source by name.
+    pub fn source(&self, name: &str) -> Option<usize> {
+        self.sources.iter().position(|source| source.name == name)
+    }
+
     /// Returns the predicate with the given name.
     pub fn predicate(&self, name: &str) -> Option<&PredicateDef> {
         self.predicates
@@ -157,7 +174,16 @@ pub struct SchemaError(String);
 #[serde(deny_unknown_fields)]
 struct SchemaFile {
     version: String,
+    #[serde(default)]
+    source: Vec<SourceFile>,
     predicate: Vec<PredicateFile>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct SourceFile {
+    name: String,
+    description: String,
 }
 
 #[derive(Deserialize)]
@@ -171,6 +197,31 @@ struct PredicateFile {
 /// Parses a schema file.
 pub fn parse_schema(text: &str) -> Result<Schema, SchemaError> {
     let file: SchemaFile = toml::from_str(text).map_err(|error| SchemaError(error.to_string()))?;
+    let mut sources = Vec::new();
+    for source in file.source {
+        if !is_identifier(&source.name) {
+            return Err(SchemaError(format!("bad source name {:?}", source.name)));
+        }
+        if sources
+            .iter()
+            .any(|known: &SourceDef| known.name == source.name)
+        {
+            return Err(SchemaError(format!("source {} appears twice", source.name)));
+        }
+        sources.push(SourceDef {
+            name: source.name,
+            description: source.description,
+        });
+    }
+    if sources.is_empty() {
+        sources.push(SourceDef {
+            name: ORIGINAL.to_string(),
+            description: "Extraction from the file.".to_string(),
+        });
+    }
+    if sources.len() > usize::from(u8::MAX) {
+        return Err(SchemaError("too many sources".into()));
+    }
     let mut predicates = Vec::new();
     let mut names = BTreeSet::new();
     for predicate in file.predicate {
@@ -209,6 +260,7 @@ pub fn parse_schema(text: &str) -> Result<Schema, SchemaError> {
     }
     Ok(Schema {
         version: file.version,
+        sources,
         predicates,
     })
 }
@@ -241,6 +293,9 @@ pub enum FactError {
     /// The predicate isn't in the schema.
     #[error("unknown predicate {0}")]
     UnknownPredicate(String),
+    /// The source isn't in the schema.
+    #[error("unknown source {0}")]
+    UnknownSource(String),
     /// The fact has the wrong number of arguments.
     #[error("{predicate} takes {expected} arguments, not {found}")]
     Arity {
@@ -263,11 +318,19 @@ pub enum FactError {
     },
 }
 
-/// A set of facts, by predicate. Each relation is sorted and has no
-/// duplicates, so that output that iterates over facts is deterministic.
+/// The name of the source of facts that extraction finds before
+/// normalization.
+pub const ORIGINAL: &str = "original";
+
+/// A set of facts, by predicate, each with the source that found it. Each
+/// relation is sorted and has no duplicates, so that output that iterates
+/// over facts is deterministic. A fact has one source: the first that
+/// found it.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Facts {
-    relations: BTreeMap<String, BTreeSet<Vec<Term>>>,
+    /// The facts of each predicate, with the index of their source in the
+    /// schema's sources.
+    relations: BTreeMap<String, BTreeMap<Vec<Term>, u8>>,
 }
 
 impl Facts {
@@ -276,13 +339,29 @@ impl Facts {
         Facts::default()
     }
 
-    /// Adds a fact, after checking it against the schema.
+    /// Adds a fact from the original source, after checking it against the
+    /// schema.
     pub fn insert(&mut self, predicate: &str, terms: Vec<Term>) -> Result<(), FactError> {
+        self.insert_from(ORIGINAL, predicate, terms)
+    }
+
+    /// Adds a fact from a source, after checking both against the schema.
+    /// A fact that the set already has keeps its source.
+    pub fn insert_from(
+        &mut self,
+        source: &str,
+        predicate: &str,
+        terms: Vec<Term>,
+    ) -> Result<(), FactError> {
+        let index = schema()
+            .source(source)
+            .ok_or_else(|| FactError::UnknownSource(source.to_string()))?;
         check(schema(), predicate, &terms)?;
         self.relations
             .entry(predicate.to_string())
             .or_default()
-            .insert(terms);
+            .entry(terms)
+            .or_insert(index as u8);
         Ok(())
     }
 
@@ -293,7 +372,8 @@ impl Facts {
         self.relations
             .entry(predicate.to_string())
             .or_default()
-            .insert(terms);
+            .entry(terms)
+            .or_insert(0);
     }
 
     /// Returns the facts of a predicate.
@@ -301,7 +381,20 @@ impl Facts {
         self.relations
             .get(predicate)
             .into_iter()
-            .flat_map(|facts| facts.iter().map(Vec::as_slice))
+            .flat_map(|facts| facts.keys().map(Vec::as_slice))
+    }
+
+    /// Returns the facts of a predicate with the names of their sources.
+    pub fn relation_with_sources(&self, predicate: &str) -> impl Iterator<Item = (&[Term], &str)> {
+        let sources = &schema().sources;
+        self.relations
+            .get(predicate)
+            .into_iter()
+            .flat_map(move |facts| {
+                facts.iter().map(move |(terms, &source)| {
+                    (terms.as_slice(), sources[usize::from(source)].name.as_str())
+                })
+            })
     }
 
     /// Returns the predicates that have facts, in order.
@@ -313,12 +406,80 @@ impl Facts {
     pub fn contains(&self, predicate: &str, terms: &[Term]) -> bool {
         self.relations
             .get(predicate)
-            .is_some_and(|facts| facts.contains(terms))
+            .is_some_and(|facts| facts.contains_key(terms))
+    }
+
+    /// Returns the source of a fact, if the set contains it.
+    pub fn source_of(&self, predicate: &str, terms: &[Term]) -> Option<&'static str> {
+        let index = *self.relations.get(predicate)?.get(terms)?;
+        Some(schema().sources[usize::from(index)].name.as_str())
+    }
+
+    /// Returns the facts whose source is one of `sources`.
+    pub fn from_sources(&self, sources: &[&str]) -> Facts {
+        let wanted: Vec<u8> = sources
+            .iter()
+            .filter_map(|name| schema().source(name))
+            .map(|index| index as u8)
+            .collect();
+        let relations = self
+            .relations
+            .iter()
+            .map(|(predicate, facts)| {
+                let kept: BTreeMap<Vec<Term>, u8> = facts
+                    .iter()
+                    .filter(|(_, source)| wanted.contains(source))
+                    .map(|(terms, &source)| (terms.clone(), source))
+                    .collect();
+                (predicate.clone(), kept)
+            })
+            .filter(|(_, kept)| !kept.is_empty())
+            .collect();
+        Facts { relations }
+    }
+
+    /// Returns the number of facts from each source that has any, in the
+    /// order of the schema.
+    pub fn source_counts(&self) -> Vec<(&'static str, usize)> {
+        let sources = &schema().sources;
+        let mut counts = vec![0usize; sources.len()];
+        for facts in self.relations.values() {
+            for &source in facts.values() {
+                counts[usize::from(source)] += 1;
+            }
+        }
+        sources
+            .iter()
+            .zip(counts)
+            .filter(|(_, count)| *count > 0)
+            .map(|(source, count)| (source.name.as_str(), count))
+            .collect()
+    }
+
+    /// Adds the facts of another set that this one doesn't have, from
+    /// `source`, or from their own source if `source` is None.
+    pub fn merge(&mut self, other: &Facts, source: Option<&str>) -> Result<(), FactError> {
+        let forced = match source {
+            Some(name) => Some(
+                schema()
+                    .source(name)
+                    .ok_or_else(|| FactError::UnknownSource(name.to_string()))?
+                    as u8,
+            ),
+            None => None,
+        };
+        for (predicate, facts) in &other.relations {
+            let mine = self.relations.entry(predicate.clone()).or_default();
+            for (terms, &own) in facts {
+                mine.entry(terms.clone()).or_insert(forced.unwrap_or(own));
+            }
+        }
+        Ok(())
     }
 
     /// Returns the number of facts.
     pub fn len(&self) -> usize {
-        self.relations.values().map(BTreeSet::len).sum()
+        self.relations.values().map(BTreeMap::len).sum()
     }
 
     /// Returns true if there are no facts.
@@ -395,6 +556,43 @@ mod tests {
             description = "x"
         "#;
         assert!(parse_schema(bad_name).is_err());
+    }
+
+    #[test]
+    fn facts_keep_the_first_source_that_found_them() {
+        let schema = schema();
+        assert_eq!(schema.sources[0].name, ORIGINAL);
+        assert!(schema.source("api_hashing").is_some());
+        let call = || vec![0x401000.into(), "kernel32.dll".into(), "Sleep".into()];
+        let mut facts = Facts::new();
+        facts
+            .insert_from("api_hashing", "call_api", call())
+            .unwrap();
+        facts.insert("call_api", call()).unwrap();
+        assert_eq!(facts.source_of("call_api", &call()), Some("api_hashing"));
+        facts.insert("function", vec![0x401000.into()]).unwrap();
+        assert_eq!(
+            facts.source_counts(),
+            vec![(ORIGINAL, 1), ("api_hashing", 1)]
+        );
+        let original = facts.from_sources(&[ORIGINAL]);
+        assert_eq!(original.len(), 1);
+        assert!(original.contains("function", &[0x401000.into()]));
+        assert!(matches!(
+            facts.insert_from("nowhere", "function", vec![1.into()]),
+            Err(FactError::UnknownSource(_))
+        ));
+        // Merging keeps the facts that the set has, with their sources.
+        let mut merged = original.clone();
+        merged.merge(&facts, Some("recovery")).unwrap();
+        assert_eq!(merged.source_of("call_api", &call()), Some("recovery"));
+        assert_eq!(
+            merged.source_of("function", &[0x401000.into()]),
+            Some(ORIGINAL)
+        );
+        let mut kept = Facts::new();
+        kept.merge(&facts, None).unwrap();
+        assert_eq!(kept, facts);
     }
 
     #[test]

@@ -237,7 +237,7 @@ fn the_example_pack_passes_lint_and_tests() {
     let pack = starter_pack();
     let output = capibara(&["pack", "lint", pack.to_str().unwrap()]);
     assert!(output.status.success(), "{}", stdout(&output));
-    assert!(stdout(&output).contains("starter 0.2.0: 8 rules, 0 warnings."));
+    assert!(stdout(&output).contains("starter 0.3.0: 8 rules, 0 warnings."));
     let output = capibara(&["pack", "test", pack.to_str().unwrap()]);
     assert!(output.status.success(), "{}", stdout(&output));
     assert!(stdout(&output).contains("2 tests passed."));
@@ -265,7 +265,7 @@ fn pack_lint_reports_errors() {
     std::fs::create_dir_all(scratch.0.join("rules")).unwrap();
     std::fs::write(
         scratch.0.join("pack.toml"),
-        "[pack]\nname = \"bad\"\nversion = \"0.1.0\"\nschema = \"^0.2\"\n",
+        "[pack]\nname = \"bad\"\nversion = \"0.1.0\"\nschema = \"^0.3\"\n",
     )
     .unwrap();
     std::fs::write(
@@ -298,9 +298,9 @@ fn installs_packs_and_uses_them() {
         "{}",
         String::from_utf8_lossy(&output.stderr)
     );
-    assert!(stdout(&output).contains("Installed starter 0.2.0"));
+    assert!(stdout(&output).contains("Installed starter 0.3.0"));
     let output = capibara(&["pack", "list", "--home", home_path]);
-    assert!(stdout(&output).starts_with("starter 0.2.0 from "));
+    assert!(stdout(&output).starts_with("starter 0.3.0 from "));
     let file = corpus("features-elf-i386");
     let output = capibara(&["analyze", "--home", home_path, file.to_str().unwrap()]);
     let text = stdout(&output);
@@ -476,7 +476,7 @@ fn signatures_identify_library_functions_in_stripped_files() {
     std::fs::create_dir_all(pack.join("rules")).unwrap();
     std::fs::write(
         pack.join("pack.toml"),
-        "[pack]\nname = \"libs\"\nversion = \"0.1.0\"\nschema = \"^0.2\"\n",
+        "[pack]\nname = \"libs\"\nversion = \"0.1.0\"\nschema = \"^0.3\"\n",
     )
     .unwrap();
     std::fs::write(
@@ -524,7 +524,7 @@ fn reports_verdicts_with_witnesses() {
     std::fs::create_dir_all(pack.join("rules")).unwrap();
     std::fs::write(
         pack.join("pack.toml"),
-        "[pack]\nname = \"probe\"\nversion = \"0.1.0\"\nschema = \"^0.2\"\n",
+        "[pack]\nname = \"probe\"\nversion = \"0.1.0\"\nschema = \"^0.3\"\n",
     )
     .unwrap();
     std::fs::write(

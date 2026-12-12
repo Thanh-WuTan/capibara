@@ -11,8 +11,40 @@
 # A function is identified by the address of its entry, a block by the
 # address of its first instruction, and an instruction, also called a
 # site, by its address.
+#
+# Each fact also has a source: the stage of the analysis that found it.
+# Facts that extraction finds in the file have the source original, and
+# facts that appear only after a normalization pass have the name of the
+# pass. Rules can restrict an atom of a schema predicate to some sources,
+# as in call_api(S, _, "VirtualAlloc") from api_hashing.
 
-version = "0.2.0"
+version = "0.3.0"
+
+# Sources.
+
+[[source]]
+name = "original"
+description = "Extraction from the file and its recovered code, before normalization."
+
+[[source]]
+name = "runtime_imports"
+description = "Functions that the program looks up by name at run time, through functions such as GetProcAddress and dlsym, treated as imports."
+
+[[source]]
+name = "api_hashing"
+description = "Functions that the program finds by walking the export tables of loaded modules, usually by comparing hashes of their names, treated as imports."
+
+[[source]]
+name = "stack_strings"
+description = "Strings that the program builds on the stack, which the emulator recovers."
+
+[[source]]
+name = "string_decryption"
+description = "Strings that the program decodes or decrypts at run time, which the emulator recovers."
+
+[[source]]
+name = "recovery"
+description = "Code recovery after normalization, for facts that the other sources don't explain, such as code that only a resolved import makes reachable."
 
 # The file.
 

@@ -1,5 +1,5 @@
 [pack]
 name = "evaluation"
 version = "0.1.0"
-schema = "^0.2"
+schema = "^0.3"
 description = "Pairs of rules for comparing rules that use data flow with rules that use only scopes. Each scope rule has a flow rule that detects the same behavior."
