@@ -247,6 +247,11 @@ pub fn normalize(
 
         // Turn what the emulations found into imports and hints.
         let targets = call_targets(&program);
+        let loads: HashMap<u64, u64> = program
+            .functions
+            .values()
+            .flat_map(|function| function.loads.iter().copied())
+            .collect();
         let mut changed = false;
         for (&slot, functions) in &findings.slots {
             if functions.len() != 1
@@ -279,7 +284,12 @@ pub fn normalize(
             {
                 continue;
             }
-            if matches!(target, CallTarget::Function(_)) || recovery.call_hints.contains_key(&site)
+            // Calls through a slot that is now an import need no hint.
+            if matches!(target, CallTarget::Function(_))
+                || recovery.call_hints.contains_key(&site)
+                || loads
+                    .get(&site)
+                    .is_some_and(|slot| applied_slots.contains(slot))
             {
                 continue;
             }
