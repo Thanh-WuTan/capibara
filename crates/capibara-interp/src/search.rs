@@ -351,6 +351,58 @@ impl SymbolicDriver {
 
     /// Adds a constraint if the path stays feasible with it, and returns
     /// whether it did.
+    /// Fixes every input to the smallest value that keeps the path
+    /// feasible, in a fixed order: registers by name, memory by address,
+    /// then free values in the order the path met them. Z3 may give
+    /// different models for the same constraints in different processes,
+    /// but whether constraints can hold doesn't vary, so the witness that
+    /// this leaves is the same in every run. Inputs that can be zero, which
+    /// are most of them, take one check each. Gives up after `budget`
+    /// checks, leaving the rest to the model.
+    fn canonicalize(&mut self, budget: usize) {
+        let mut values: Vec<BV> = self.inputs.registers.values().cloned().collect();
+        values.extend(self.inputs.memory.values().cloned());
+        values.extend(
+            self.inputs
+                .free_values
+                .iter()
+                .map(|(_, value)| value.clone()),
+        );
+        let mut checks = 0usize;
+        for value in values {
+            if !self.minimize(&value, budget, &mut checks) {
+                return;
+            }
+        }
+    }
+
+    /// Fixes a value to the smallest number that keeps the constraints
+    /// satisfiable: zero if it can be, or else, from the most significant
+    /// bit down, each bit zero if it can be. Returns false if the solver
+    /// gave up or the checks reached `budget`, which leaves the value
+    /// partly free.
+    fn minimize(&mut self, value: &BV, budget: usize, checks: &mut usize) -> bool {
+        let bits = value.get_size();
+        *checks += 1;
+        if *checks > budget {
+            return false;
+        }
+        if self.require(&value.eq(BV::from_u64(0, bits))) {
+            return true;
+        }
+        for bit in (0..bits).rev() {
+            *checks += 1;
+            if *checks > budget {
+                return false;
+            }
+            let zero = value.extract(bit, bit).eq(BV::from_u64(0, 1));
+            if !self.require(&zero) && !self.require(&zero.not()) {
+                return false;
+            }
+        }
+        true
+    }
+
     fn require(&mut self, condition: &Bool) -> bool {
         if let Some(known) = condition.simplify().as_bool() {
             return known;
@@ -401,6 +453,33 @@ impl Driver<Terms> for SymbolicDriver {
         if let Some(known) = domain.known(address) {
             return Some(known as u64);
         }
+        // A choice that is the same in every run, since it decides what
+        // memory the path reads: the only feasible address, as when an
+        // earlier choice fixed the pointer it is relative to, or the first
+        // of a few round addresses that is feasible, as most addresses only
+        // need to be other than zero, or else the smallest feasible address.
+        let bits = address.get_size();
+        if self.solver.check() != SatResult::Sat {
+            return None;
+        }
+        let model = self.solver.get_model()?;
+        let value = model.eval(address, true)?.as_u64()?;
+        self.solver.push();
+        self.solver
+            .assert(address.eq(BV::from_u64(value, bits)).not());
+        let unique = self.solver.check() == SatResult::Unsat;
+        let _ = self.solver.pop(1);
+        if unique {
+            return Some(value);
+        }
+        let round = [0u64, 0x1000, 0x10_0000, 0x1000_0000]
+            .into_iter()
+            .find(|&value| self.require(&address.eq(BV::from_u64(value, bits))));
+        if let Some(value) = round {
+            return Some(value);
+        }
+        let mut checks = 0;
+        self.minimize(address, ADDRESS_CHECKS, &mut checks);
         if self.solver.check() != SatResult::Sat {
             return None;
         }
@@ -419,6 +498,11 @@ enum Reached<'a> {
     /// The path can't be taken.
     Infeasible,
 }
+
+/// The most solver checks that making a witness canonical may take.
+const CANONICAL_CHECKS: usize = 4096;
+/// The most solver checks that choosing one symbolic address may take.
+const ADDRESS_CHECKS: usize = 80;
 
 /// Searches for a witness that execution reaches a target.
 pub fn find_witness(context: &Context, target: Target, limits: &Limits) -> Search {
@@ -469,6 +553,7 @@ pub fn find_witness(context: &Context, target: Target, limits: &Limits) -> Searc
             &mut steps,
         ) {
             Ok(true) => {
+                driver.canonicalize(CANONICAL_CHECKS);
                 if driver.solver.check() != SatResult::Sat {
                     reasons.push("the solver couldn't give a model".to_string());
                     continue;
