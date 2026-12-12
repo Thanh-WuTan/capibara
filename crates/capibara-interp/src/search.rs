@@ -454,11 +454,15 @@ impl Driver<Terms> for SymbolicDriver {
             return Some(known as u64);
         }
         // A choice that is the same in every run, since it decides what
-        // memory the path reads: the only feasible address, as when an
-        // earlier choice fixed the pointer it is relative to, or the first
-        // of a few round addresses that is feasible, as most addresses only
-        // need to be other than zero, or else the smallest feasible address.
+        // memory the path reads: zero if it is feasible, or else the only
+        // feasible address, as when an earlier choice fixed the pointer it
+        // is relative to, or else the first of a few round addresses that
+        // is feasible, as most addresses only need to be other than zero,
+        // or else the smallest feasible address.
         let bits = address.get_size();
+        if self.require(&address.eq(BV::from_u64(0, bits))) {
+            return Some(0);
+        }
         if self.solver.check() != SatResult::Sat {
             return None;
         }
@@ -472,7 +476,7 @@ impl Driver<Terms> for SymbolicDriver {
         if unique {
             return Some(value);
         }
-        let round = [0u64, 0x1000, 0x10_0000, 0x1000_0000]
+        let round = [0x1000u64, 0x10_0000, 0x1000_0000]
             .into_iter()
             .find(|&value| self.require(&address.eq(BV::from_u64(value, bits))));
         if let Some(value) = round {
