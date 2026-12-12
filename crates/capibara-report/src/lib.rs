@@ -6,13 +6,14 @@
 //! is sorted, and nothing depends on time, so the same input, rules, and
 //! version always give the same report.
 
+use std::collections::BTreeMap;
 use std::fmt::Write as _;
 
 use capibara_metrics::{FileMetrics, FunctionMetrics};
 use serde::{Deserialize, Serialize};
 
 /// The version of the report schema.
-pub const SCHEMA_VERSION: &str = "0.2.0";
+pub const SCHEMA_VERSION: &str = "0.3.0";
 
 /// Writes an address as the report does.
 pub fn address(value: u64) -> String {
@@ -92,6 +93,57 @@ pub struct Analysis {
     pub profile: String,
     /// The number of match locations by verdict.
     pub verdicts: VerdictCounts,
+    /// What normalization did, if it ran.
+    pub normalization: Option<NormalizationReport>,
+}
+
+/// What normalization did.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct NormalizationReport {
+    /// The rounds of emulation and code recovery.
+    pub rounds: usize,
+    /// The functions emulated.
+    pub functions_emulated: usize,
+    /// The instructions emulated.
+    pub instructions_emulated: usize,
+    /// True if normalization stopped at a limit before it was done.
+    pub partial: bool,
+    /// The functions that the program finds at run time.
+    pub imports: Vec<RecoveredImport>,
+    /// The strings that the program builds or decodes at run time, at most
+    /// 1,000.
+    pub strings: Vec<RecoveredString>,
+    /// The number of strings recovered, including any beyond the list.
+    pub strings_total: usize,
+}
+
+/// A function that the program finds at run time.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct RecoveredImport {
+    /// The normalization pass that found it: runtime_imports, api_hashing,
+    /// or recovery for a copy of an imported function's address.
+    pub pass: String,
+    /// The library, in lowercase.
+    pub library: String,
+    /// The function.
+    pub name: String,
+    /// The global variable that holds its address, if the program stores
+    /// it in one.
+    pub slot: Option<String>,
+}
+
+/// A string that the program builds or decodes at run time.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct RecoveredString {
+    /// The normalization pass that found it: stack_strings or
+    /// string_decryption.
+    pub pass: String,
+    /// The text.
+    pub text: String,
+    /// ascii or utf16.
+    pub encoding: String,
+    /// The instruction that the string belongs to.
+    pub site: String,
 }
 
 /// The number of match locations with each verdict.
@@ -125,6 +177,10 @@ pub struct Location {
     pub reason: Option<String>,
     /// For a confirmed match, the witness that reaches it.
     pub witness: Option<WitnessReport>,
+    /// For a match that the facts from before normalization don't show,
+    /// the normalization pass whose facts it needs, or several when no
+    /// single pass suffices.
+    pub hidden_by: Option<String>,
 }
 
 /// A step of a witness's call chain.
@@ -243,6 +299,76 @@ pub struct Metrics {
     /// The functions with the highest flattening scores, then the highest
     /// cyclomatic complexity, at most ten.
     pub functions: Vec<FunctionReport>,
+    /// How much of what rules match only normalization shows, if
+    /// normalization ran.
+    pub hidden_features: Option<HiddenFeatures>,
+}
+
+/// The hidden feature ratio: the share of each kind of feature that only
+/// normalization shows, with the passes that show it.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub struct HiddenFeatures {
+    /// Calls to API functions, by site and function.
+    pub api_references: HiddenCount,
+    /// Strings, by address and text.
+    pub strings: HiddenCount,
+    /// Match locations of rules that reports list.
+    pub rule_matches: HiddenCount,
+}
+
+/// How many features of a kind there are and how many of them only
+/// normalization shows.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub struct HiddenCount {
+    /// All features of the kind, before and after normalization.
+    pub total: usize,
+    /// The features that only normalization shows.
+    pub hidden: usize,
+    /// hidden divided by total, or 0 when there are none.
+    pub ratio: f64,
+    /// The hidden features by the pass that shows them.
+    pub by_pass: BTreeMap<String, usize>,
+}
+
+impl HiddenCount {
+    /// Counts features from their total and the pass that shows each hidden
+    /// one.
+    pub fn new<'a>(total: usize, hidden: impl IntoIterator<Item = &'a str>) -> HiddenCount {
+        let mut by_pass: BTreeMap<String, usize> = BTreeMap::new();
+        for pass in hidden {
+            *by_pass.entry(pass.to_string()).or_default() += 1;
+        }
+        let hidden: usize = by_pass.values().sum();
+        HiddenCount {
+            total,
+            hidden,
+            ratio: if total == 0 {
+                0.0
+            } else {
+                hidden as f64 / total as f64
+            },
+            by_pass,
+        }
+    }
+
+    fn describe(&self) -> String {
+        let passes: Vec<String> = self
+            .by_pass
+            .iter()
+            .map(|(pass, count)| format!("{count} {pass}"))
+            .collect();
+        format!(
+            "{} of {} ({:.1}%){}",
+            self.hidden,
+            self.total,
+            self.ratio * 100.0,
+            if passes.is_empty() {
+                String::new()
+            } else {
+                format!(": {}", passes.join(", "))
+            }
+        )
+    }
 }
 
 /// The report of one analysis.
@@ -333,6 +459,20 @@ impl Report {
             "verdicts      {} confirmed, {} possible, {} unreachable ({} profile)",
             counts.confirmed, counts.possible, counts.unreachable, analysis.profile
         );
+        if let Some(normalization) = &analysis.normalization {
+            let _ = writeln!(
+                out,
+                "normalized    {} functions emulated, {} found at run time, {} strings recovered{}",
+                normalization.functions_emulated,
+                normalization.imports.len(),
+                normalization.strings_total,
+                if normalization.partial {
+                    ", stopped at a limit"
+                } else {
+                    ""
+                }
+            );
+        }
         let _ = writeln!(out);
         let _ = writeln!(out, "capabilities ({})", self.capabilities.len());
         for capability in &self.capabilities {
@@ -354,10 +494,17 @@ impl Report {
                         Some(library) => format!("{place} of {library}"),
                         None => place,
                     };
-                    if location.verdict == "possible" {
+                    let mut notes = Vec::new();
+                    if location.verdict != "possible" {
+                        notes.push(location.verdict.clone());
+                    }
+                    if let Some(pass) = &location.hidden_by {
+                        notes.push(format!("hidden by {pass}"));
+                    }
+                    if notes.is_empty() {
                         place
                     } else {
-                        format!("{place} ({})", location.verdict)
+                        format!("{place} ({})", notes.join(", "))
                     }
                 })
                 .collect();
@@ -417,6 +564,23 @@ impl Report {
             "  anti-disassembly       {} overlapping instructions, {} decoder disagreements",
             file.overlapping_instructions, file.decoder_disagreements
         );
+        if let Some(hidden) = &self.metrics.hidden_features {
+            let _ = writeln!(
+                out,
+                "  hidden API references  {}",
+                hidden.api_references.describe()
+            );
+            let _ = writeln!(
+                out,
+                "  hidden strings         {}",
+                hidden.strings.describe()
+            );
+            let _ = writeln!(
+                out,
+                "  hidden rule matches    {}",
+                hidden.rule_matches.describe()
+            );
+        }
         if !self.warnings.is_empty() {
             let _ = writeln!(out);
             let _ = writeln!(out, "warnings");

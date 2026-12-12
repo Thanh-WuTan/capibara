@@ -352,6 +352,7 @@ file_string("memset", "ascii").
 file_string("minimum", "ascii").
 file_string("multiply_high", "ascii").
 file_string("read_timestamp", "ascii").
+file_string("sduxsdu", "ascii") from string_decryption.
 file_string("secret.8", "ascii").
 file_string("sha_rounds", "ascii").
 file_string("sse_dot", "ascii").
@@ -2039,6 +2040,7 @@ reference(0x4014de, 0x4030a0).
 reference(0x401512, 0x401000).
 reference(0x401555, 0x402024).
 reference(0x40156e, 0x403080).
+reference(0x40157b, 0x403080) from string_decryption.
 reference(0x401580, 0x403080).
 reference(0x40158b, 0x402040).
 reference(0x401593, 0x403060).
@@ -2128,6 +2130,7 @@ section(".rodata", 0x402000, 0x40204c, "r--", 3443).
 section(".text", 0x401000, 0x4016c7, "r-x", 0x176f).
 string(0x402024, "VirtualAlloc", "ascii").
 string(0x403080, "1&7:1&7", "ascii").
+string(0x403080, "sduxsdu", "ascii") from string_decryption.
 syscall(0x4014c9, "exit").
 tail_call(0x4011b7).
 tail_call(0x4011c7).

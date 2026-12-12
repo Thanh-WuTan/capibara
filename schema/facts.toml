@@ -71,7 +71,7 @@ description = "A library that the file needs, in lowercase."
 [[predicate]]
 name = "import"
 arguments = ["library: string", "name: string", "slot: int"]
-description = "An imported function or variable. Library is in lowercase, and empty for ELF imports whose library the file doesn't record. Imports by ordinal have the name #N, and also their known name if Capibara knows the ordinal. Slot is the address of the import address table or global offset table entry, or 0."
+description = "An imported function or variable. Library is in lowercase, and empty for ELF imports whose library the file doesn't record. Imports by ordinal have the name #N, and also their known name if Capibara knows the ordinal. Slot is the address of the import address table or global offset table entry, or 0. Normalization adds the functions that the program finds at run time, with the source of the pass that found them; their slot is the global variable that holds the function's address, or 0 when the program calls the address without storing it."
 
 [[predicate]]
 name = "export"
@@ -106,12 +106,12 @@ description = "A property of the whole file. Name is embedded_pe, for a PE file 
 [[predicate]]
 name = "string"
 arguments = ["address: int", "text: string", "encoding: string"]
-description = "A string of at least four characters that ends with a zero, at an address that code or a relocated pointer refers to. Encoding is ascii or utf16."
+description = "A string of at least four characters that ends with a zero, at an address that code or a relocated pointer refers to. Encoding is ascii or utf16. Normalization adds the strings that the program builds or decodes at run time, with the source of the pass that found them. Those outside the image, such as strings on the stack, have synthetic addresses from 0xfff0000000000000, which name the string and nothing else."
 
 [[predicate]]
 name = "file_string"
 arguments = ["text: string", "encoding: string"]
-description = "A run of at least six printable characters anywhere in the file's bytes, as the strings tool finds them. Encoding is ascii or utf16."
+description = "A run of at least six printable characters anywhere in the file's bytes, as the strings tool finds them, or a string of at least six characters that normalization recovered. Encoding is ascii or utf16."
 
 [[predicate]]
 name = "pointer"
@@ -215,7 +215,7 @@ description = "The displacement of a memory operand with a base or index registe
 [[predicate]]
 name = "reference"
 arguments = ["site: int", "address: int"]
-description = "An instruction refers to an address in the image: a memory operand at a fixed or RIP-relative address, or an immediate operand that is an address in the image."
+description = "An instruction refers to an address in the image: a memory operand at a fixed or RIP-relative address, or an immediate operand that is an address in the image. Normalization adds references to the strings it recovers, from the call that the function holding a string makes next, or from the call to the function that decoded it."
 
 [[predicate]]
 name = "call"

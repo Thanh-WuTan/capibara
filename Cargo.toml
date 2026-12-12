@@ -17,6 +17,7 @@ capibara-interp = { path = "crates/capibara-interp" }
 capibara-ir = { path = "crates/capibara-ir" }
 capibara-loader = { path = "crates/capibara-loader" }
 capibara-metrics = { path = "crates/capibara-metrics" }
+capibara-normalize = { path = "crates/capibara-normalize" }
 capibara-platform = { path = "crates/capibara-platform" }
 capibara-report = { path = "crates/capibara-report" }
 capibara-rules = { path = "crates/capibara-rules" }

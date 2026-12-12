@@ -168,7 +168,7 @@ fn analyze_writes_a_json_report() {
         String::from_utf8_lossy(&output.stderr)
     );
     let report: serde_json::Value = serde_json::from_str(&stdout(&output)).unwrap();
-    assert_eq!(report["schema_version"], "0.2.0");
+    assert_eq!(report["schema_version"], "0.3.0");
     assert_eq!(report["sample"]["format"], "pe");
     assert_eq!(report["analysis"]["packs"][0]["name"], "starter");
     let rules: Vec<&str> = report["capabilities"]
@@ -639,4 +639,117 @@ fn rules_with_data_flow_match_only_related_calls() {
             "{name}"
         );
     }
+}
+
+#[test]
+fn normalization_reveals_hidden_calls_and_strings() {
+    let scratch = Scratch::new("normalization");
+    let pack = scratch.0.join("hidden");
+    std::fs::create_dir_all(pack.join("rules")).unwrap();
+    std::fs::write(
+        pack.join("pack.toml"),
+        "[pack]\nname = \"hidden\"\nversion = \"0.1.0\"\nschema = \"^0.3\"\n",
+    )
+    .unwrap();
+    std::fs::write(
+        pack.join("rules/hidden.rule"),
+        r#"
+rule allocate_rwx {
+  meta { name = "allocate executable memory" scope = instruction }
+  match(S) :- call_api(S, _, "VirtualAlloc"), arg(S, 3, V), const(V, 0x40).
+}
+rule hashed_api {
+  meta { name = "call a function found by hash" scope = instruction }
+  match(S) :- call_api(S, _, _) from api_hashing.
+}
+rule run_key {
+  meta { name = "reference the Run key" scope = function }
+  match(F) :-
+    in_function(S, F),
+    reference(S, A),
+    string(A, Text, _),
+    contains(Text, "CurrentVersion\\Run").
+}
+"#,
+    )
+    .unwrap();
+    let file = corpus("obfuscated-pe-x86_64.exe");
+    let analyze = |profile: &str| {
+        let output = capibara(&[
+            "analyze",
+            file.to_str().unwrap(),
+            "--no-installed",
+            "--json",
+            "--profile",
+            profile,
+            "--pack",
+            pack.to_str().unwrap(),
+        ]);
+        assert!(output.status.success(), "{output:?}");
+        serde_json::from_str::<serde_json::Value>(&stdout(&output)).unwrap()
+    };
+    let report = analyze("default");
+    let capability = |rule: &str| {
+        report["capabilities"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|capability| capability["rule"] == rule)
+            .unwrap_or_else(|| panic!("no {rule} in {report:#}"))
+            .clone()
+    };
+    let allocate = capability("hidden.allocate_rwx");
+    assert_eq!(
+        allocate["locations"][0]["function_name"],
+        "allocate_executable"
+    );
+    assert_eq!(allocate["locations"][0]["hidden_by"], "api_hashing");
+    assert_eq!(
+        capability("hidden.hashed_api")["locations"]
+            .as_array()
+            .unwrap()
+            .len(),
+        4
+    );
+    assert_eq!(
+        capability("hidden.run_key")["locations"][0]["hidden_by"],
+        "string_decryption"
+    );
+    let normalization = &report["analysis"]["normalization"];
+    assert!(
+        normalization["imports"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|import| import["name"] == "CreateMutexA" && import["pass"] == "runtime_imports"),
+        "{normalization:#}"
+    );
+    let hidden = &report["metrics"]["hidden_features"];
+    assert_eq!(hidden["api_references"]["hidden"], 7, "{hidden:#}");
+    assert_eq!(hidden["rule_matches"]["hidden"], 6, "{hidden:#}");
+
+    // The fast profile doesn't normalize, so none of the rules match.
+    let report = analyze("fast");
+    assert!(report["analysis"]["normalization"].is_null());
+    assert!(report["metrics"]["hidden_features"].is_null());
+    assert_eq!(report["capabilities"], serde_json::json!([]), "{report:#}");
+}
+
+#[test]
+fn snapshots_record_the_sources_of_facts() {
+    let file = corpus("obfuscated-pe-i386.exe");
+    let normalized = stdout(&capibara(&["extract", file.to_str().unwrap()]));
+    assert!(
+        normalized.lines().any(|line| line.starts_with("call_api(")
+            && line.ends_with("\"VirtualAlloc\") from api_hashing.")),
+        "no hidden VirtualAlloc"
+    );
+    assert!(normalized.contains(") from stack_strings."));
+    let plain = stdout(&capibara(&[
+        "extract",
+        "--no-normalize",
+        file.to_str().unwrap(),
+    ]));
+    assert!(!plain.contains(") from "));
+    assert!(plain.lines().count() < normalized.lines().count());
 }

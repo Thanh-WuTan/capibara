@@ -1,0 +1,22 @@
+[package]
+name = "capibara-normalize"
+description = "Normalization passes that recover what obfuscation hides: functions found at run time and strings built or decoded at run time."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[dependencies]
+capibara-disasm.workspace = true
+capibara-facts.workspace = true
+capibara-interp.workspace = true
+capibara-ir.workspace = true
+capibara-loader.workspace = true
+capibara-platform.workspace = true
+
+[dev-dependencies]
+capibara-sleigh.workspace = true
+
+[lints]
+workspace = true

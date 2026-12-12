@@ -2,6 +2,7 @@
 
 mod analyze;
 mod explain;
+mod hidden;
 mod lift;
 mod pack;
 
@@ -128,9 +129,9 @@ struct AnalyzeArgs {
     #[arg(long, default_value_t = capibara_rules::DEFAULT_BUDGET)]
     budget: u64,
 
-    /// How much work to spend on verdicts: fast skips the search for
-    /// execution witnesses, default searches within moderate limits, and
-    /// deep raises the limits.
+    /// How much work to spend on normalization and verdicts: fast skips
+    /// normalization and the search for execution witnesses, default works
+    /// within moderate limits, and deep raises the limits.
     #[arg(long, value_enum, default_value_t = Profile::Default)]
     profile: Profile,
 
@@ -151,11 +152,11 @@ struct AnalyzeArgs {
 /// Analysis profiles.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, ValueEnum)]
 enum Profile {
-    /// Skip the search for execution witnesses.
+    /// Skip normalization and the search for execution witnesses.
     Fast,
-    /// Search for witnesses within moderate limits.
+    /// Normalize and search for witnesses within moderate limits.
     Default,
-    /// Search for witnesses with higher limits.
+    /// Normalize and search for witnesses with higher limits.
     Deep,
 }
 
@@ -172,6 +173,11 @@ struct ExplainArgs {
     /// Explain only the match at this address.
     #[arg(long, value_parser = parse_address)]
     at: Option<u64>,
+
+    /// Don't normalize the file, so that only facts from before
+    /// normalization explain matches.
+    #[arg(long)]
+    no_normalize: bool,
 
     /// Use the rules of the pack in this directory too. Repeat for more
     /// packs.
@@ -209,6 +215,11 @@ struct ExtractArgs {
     /// Write the snapshot to this file instead of standard output.
     #[arg(long, short)]
     output: Option<PathBuf>,
+
+    /// Don't normalize the file, so that the snapshot has only the facts
+    /// from before normalization.
+    #[arg(long)]
+    no_normalize: bool,
 
     /// Identify library functions with the signatures of the pack in this
     /// directory. Repeat for more packs.
