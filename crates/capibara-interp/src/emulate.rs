@@ -971,8 +971,12 @@ impl<'a> Emulator<'a> {
         if text.chars().count() < SHORTEST || self.mostly_known(&text) {
             return;
         }
+        // Text is mostly letters and digits; runs of punctuation are usually
+        // tables or other binary data in the printable range.
+        let alphanumeric = text.chars().filter(char::is_ascii_alphanumeric).count();
         if self.known_strings.contains(&text)
-            || text.chars().filter(char::is_ascii_alphanumeric).count() < 3
+            || alphanumeric < 3
+            || 2 * alphanumeric < text.chars().count()
             || !run.reported.insert((start, text.clone()))
         {
             return;
@@ -998,7 +1002,7 @@ impl<'a> Emulator<'a> {
                 .get(&at)
                 .is_some_and(|(writer, _)| self.loops.contains(writer))
         });
-        run.found.strings.push(RecoveredString {
+        let found = RecoveredString {
             site,
             address: start,
             text,
@@ -1009,7 +1013,18 @@ impl<'a> Emulator<'a> {
                 StringKind::Decoded
             },
             in_image,
-        });
+        };
+        // A string that grew since the last look, as a buffer that a loop
+        // fills across calls, replaces the shorter one.
+        if let Some(earlier) = run.found.strings.iter_mut().find(|earlier| {
+            earlier.address == found.address
+                && earlier.encoding == found.encoding
+                && found.text.starts_with(&earlier.text)
+        }) {
+            *earlier = found;
+            return;
+        }
+        run.found.strings.push(found);
     }
 }
 

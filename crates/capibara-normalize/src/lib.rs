@@ -151,8 +151,9 @@ struct Findings {
     slots: BTreeMap<u64, BTreeSet<(String, String, &'static str)>>,
     /// Functions that calls reached, by call site.
     sites: BTreeMap<u64, BTreeSet<(String, String, &'static str)>>,
-    /// Strings, by site, address, text, and encoding, with their pass.
-    strings: BTreeSet<(u64, u64, bool, String, &'static str, &'static str)>,
+    /// Strings, by site, text, encoding, and pass, with the address of the
+    /// first one found and whether it is in the image.
+    strings: BTreeMap<(u64, String, &'static str, &'static str), (u64, bool)>,
 }
 
 /// Normalizes a file whose code and facts extraction already found.
@@ -236,14 +237,10 @@ pub fn normalize(
                         StringKind::Stack => "stack_strings",
                         StringKind::Decoded => "string_decryption",
                     };
-                    findings.strings.insert((
-                        string.site,
-                        string.address,
-                        string.in_image,
-                        string.text,
-                        string.encoding,
-                        pass,
-                    ));
+                    findings
+                        .strings
+                        .entry((string.site, string.text, string.encoding, pass))
+                        .or_insert((string.address, string.in_image));
                 }
             }
         }
@@ -360,7 +357,7 @@ pub fn normalize(
     // image or at a synthetic address, and a reference from its site.
     let mut synthetic_strings: BTreeMap<(String, &'static str), u64> = BTreeMap::new();
     let mut next_string = SYNTHETIC_STRINGS;
-    for (site, address, in_image, text, encoding, pass) in &findings.strings {
+    for ((site, text, encoding, pass), (address, in_image)) in &findings.strings {
         let address = if *in_image {
             *address
         } else {
