@@ -139,15 +139,15 @@ pub struct Compiled {
     /// The input relations that hold only the facts of some sources, by
     /// predicate name and the sorted names of the sources.
     pub restricted_inputs: BTreeMap<(String, Vec<String>), RelationId>,
+    /// The names of the derived predicates of the schema, such as within
+    /// and flows.
+    pub derived: BTreeSet<String>,
 }
 
 impl Compiled {
-    /// Returns a copy that evaluates only what the given rules, by index,
-    /// need, and records how every derived fact was derived, not only the
-    /// matches of rules. Explanations then show why derived predicates such
-    /// as flows and reaches hold. Recording derivations costs memory, which
-    /// limiting the rules keeps small.
-    pub fn for_explaining(&self, rules: &[usize]) -> Compiled {
+    /// Returns the relations that the given rules, by index, depend on,
+    /// with the rules' own relations.
+    fn needed(&self, rules: &[usize]) -> HashSet<RelationId> {
         let mut needed: HashSet<RelationId> = rules
             .iter()
             .map(|&index| self.rules[index].relation)
@@ -170,10 +170,55 @@ impl Compiled {
                 break;
             }
         }
+        needed
+    }
+
+    /// Returns a copy that evaluates only what the given rules, by index,
+    /// need. Other rules have no matches in its runs.
+    pub fn narrowed(&self, rules: &[usize]) -> Compiled {
+        let needed = self.needed(rules);
         let mut copy = self.clone();
         copy.program
             .rules
             .retain(|rule| needed.contains(&rule.head));
+        copy
+    }
+
+    /// Returns true if a rule, by index, depends on a derived predicate of
+    /// the schema, which can relate facts of different functions.
+    pub fn uses_derived(&self, rule: usize) -> bool {
+        self.needed(&[rule])
+            .iter()
+            .any(|relation| self.derived.contains(&self.program.info(*relation).name))
+    }
+
+    /// Returns the rules, by index, that depend on facts of any of the
+    /// given schema predicates.
+    pub fn rules_reading(&self, predicates: &BTreeSet<String>) -> Vec<usize> {
+        let inputs: HashSet<RelationId> = self
+            .inputs
+            .iter()
+            .filter(|(name, _)| predicates.contains(*name))
+            .map(|(_, &relation)| relation)
+            .chain(
+                self.restricted_inputs
+                    .iter()
+                    .filter(|((name, _), _)| predicates.contains(name))
+                    .map(|(_, &relation)| relation),
+            )
+            .collect();
+        (0..self.rules.len())
+            .filter(|&index| !self.needed(&[index]).is_disjoint(&inputs))
+            .collect()
+    }
+
+    /// Returns a copy that evaluates only what the given rules, by index,
+    /// need, and records how every derived fact was derived, not only the
+    /// matches of rules. Explanations then show why derived predicates such
+    /// as flows and reaches hold. Recording derivations costs memory, which
+    /// limiting the rules keeps small.
+    pub fn for_explaining(&self, rules: &[usize]) -> Compiled {
+        let mut copy = self.narrowed(rules);
         let derived: HashSet<RelationId> =
             copy.program.rules.iter().map(|rule| rule.head).collect();
         for (index, relation) in copy.program.relations.iter_mut().enumerate() {
@@ -694,6 +739,11 @@ pub fn compile(packs: &[PackSource]) -> (Option<Compiled>, Vec<Diagnostic>) {
             rules,
             inputs,
             restricted_inputs,
+            derived: predicates
+                .iter()
+                .filter(|(_, entry)| entry.kind == Kind::Derived)
+                .map(|(name, _)| name.clone())
+                .collect(),
         }),
         diagnostics,
     )
