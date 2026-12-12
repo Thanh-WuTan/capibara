@@ -31,7 +31,7 @@ fn normalized(name: &str) -> Normalized {
     )
 }
 
-fn function(image: &Image, name: &str) -> u64 {
+fn function_address(image: &Image, name: &str) -> u64 {
     image
         .symbols
         .iter()
@@ -68,22 +68,22 @@ fn finds_functions_that_the_program_hides() {
         let facts = &normalized.facts;
         let image = &normalized.image;
         assert_eq!(
-            api_calls(facts, function(image, "allocate_executable")),
+            api_calls(facts, function_address(image, "allocate_executable")),
             pairs(&[("VirtualAlloc", "api_hashing")]),
             "{name}"
         );
         assert_eq!(
-            api_calls(facts, function(image, "debugger_present")),
+            api_calls(facts, function_address(image, "debugger_present")),
             pairs(&[("IsDebuggerPresent", "api_hashing")]),
             "{name}"
         );
         assert_eq!(
-            api_calls(facts, function(image, "run_payload")),
+            api_calls(facts, function_address(image, "run_payload")),
             pairs(&[("CreateProcessA", "api_hashing")]),
             "{name}"
         );
         assert_eq!(
-            api_calls(facts, function(image, "persist")),
+            api_calls(facts, function_address(image, "persist")),
             pairs(&[
                 ("LoadLibraryA", "api_hashing"),
                 ("GetProcAddress", ORIGINAL),
@@ -94,7 +94,7 @@ fn finds_functions_that_the_program_hides() {
         );
         // CreateMutexA goes through a global variable from another function.
         assert_eq!(
-            api_calls(facts, function(image, "hold_mutex")),
+            api_calls(facts, function_address(image, "hold_mutex")),
             pairs(&[("CreateMutexA", "runtime_imports")]),
             "{name}"
         );
@@ -162,7 +162,7 @@ fn finds_strings_that_the_program_hides() {
             );
         }
         // Each string has a reference from the function that uses it.
-        let persist = function(&normalized.image, "persist");
+        let persist = function_address(&normalized.image, "persist");
         let run_key = facts
             .relation("string")
             .find(|terms| {
@@ -201,4 +201,45 @@ fn keeps_the_facts_from_before_normalization() {
     assert!(original.relation("call_indirect").count() >= 5);
     assert!(normalized.summary.rounds >= 1);
     assert!(!normalized.summary.partial);
+}
+
+#[test]
+fn finds_functions_that_linux_programs_look_up_by_name() {
+    let normalized = normalized("obfuscated-elf-x86_64");
+    let facts = &normalized.facts;
+    let image = &normalized.image;
+    for (function, name) in [
+        ("open_connection", "socket"),
+        ("open_connection", "connect"),
+        ("host_name_length", "gethostname"),
+        ("make_executable", "chmod"),
+        ("run_shell", "execve"),
+    ] {
+        assert!(
+            api_calls(facts, function_address(image, function))
+                .contains(&(name.to_string(), "runtime_imports".to_string())),
+            "{name} in {function}"
+        );
+    }
+    // The socket call has its arguments: AF_INET, SOCK_STREAM, IPPROTO_TCP.
+    let site = facts
+        .relation("call_api")
+        .find(|terms| terms[2] == Term::str("socket"))
+        .map(|terms| terms[0].clone())
+        .unwrap();
+    for (index, value) in [(0, 2), (1, 1), (2, 6)] {
+        let argument = facts
+            .relation("arg")
+            .find(|terms| terms[0] == site && terms[1] == Term::Int(index))
+            .map(|terms| terms[2].clone())
+            .unwrap_or_else(|| panic!("no argument {index}"));
+        assert!(facts.contains("const", &[argument, Term::Int(value)]));
+    }
+    let strings: BTreeSet<&str> = facts
+        .relation_with_sources("string")
+        .filter(|(_, source)| *source == "string_decryption")
+        .filter_map(|(terms, _)| terms[1].as_str())
+        .collect();
+    assert!(strings.contains("/bin/sh"), "{strings:?}");
+    assert!(strings.contains("/tmp/.capibara"), "{strings:?}");
 }

@@ -1,8 +1,9 @@
 #!/usr/bin/env python3
-"""Prints the hash constants and encrypted strings of obfuscated.c.
+"""Prints the hash constants and encrypted strings of the obfuscated test
+programs, obfuscated.c and obfuscated-linux.c.
 
 Run it after changing a hash, the key, or a hidden string, and copy its
-output into obfuscated.c.
+output into the programs.
 """
 
 KEY = 0x5A
@@ -16,6 +17,16 @@ STRINGS = {
     "reg_set_value": "RegSetValueExA",
     "mutex_name": "capibara-test-mutex",
     "payload_path": "C:\\ProgramData\\capibara.exe",
+}
+LINUX_STRINGS = {
+    "name_0": "libc.so.6",
+    "name_1": "socket",
+    "name_2": "connect",
+    "name_3": "gethostname",
+    "name_4": "chmod",
+    "name_5": "execve",
+    "text_0": "/bin/sh",
+    "text_1": "/tmp/.capibara",
 }
 
 
@@ -44,13 +55,16 @@ def encrypt(text):
 
 
 def main():
+    print("// obfuscated.c")
     for name in MODULES:
         print(f"#define HASH_{name.split('.')[0].upper()} 0x{module_hash(name):08x}u")
     for name in FUNCTIONS:
         print(f"#define HASH_{name.upper()} 0x{export_hash(name):08x}u")
-    for variable, text in STRINGS.items():
-        values = ", ".join(f"0x{byte:02x}" for byte in encrypt(text))
-        print(f"static const uint8_t {variable}[] = {{{values}}};")
+    for program, strings in [("obfuscated.c", STRINGS), ("obfuscated-linux.c", LINUX_STRINGS)]:
+        print(f"// {program}")
+        for variable, text in strings.items():
+            values = ", ".join(f"0x{byte:02x}" for byte in encrypt(text))
+            print(f"static const uint8_t {variable}[] = {{{values}}};")
 
 
 if __name__ == "__main__":
