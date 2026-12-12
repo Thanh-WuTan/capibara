@@ -515,7 +515,7 @@ pub fn find_witness(context: &Context, target: Target, limits: &Limits) -> Searc
                 });
             }
             Ok(false) => reasons.push(format!(
-                "no feasible path along the chain from {:#x}",
+                "no feasible path among the paths tried along the chain from {:#x}",
                 chain[0].function
             )),
             Err(reason) => reasons.push(reason),
