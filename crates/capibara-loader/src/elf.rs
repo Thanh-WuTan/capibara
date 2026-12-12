@@ -214,6 +214,7 @@ where
         symbols: Vec::new(),
         function_starts: Vec::new(),
         pointers: Vec::new(),
+        guard_slots: Vec::new(),
         got: None,
         clr: None,
         packing_signs: Vec::new(),

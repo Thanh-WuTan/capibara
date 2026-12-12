@@ -398,6 +398,7 @@ impl Program {
                     .map(|bytes| (function.entry, bytes))
             })
             .collect();
+        let mut unknown = Vec::new();
         for function in self.functions.values() {
             for call in function.calls.iter().filter(|call| !call.tail) {
                 let target = match call.target {
@@ -412,13 +413,172 @@ impl Program {
                     CallTarget::Import(slot) => import_stack_change(image, slot),
                     CallTarget::Function(entry) => popped.get(&entry).map(|bytes| size + bytes),
                     CallTarget::Unknown => None,
-                };
-                if let Some(change) = change {
-                    model.stack_changes.insert(call.address, change);
+                }
+                // A caller that removes the arguments itself calls a function
+                // that removes only the return address.
+                .or_else(|| {
+                    (self.caller_removes_arguments(language, &model, call.address)
+                        || self.calls_guard_check(image, language, call.address))
+                    .then_some(size)
+                });
+                match change {
+                    Some(change) => {
+                        model.stack_changes.insert(call.address, change);
+                    }
+                    None => unknown.push((function.entry, call.address)),
                 }
             }
         }
+        // A callee that the caller doesn't clean up after removes the
+        // arguments that the caller pushed, as stdcall functions do. Calls
+        // whose changes are known by now tell which pushes belong to which
+        // call.
+        for (entry, call) in unknown {
+            if let Some(bytes) = self.pushed_bytes(image, &self.functions[&entry], &model, call) {
+                model.stack_changes.insert(call, size + bytes);
+            }
+        }
         model
+    }
+
+    /// Returns the number of bytes that the instructions just before a call,
+    /// in its block, push: pushes count, and calls that leave the stack
+    /// pointer as it was are skipped. Returns `None` if something else
+    /// changes the stack pointer first.
+    fn pushed_bytes(
+        &self,
+        image: &Image,
+        function: &Function,
+        model: &CallModel,
+        call: u64,
+    ) -> Option<u64> {
+        let stack_pointer = model.stack_pointer?;
+        let block = function
+            .blocks
+            .iter()
+            .find(|block| block.instructions.contains(&call))?;
+        let position = block.instructions.iter().position(|&site| site == call)?;
+        let word = u64::from(stack_pointer.size);
+        // Pushes in the prologue save registers; they aren't arguments.
+        let prologue = if block.start == function.entry {
+            self.prologue_length(image, block)
+        } else {
+            0
+        };
+        let mut bytes = 0;
+        for &site in block.instructions[prologue.min(position)..position]
+            .iter()
+            .rev()
+        {
+            let insn = self.instructions.get(&site)?;
+            if matches!(insn.flow, Flow::Call(_) | Flow::IndirectCall) {
+                if model.stack_changes.get(&site) == Some(&word) {
+                    continue;
+                }
+                return Some(bytes);
+            }
+            let writes: Vec<&capibara_ir::PcodeOp> = insn
+                .instruction
+                .ops
+                .iter()
+                .filter(|op| op.output == Some(stack_pointer))
+                .collect();
+            match writes.as_slice() {
+                [] => continue,
+                [op] if op.opcode == capibara_ir::Opcode::IntSub
+                    && op.inputs.first() == Some(&stack_pointer)
+                    && insn
+                        .instruction
+                        .ops
+                        .iter()
+                        .any(|store| store.opcode == capibara_ir::Opcode::Store) =>
+                {
+                    bytes += op.inputs.get(1).map_or(0, |amount| amount.offset);
+                }
+                _ => return Some(bytes),
+            }
+        }
+        Some(bytes)
+    }
+
+    /// Returns the number of instructions at the start of a function's
+    /// entry block that set up a 32-bit frame: pushes of registers, `mov
+    /// ebp, esp`, and `sub esp` with an immediate.
+    fn prologue_length(&self, image: &Image, block: &Block) -> usize {
+        block
+            .instructions
+            .iter()
+            .take_while(|&&site| {
+                let mut bytes = [0u8; 2];
+                image.read(site, &mut bytes);
+                matches!(
+                    bytes,
+                    [0x50..=0x57, _] | [0x89, 0xe5] | [0x8b, 0xec] | [0x83 | 0x81, 0xec]
+                )
+            })
+            .count()
+    }
+
+    /// Returns true if a call goes through a slot of Control Flow Guard,
+    /// whose check function removes no arguments: it takes the address to
+    /// check in a register.
+    fn calls_guard_check(&self, image: &Image, language: &LanguageInfo, call: u64) -> bool {
+        if image.guard_slots.is_empty() {
+            return false;
+        }
+        let Some(insn) = self.instructions.get(&call) else {
+            return false;
+        };
+        // The slot is a memory operand, which p-code reads either as a
+        // varnode in memory or with a load from a constant address.
+        insn.instruction.ops.iter().any(|op| {
+            let loads_slot = op.opcode == capibara_ir::Opcode::Load
+                && op.inputs.get(1).is_some_and(|address| {
+                    language.is_constant(address) && image.guard_slots.contains(&address.offset)
+                });
+            let reads_slot = op.inputs.iter().any(|input| {
+                input.space == language.code_space && image.guard_slots.contains(&input.offset)
+            });
+            loads_slot || reads_slot
+        })
+    }
+
+    /// Returns true if the code after a call adds a constant to the stack
+    /// pointer before anything else changes it, as callers of functions
+    /// with the cdecl convention do to remove the arguments.
+    fn caller_removes_arguments(
+        &self,
+        language: &LanguageInfo,
+        model: &CallModel,
+        call: u64,
+    ) -> bool {
+        let Some(stack_pointer) = model.stack_pointer else {
+            return false;
+        };
+        let Some(insn) = self.instructions.get(&call) else {
+            return false;
+        };
+        let mut address = insn.instruction.next_address();
+        for _ in 0..6 {
+            let Some(insn) = self.instructions.get(&address) else {
+                return false;
+            };
+            for op in &insn.instruction.ops {
+                if op.output == Some(stack_pointer) {
+                    return op.opcode == capibara_ir::Opcode::IntAdd
+                        && op.inputs.first() == Some(&stack_pointer)
+                        && op
+                            .inputs
+                            .get(1)
+                            .is_some_and(|amount| language.is_constant(amount));
+                }
+            }
+            if insn.flow != Flow::FallThrough {
+                return false;
+            }
+            address = insn.instruction.next_address();
+        }
+        false
     }
 
     /// Returns the number of argument bytes that every return of a function
