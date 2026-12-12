@@ -100,7 +100,7 @@ This document covers the first release: static analysis of PE and ELF files for 
 | NFR-2 | Deterministic: the same input, rules, settings, and Capibara version always produce the same output. Budgets count units of work, not wall-clock time, wherever possible. |
 | NFR-3 | Safe with hostile input: malformed or adversarial files must not crash or hang Capibara. Capibara never executes the sample natively. |
 | NFR-4 | Bounded: every analysis step has a configurable budget. When a budget runs out, Capibara returns partial results and marks them as partial. |
-| NFR-5 | Performance: under 60 seconds for a 1 MB PE or ELF file with the default profile on a current laptop. After milestone M2, which added data flow and witness search, files of about a million instructions take under 50 seconds with the default profile, so the target stays. |
+| NFR-5 | Performance: under 60 seconds for a 1 MB PE or ELF file with the default profile on a current laptop. After milestone M3, which added normalization and witnesses that are the same in every run, files of about a million instructions take under 60 seconds with the default profile, so the target stays. |
 | NFR-6 | Platforms: Linux on x86-64 first. Windows and macOS builds by milestone M5. |
 | NFR-7 | Offline builds: the build doesn't download anything. Third-party sources are vendored at pinned versions. |
 | NFR-8 | Stable interfaces: the fact schema and the report schema follow semantic versioning. |
@@ -183,7 +183,7 @@ Capibara is a Rust workspace. Each component is a crate.
 | `capibara-cli` | Provides the `capibara` command. |
 | `capibara-difftest` | Compares Sleigh's decoding with the `iced-x86` decoder. A development tool, not part of the `capibara` command. |
 
-Milestones M0, M1, and M2 built every crate except `capibara-normalize`, which arrives with M3.
+Milestones M0 to M3 built every crate. The abstract mode of `capibara-interp` arrives with M4.
 
 The repository has the following layout:
 
@@ -341,7 +341,7 @@ The concrete and symbolic modes need a model of the operating system. The first 
 - The export name lists from the platform data.
 - Stubs for a small set of API functions, such as memory allocation, string functions, `LoadLibrary`, `GetProcAddress`, and `dlsym`.
 
-The symbolic mode uses Z3 through the `z3` crate at first, which builds Z3 from source and links it statically. Milestone M4 evaluates Bitwuzla for faster bit-vector solving. M2 built the concrete and symbolic modes, and the stubs for calls that witnesses don't follow; [data-flow-and-verdicts.md](data-flow-and-verdicts.md#the-interpreter) describes them.
+The symbolic mode uses Z3 through the `z3` crate at first, which builds Z3 from source and links it statically. Milestone M4 evaluates Bitwuzla for faster bit-vector solving. M2 built the concrete and symbolic modes, and the stubs for calls that witnesses don't follow; [data-flow-and-verdicts.md](data-flow-and-verdicts.md#the-interpreter) describes them. M3 built the emulator and the operating system model for Windows and Linux; [normalization.md](normalization.md#the-emulator) describes them and lists the functions that have stubs.
 
 ### Normalization
 
@@ -349,17 +349,19 @@ Normalization passes remove common obfuscation. Each pass adds new facts and mar
 
 The first release includes the following passes:
 
-| Pass | What it does |
-|---|---|
-| Runtime imports | Resolves functions looked up by constant name, for example through `GetProcAddress` or `dlsym`. |
-| API hashing | Finds loops that walk export tables, emulates the hash routine over known export names, and matches the results against constants in the code. |
-| Stack strings | Emulates blocks that build strings on the stack. |
-| String decryption | Emulates functions that write printable data to memory, similar to the approach of FLARE's FLOSS tool. |
-| Constant branches | Removes branches that the abstraction depth analysis proves always go the same way. |
-| Expression simplification | Simplifies arithmetic and MBA expressions with e-graphs, using the `egg` crate. |
-| Control-flow unflattening | Detects dispatcher blocks and recovers the original edges by tracking the state variable with the symbolic interpreter. |
+| Pass | What it does | Milestone |
+|---|---|---|
+| Runtime imports | Resolves functions looked up by name, for example through `GetProcAddress` or `dlsym`. | M3 |
+| API hashing | Resolves functions that the program finds by walking export tables, usually by comparing hashes of names. | M3 |
+| Stack strings | Recovers strings that the program builds on the stack. | M3 |
+| String decryption | Recovers strings that the program decodes at run time, similar to the approach of FLARE's FLOSS tool. | M3 |
+| Constant branches | Removes branches that the abstraction depth analysis proves always go the same way. | M4 |
+| Expression simplification | Simplifies arithmetic and MBA expressions with e-graphs, using the `egg` crate. | M4 |
+| Control-flow unflattening | Detects dispatcher blocks and recovers the original edges by tracking the state variable with the symbolic interpreter. | Later |
 
-Every pass that changes control flow checks its result. It uses the symbolic interpreter to confirm, within a budget, that the rewritten region behaves the same as the original region. If the check fails or runs out of budget, the pass discards its change and records a warning.
+The four passes of M3 share one mechanism instead of four analyses. Normalization emulates the functions where hidden calls and strings are likely, in the operating system model, and reads what the program computed: the library functions that calls reach, how the program found them, and the strings that it wrote. API hashing doesn't need to recognize the hash routine, because the emulator runs the program's own code over export directories that the model provides. [normalization.md](normalization.md) describes the passes and how they choose functions.
+
+Every pass that changes control flow checks its result. It uses the symbolic interpreter to confirm, within a budget, that the rewritten region behaves the same as the original region. If the check fails or runs out of budget, the pass discards its change and records a warning. The passes of M3 don't rewrite code: they add imports and strings, and code recovery runs again when a function they find never returns.
 
 ### Fact schema
 
@@ -367,9 +369,9 @@ The fact schema is the contract between Capibara and the rules. Rules depend onl
 
 The schema follows semantic versioning. Adding a predicate is a minor version change. Changing the meaning or the arguments of a predicate is a major version change. Each rule pack declares the schema versions it supports. The schema stays at version 0 while the design settles, and version 1.0 is published in milestone M5.
 
-From milestone M3, every fact carries a source tag that names the stage or pass that produced it. Rules can restrict a match to facts from a given source, and the metrics use the tags to compare the program before and after normalization.
+From milestone M3, every fact carries a source tag that names the stage or pass that produced it: `original` for extraction from the file, the name of a normalization pass, or `recovery` for other facts of the code recovered after normalization. Rules can restrict an atom of a schema predicate to some sources, as in `call_api(S, _, "VirtualAlloc") from api_hashing`, and the metrics use the tags to compare the program before and after normalization. Strings and import slots that normalization recovers without an address in the image have synthetic addresses, from `0xfff0000000000000`.
 
-The following table shows a first draft of the extracted predicates. Argument positions start at zero. Library names are stored in lowercase. Schema 0.2, in `schema/facts.toml`, has these predicates, with more detail than this draft, except the predicates for the formal metrics, which arrive with the milestones that compute them. M1 defined schema 0.1 without data flow, and M2 added data flow, reachability, and library functions. In schema 0.2, a value points to a string when `const(Value, Address)` and `string(Address, Text, Encoding)` hold.
+The following table shows a first draft of the extracted predicates. Argument positions start at zero. Library names are stored in lowercase. Schema 0.3, in `schema/facts.toml`, has these predicates, with more detail than this draft, except the predicates for the formal metrics, which arrive with the milestones that compute them. M1 defined schema 0.1 without data flow, M2 added data flow, reachability, and library functions, and M3 added the sources of facts. In schema 0.3, a value points to a string when `const(Value, Address)` and `string(Address, Text, Encoding)` hold.
 
 | Predicate | Meaning |
 |---|---|
@@ -595,7 +597,7 @@ These metrics are well known and inexpensive. Capibara reports them as a baselin
 
 #### Hidden feature ratio
 
-The share of API references, strings, constants, and rule matches that are visible only after normalization. Capibara breaks this ratio down by pass, for example: "62 percent of API references were hidden by API hashing." This metric measures how much the obfuscation hides from a pattern matcher.
+The share of API references, strings, constants, and rule matches that are visible only after normalization. Capibara breaks this ratio down by pass, for example: "62 percent of API references were hidden by API hashing." This metric measures how much the obfuscation hides from a pattern matcher. M3 computes it for API references, strings, and rule matches; constants follow with the passes of M4 that recover them. A rule match is hidden if the rules don't match at the same location on the facts from before normalization, and it belongs to the first pass whose facts, with those of recovery, show it, or to several passes when no single pass does.
 
 #### Branch bias
 
@@ -651,9 +653,11 @@ Capibara reports each metric per function and per file, and it lists the most ob
 
 The `analyze` command accepts a profile:
 
-- `fast` skips witnesses and model counting.
+- `fast` skips normalization, witnesses, and model counting.
 - `default` runs everything within moderate budgets.
 - `deep` raises all budgets.
+
+The `extract` and `explain` commands normalize the file unless `--no-normalize` says otherwise, so that snapshots and explanations include the facts that only normalization shows, with their sources. For raw code, such as shellcode, `--raw` gives the architecture and `--os` the system it runs on.
 
 #### Report
 
@@ -661,11 +665,10 @@ The JSON report contains the following top-level fields:
 
 - `schema_version` and `tool_version`.
 - `sample`: hash, format, architecture, size, and signs of packing.
-- `analysis`: profile, budgets, analysis assumptions, the passes that ran with their work counts, and the installed rule packs with their versions.
-- `capabilities`: one entry per match, with the rule name, pack, verdict, locations, ATT&CK and MBC identifiers, whether the match is inside library code, and a reference to its evidence.
+- `analysis`: profile, budgets, analysis assumptions, the normalization passes that ran with their work counts and the functions and strings they found, and the installed rule packs with their versions.
+- `capabilities`: one entry per match, with the rule name, pack, verdict, locations, ATT&CK and MBC identifiers, whether the match is inside library code, the normalization pass that a location needs if only normalization shows it, and a reference to its evidence.
 - `evidence`: derivations and witnesses.
-- `metrics`: file-level and function-level metrics.
-- `hidden_features`: features revealed by each normalization pass.
+- `metrics`: file-level and function-level metrics, and the hidden feature ratio by normalization pass.
 - `warnings`: partial results, exhausted budgets, and failed checks.
 
 #### Fact cache
@@ -868,6 +871,8 @@ Exit criteria:
 
 ### M3: Normalization
 
+Status: complete. capa's test files are malware, so M3 measured on five test programs that hide their calls and strings the way malware does, for Windows, Linux, and shellcode: capa matches 18 rules on them, and Capibara matches those and 27 more that only normalization shows. [normalization.md](normalization.md) reports the results.
+
 Deliverables:
 
 - Concrete interpreter with the operating system model.
@@ -937,7 +942,6 @@ Exit criteria:
 ## Open questions
 
 - Should Capibara patch the vendored x86 specification for the bugs that M0 found, or only report them upstream and work around them?
-- Which API functions does the operating system model need for the first release?
 - Which project license should Capibara use?
 - How should Capibara use GMP, which Bitwuzla and ApproxMC need, given its license?
 

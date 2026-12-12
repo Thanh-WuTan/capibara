@@ -2,7 +2,7 @@
 
 This document describes the pipeline that milestone M1 built, from loading a file to writing a report, and reports what M1 measured. The design document, [design.md](design.md), gives the reasons for the overall approach. This document records the decisions that M1 made and the evidence behind them.
 
-Milestone M2 extended this pipeline with data flow, reachability, library functions, and verdicts, in fact schema 0.2 and report schema 0.2. [data-flow-and-verdicts.md](data-flow-and-verdicts.md) describes those changes; this document describes the pipeline as M1 left it.
+Milestone M2 extended this pipeline with data flow, reachability, library functions, and verdicts, in fact schema 0.2 and report schema 0.2, and milestone M3 with normalization, in fact schema 0.3 and report schema 0.3. [data-flow-and-verdicts.md](data-flow-and-verdicts.md) and [normalization.md](normalization.md) describe those changes; this document describes the pipeline as M1 left it.
 
 ## Summary
 

@@ -17,7 +17,7 @@ Analyze a file with the pack:
 capibara analyze --pack examples/packs/starter testdata/bin/features-pe-x86_64.exe
 ```
 
-The snapshots in `tests/snapshots` come from `capibara extract`. After a change to fact extraction or to the test programs, make them again:
+The snapshots in `tests/snapshots` come from `capibara extract`, which normalizes the programs, so they also hold the facts that only normalization finds, with their sources. After a change to fact extraction, normalization, or the test programs, make them again:
 
 ```sh
 capibara extract testdata/bin/features-pe-x86_64.exe -o examples/packs/starter/tests/snapshots/features-pe-x86_64.cfacts

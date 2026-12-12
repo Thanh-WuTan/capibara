@@ -6,7 +6,7 @@ The design is in [docs/design.md](docs/design.md).
 
 ## Status
 
-Capibara is in early development. Three milestones are complete.
+Capibara is in early development. Four milestones are complete.
 
 Milestone M0 built the Sleigh bridge: Ghidra's C++ Sleigh library, built from vendored sources without network access, with embedded x86 and x86-64 specifications and a differential test against the iced-x86 decoder. [docs/sleigh-bridge.md](docs/sleigh-bridge.md) reports what it built and measured.
 
@@ -32,7 +32,16 @@ Milestone M2 added data flow and verdicts:
 - A verdict for every match: confirmed by a witness, possible, or unreachable.
 - The `explain` command.
 
-[docs/data-flow-and-verdicts.md](docs/data-flow-and-verdicts.md) reports what M2 built and measured. Deobfuscation and the formal obfuscation metrics arrive in later milestones.
+[docs/data-flow-and-verdicts.md](docs/data-flow-and-verdicts.md) reports what M2 built and measured.
+
+Milestone M3 added normalization, which recovers what obfuscation hides from pattern matching:
+
+- An emulator that runs the program's own code in a model of the process: on Windows, the environment blocks, the loader's module lists, and export directories, and on Linux, the libraries that `dlopen` and `dlsym` find.
+- Passes that find functions that the program looks up by name or by hashes of export names, and strings that it builds on the stack or decodes. Functions found at run time become imports, so calls to them get facts with their arguments.
+- Sources of facts, so that rules can match before or after normalization, as in `call_api(S, _, "VirtualAlloc") from api_hashing`.
+- The hidden feature ratio: the share of API references, strings, and rule matches that only normalization shows, by pass.
+
+[docs/normalization.md](docs/normalization.md) reports what M3 built and measured. On five test programs that hide their calls and strings the way malware does, capa matches 18 rules, and Capibara with the same rules matches those and 27 more that only normalization shows. The formal obfuscation metrics arrive in M4.
 
 ## Building
 
@@ -61,6 +70,7 @@ capibara analyze --pack examples/packs/starter testdata/bin/features-pe-x86_64.e
 
 ```
 verdicts      8 confirmed, 0 possible, 0 unreachable (default profile)
+normalized    4 functions emulated, 1 found at run time, 1 strings recovered
 
 capabilities (7)
   query the processor with CPUID [confirmed]
@@ -69,13 +79,39 @@ capabilities (7)
   ...
 ```
 
-Each capability and each location has a verdict. Confirmed locations come with a witness: the chain of calls from an entry point, and the inputs that drive execution there, which Capibara replayed. `--profile fast` skips the search for witnesses, and `--profile deep` searches harder.
+Each capability and each location has a verdict. Confirmed locations come with a witness: the chain of calls from an entry point, and the inputs that drive execution there, which Capibara replayed.
+
+Before the rules run, Capibara normalizes the file. On a test program that hides its calls and strings, the starter pack finds capabilities that only normalization shows, and the report says which pass showed them:
+
+```sh
+capibara analyze --pack examples/packs/starter testdata/bin/obfuscated-pe-x86_64.exe
+```
+
+```
+normalized    14 functions emulated, 7 found at run time, 10 strings recovered
+
+capabilities (4)
+  ...
+  allocate memory that can be written and executed [confirmed]
+    starter.host.memory.allocate_rwx [instruction] C0007
+    at 0x14000141d in allocate_executable (confirmed, hidden by api_hashing)
+
+metrics
+  ...
+  hidden API references  7 of 13 (53.8%): 4 api_hashing, 3 runtime_imports
+  hidden strings         9 of 12 (75.0%): 3 stack_strings, 6 string_decryption
+  hidden rule matches    4 of 6 (66.7%): 4 api_hashing
+```
+
+`--profile fast` skips normalization and the search for witnesses, and `--profile deep` normalizes and searches harder.
+
+To analyze shellcode, give its architecture and, if you know it, the system it runs on: `--raw x86_64 --os windows`. Normalization runs raw code in a Windows process unless `--os linux` says otherwise.
 
 With `--json`, it writes the report as JSON, for scripts and agents. The same file, rules, and version always give the same report.
 
-`capibara explain file rule` shows why a rule matched: the facts and clauses that derive each match, including how data flows and how execution reaches code.
+`capibara explain file rule` shows why a rule matched: the facts and clauses that derive each match, including how data flows and how execution reaches code, and which facts only normalization found.
 
-`capibara extract file -o file.cfacts` writes the facts that rules match against to a snapshot.
+`capibara extract file -o file.cfacts` writes the facts that rules match against to a snapshot, with the source of each fact that normalization found. `--no-normalize` leaves those out.
 
 `capibara signatures file --library name -o name.sig` makes signatures of the library functions that a file with symbols contains. A pack ships them under `signatures/`, and Capibara then identifies the same functions in stripped files.
 
@@ -157,7 +193,8 @@ To compare rules that follow data flow with rules that only require calls in one
 | `crates/capibara-loader` | The PE and ELF loader. |
 | `crates/capibara-platform` | Calling conventions and other platform data. |
 | `crates/capibara-disasm` | Code recovery, SSA construction for recovered functions, and the data flow graph. |
-| `crates/capibara-interp` | The concrete and symbolic interpreter, witness search and replay, and verdicts. |
+| `crates/capibara-interp` | The concrete and symbolic interpreter, witness search and replay, verdicts, and the emulator with its process model. |
+| `crates/capibara-normalize` | The normalization passes. |
 | `crates/capibara-facts` | The fact schema, fact extraction, snapshots, and library function signatures. |
 | `crates/capibara-rules` | The rule language, rule packs, and capa import. |
 | `crates/capibara-engine` | The Datalog engine. |

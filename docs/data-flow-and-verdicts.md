@@ -2,6 +2,8 @@
 
 This document describes what milestone M2 added to the pipeline, from data flow to verdicts on matches, and reports what M2 measured. The design document, [design.md](design.md), gives the reasons for the overall approach, and [core-pipeline.md](core-pipeline.md) describes the pipeline that M1 built.
 
+Milestone M3 changed two details that this document describes: values of the data flow graph are numbered by a hash of what they are, so that they are the same in every extraction, and witness search chooses inputs and symbolic addresses so that witnesses are the same in every run. [normalization.md](normalization.md) describes both, along with normalization.
+
 ## Summary
 
 - Rules can follow data: the result of one call to an argument of another, through registers, stack slots, global variables, and calls and returns, in fact schema 0.2. A flow that enters a function through a call returns only to that call.
