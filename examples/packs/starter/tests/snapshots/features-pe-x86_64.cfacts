@@ -2,6 +2,7 @@
 # capibara: 0.1.0
 # schema: 0.2.0
 # sha256: f2a9640791f89e44f6e7454bf5532731272f6d2a6c7bfa8f3663c7232eddb5e2
+address_taken(0x140001100).
 arg(0x1400012d5, 0, 30).
 arg(0x1400012e0, 0, 30).
 arg(0x1400012eb, 0, 30).

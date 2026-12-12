@@ -39,6 +39,7 @@ pub fn extract(data: &[u8], image: &Image, program: &Program, language: &Languag
     }
     instruction_facts(&mut facts, image, program, language, &mut references);
     data_facts(&mut facts, image, program, &references);
+    address_taken_facts(&mut facts, image, program, &references);
     data_flow_facts(&mut facts, image, program, language);
     facts
 }
@@ -808,6 +809,56 @@ fn data_facts(facts: &mut Facts, image: &Image, program: &Program, references: &
             let hex: String = bytes.iter().map(|byte| format!("{byte:02x}")).collect();
             facts.add("bytes", vec![address.into(), hex.into()]);
         }
+    }
+}
+
+/// Adds the functions whose address the program takes: an instruction
+/// refers to it, a relocation stores it, or a pointer-sized word of data
+/// holds it. Files without relocations, such as executables that aren't
+/// position independent, keep tables of function pointers in data that
+/// only the scan of data finds.
+fn address_taken_facts(
+    facts: &mut Facts,
+    image: &Image,
+    program: &Program,
+    references: &BTreeSet<u64>,
+) {
+    let is_function = |address: u64| program.functions.contains_key(&address);
+    let mut taken: BTreeSet<u64> = references
+        .iter()
+        .copied()
+        .filter(|&address| is_function(address))
+        .collect();
+    taken.extend(
+        image
+            .pointers
+            .iter()
+            .map(|pointer| pointer.target)
+            .filter(|&target| is_function(target)),
+    );
+    let size = u64::from(image.arch.pointer_size());
+    for section in image
+        .sections
+        .iter()
+        .filter(|section| !section.permissions.execute)
+    {
+        let mut bytes = vec![0u8; section.file_size.min(section.size) as usize];
+        if !image.read(section.address, &mut bytes) {
+            continue;
+        }
+        let start = section.address.next_multiple_of(size) - section.address;
+        for word in bytes[start as usize..].chunks_exact(size as usize) {
+            let value = match size {
+                4 => u64::from(u32::from_le_bytes(word.try_into().expect("four bytes"))),
+                _ => u64::from_le_bytes(word.try_into().expect("eight bytes")),
+            };
+            if is_function(value) {
+                taken.insert(value);
+            }
+        }
+    }
+    for function in taken {
+        facts.add("address_taken", vec![function.into()]);
     }
 }
 
