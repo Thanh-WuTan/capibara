@@ -3,39 +3,39 @@
 # schema: 0.3.0
 # sha256: 7608c37a35fcf01c8a8fe53b21bd2b034c5aa103f1d54f71a7bafbebfdc1c061
 address_taken(0x401000).
-arg(0x4011b0, 0, 39).
-arg(0x4011b7, 0, 89).
-arg(0x4011c0, 0, 39).
-arg(0x4011c7, 0, 91).
-arg(0x4011d0, 0, 39).
-arg(0x4011d8, 0, 39).
-arg(0x4011e0, 0, 39).
-arg(0x4011e8, 0, 39).
-arg(0x4011f0, 0, 39).
-arg(0x4014e5, 0, 93).
-arg(0x4014e5, 1, 94).
-arg(0x4014ef, 0, 95).
-arg(0x401500, 0, 97).
-arg(0x401500, 1, 98).
-arg(0x40150d, 0, 100).
-arg(0x401523, 0, 102).
-arg(0x401523, 1, 103).
-arg(0x401550, 0, 105).
-arg(0x401550, 1, 106).
-arg(0x401550, 5, 107).
-arg(0x401564, 0, 109).
-arg(0x40157b, 0, 111).
-arg(0x40157b, 2, 112).
-arg(0x401615, 0, 115).
-arg(0x401615, 1, 116).
-arg(0x401628, 0, 117).
-arg(0x401628, 1, 118).
-arg(0x401648, 1, 120).
-arg(0x40165e, 0, 122).
-arg(0x40165e, 1, 123).
-arg(0x401681, 0, 127).
-arg(0x40169c, 0, 129).
-arg(0x40169c, 1, 130).
+arg(0x4011b0, 0, 0x65addbaa922c55a8).
+arg(0x4011b7, 0, 0x5e5772dd0a629c93).
+arg(0x4011c0, 0, 0x65addbaa922c55a8).
+arg(0x4011c7, 0, 0x3878d6f8104e53eb).
+arg(0x4011d0, 0, 0x65addbaa922c55a8).
+arg(0x4011d8, 0, 0x65addbaa922c55a8).
+arg(0x4011e0, 0, 0x65addbaa922c55a8).
+arg(0x4011e8, 0, 0x65addbaa922c55a8).
+arg(0x4011f0, 0, 0x65addbaa922c55a8).
+arg(0x4014e5, 0, 0x81c359cd04bfb94).
+arg(0x4014e5, 1, 0x3a6a5a9d8bbefff3).
+arg(0x4014ef, 0, 0x367c05866d9dbb04).
+arg(0x401500, 0, 0x40445031ca81b6e2).
+arg(0x401500, 1, 0x30c6ecad450a11d2).
+arg(0x40150d, 0, 0x4d95fb65366f7192).
+arg(0x401523, 0, 0x4b5ef217a2b9f9b).
+arg(0x401523, 1, 0x143352a5ffa354ab).
+arg(0x401550, 0, 0x1d43e0ab9ee3f71a).
+arg(0x401550, 1, 0xdc67d27196c520a).
+arg(0x401550, 5, 0x4fd0ef15038dbdc8).
+arg(0x401564, 0, 0x6c40f59b1b6755d4).
+arg(0x40157b, 0, 0x3ec4a217248adc6f).
+arg(0x40157b, 2, 0x1fc9db0e199b924e).
+arg(0x401615, 0, 0x764a46e6b2e43c66).
+arg(0x401615, 1, 0x66cce3622d6c9756).
+arg(0x401628, 0, 0x433f227989e253c6).
+arg(0x401628, 1, 0x52bc85fe0f59f8d6).
+arg(0x401648, 1, 0x22609b81a34e9506).
+arg(0x40165e, 0, 0x543e549b12b7b71).
+arg(0x40165e, 1, 0x14c148ce36a33081).
+arg(0x401681, 0, 0x35f2aab34b6a1684).
+arg(0x40169c, 0, 0x45058afb341e98b0).
+arg(0x40169c, 1, 0x5482ee7fb9963dc0).
 block(0x401000, 0x401000).
 block(0x401010, 0x401010).
 block(0x401020, 0x401020).
@@ -151,39 +151,39 @@ call(0x40166d, 0x401470).
 call(0x401681, 0x401490).
 call(0x40169c, 0x4014b0).
 call(0x4016c2, 0x4014c0).
-call_flow(0x4011b0, 39, 30).
-call_flow(0x4011b7, 89, 28).
-call_flow(0x4011c0, 39, 26).
-call_flow(0x4011c7, 91, 24).
-call_flow(0x4011d0, 39, 26).
-call_flow(0x4011d8, 39, 30).
-call_flow(0x4011e0, 39, 32).
-call_flow(0x4011e8, 39, 34).
-call_flow(0x4011f0, 39, 36).
-call_flow(0x4014e5, 93, 12).
-call_flow(0x4014e5, 94, 13).
-call_flow(0x4014ef, 95, 16).
-call_flow(0x401500, 97, 1).
-call_flow(0x401500, 98, 2).
-call_flow(0x40150d, 100, 20).
-call_flow(0x401523, 102, 22).
-call_flow(0x401523, 103, 23).
-call_flow(0x401550, 105, 38).
-call_flow(0x401550, 106, 39).
-call_flow(0x401550, 107, 42).
-call_flow(0x401564, 109, 44).
-call_flow(0x40157b, 111, 46).
-call_flow(0x40157b, 112, 48).
-call_flow(0x401615, 115, 54).
-call_flow(0x401615, 116, 55).
-call_flow(0x401628, 117, 57).
-call_flow(0x401628, 118, 58).
-call_flow(0x401648, 120, 65).
-call_flow(0x40165e, 122, 67).
-call_flow(0x40165e, 123, 68).
-call_flow(0x401681, 127, 77).
-call_flow(0x40169c, 129, 78).
-call_flow(0x40169c, 130, 79).
+call_flow(0x4011b0, 0x65addbaa922c55a8, 0x346c707f1d92de28).
+call_flow(0x4011b7, 0x5e5772dd0a629c93, 0x425c96608e25bac0).
+call_flow(0x4011c0, 0x65addbaa922c55a8, 0x4c816daa2dd1ffd8).
+call_flow(0x4011c7, 0x3878d6f8104e53eb, 0x1b8f4dd77f693330).
+call_flow(0x4011d0, 0x65addbaa922c55a8, 0x4c816daa2dd1ffd8).
+call_flow(0x4011d8, 0x65addbaa922c55a8, 0x346c707f1d92de28).
+call_flow(0x4011e0, 0x65addbaa922c55a8, 0x768b387ebf95f450).
+call_flow(0x4011e8, 0x65addbaa922c55a8, 0x277d58516dfeb0f8).
+call_flow(0x4011f0, 0x65addbaa922c55a8, 0x1d588107ce527be0).
+call_flow(0x4014e5, 0x81c359cd04bfb94, 0x6d927060002797e).
+call_flow(0x4014e5, 0x3a6a5a9d8bbefff3, 0x2e5831ea098d159e).
+call_flow(0x4014ef, 0x367c05866d9dbb04, 0x54e5f97f909b1d6e).
+call_flow(0x401500, 0x30c6ecad450a11d2, 0x5597bbda8b6911fe).
+call_flow(0x401500, 0x40445031ca81b6e2, 0x2e18b0f681de95de).
+call_flow(0x40150d, 0x4d95fb65366f7192, 0x2da66f8f0ebf110e).
+call_flow(0x401523, 0x4b5ef217a2b9f9b, 0x597085d7dd661d08).
+call_flow(0x401523, 0x143352a5ffa354ab, 0x31f17af3d3db90e8).
+call_flow(0x401550, 0xdc67d27196c520a, 0x65addbaa922c55a8).
+call_flow(0x401550, 0x1d43e0ab9ee3f71a, 0xd2ce68e9bb6d1c8).
+call_flow(0x401550, 0x4fd0ef15038dbdc8, 0x3aa073ab856762a).
+call_flow(0x401564, 0x6c40f59b1b6755d4, 0x46534d6ee37034bd).
+call_flow(0x40157b, 0x1fc9db0e199b924e, 0x5251224e1087dd9c).
+call_flow(0x40157b, 0x3ec4a217248adc6f, 0x214f3816239cf5dd).
+call_flow(0x401615, 0x66cce3622d6c9756, 0x6746ca13179d170f).
+call_flow(0x401615, 0x764a46e6b2e43c66, 0xec5d4f72127b32f).
+call_flow(0x401628, 0x433f227989e253c6, 0x27a2f79ebf515e27).
+call_flow(0x401628, 0x52bc85fe0f59f8d6, 0x23ecbab5c6d207).
+call_flow(0x401648, 0x22609b81a34e9506, 0xd1304e8655aff37).
+call_flow(0x40165e, 0x543e549b12b7b71, 0x43aeabd824dad9d4).
+call_flow(0x40165e, 0x14c148ce36a33081, 0x6b2db6bc2e6575f4).
+call_flow(0x401681, 0x35f2aab34b6a1684, 0x45a24bc92bfbbc4).
+call_flow(0x40169c, 0x45058afb341e98b0, 0x776b0c8ee32b9e94).
+call_flow(0x40169c, 0x5482ee7fb9963dc0, 0x1eea1772ecb61ab4).
 callother(0x401364, "vpcmpeqd_avx2").
 callother(0x401368, "vpsrld_avx2").
 callother(0x401371, "vpmulld_avx2").
@@ -247,23 +247,23 @@ calls(0x4014d0, 0x401470).
 calls(0x4014d0, 0x401490).
 calls(0x4014d0, 0x4014b0).
 calls(0x4014d0, 0x4014c0).
-const(80, 0).
-const(94, 7).
-const(98, 99).
-const(100, 5).
-const(102, 0x401000).
-const(106, 3).
-const(109, 0x402024).
-const(111, 0x403080).
-const(112, 66).
-const(115, 0x4030c0).
-const(116, 0x403040).
-const(117, 0x403010).
-const(118, 0x403000).
-const(120, 16).
-const(123, 0xf0f0f0f).
-const(127, 0x4030a8).
-const(130, 0x9e3779b97f4a7c15).
+const(0x4b5ef217a2b9f9b, 0x401000).
+const(0xdc67d27196c520a, 3).
+const(0x14c148ce36a33081, 0xf0f0f0f).
+const(0x1fc9db0e199b924e, 66).
+const(0x22609b81a34e9506, 16).
+const(0x30c6ecad450a11d2, 99).
+const(0x35f2aab34b6a1684, 0x4030a8).
+const(0x3a6a5a9d8bbefff3, 7).
+const(0x3c85367bf34816b3, 0).
+const(0x3ec4a217248adc6f, 0x403080).
+const(0x433f227989e253c6, 0x403010).
+const(0x4d95fb65366f7192, 5).
+const(0x52bc85fe0f59f8d6, 0x403000).
+const(0x5482ee7fb9963dc0, 0x9e3779b97f4a7c15).
+const(0x66cce3622d6c9756, 0x403040).
+const(0x6c40f59b1b6755d4, 0x402024).
+const(0x764a46e6b2e43c66, 0x4030c0).
 edge(0x4010e0, 0x4010ee, "not_taken").
 edge(0x4010e0, 0x401100, "taken").
 edge(0x4010ee, 0x4010f0, "fall_through").
@@ -356,57 +356,57 @@ file_string("secret.8", "ascii").
 file_string("sha_rounds", "ascii").
 file_string("sse_dot", "ascii").
 file_string("xor_decode", "ascii").
-flow(1, 3).
-flow(2, 3).
-flow(4, 7).
-flow(8, 11).
-flow(12, 15).
-flow(13, 15).
-flow(14, 15).
-flow(16, 19).
-flow(18, 19).
-flow(20, 21).
-flow(24, 25).
-flow(26, 27).
-flow(28, 29).
-flow(30, 31).
-flow(32, 33).
-flow(34, 35).
-flow(36, 37).
-flow(39, 89).
-flow(39, 91).
-flow(46, 50).
-flow(47, 50).
-flow(48, 50).
-flow(67, 72).
-flow(68, 72).
-flow(70, 72).
-flow(71, 72).
-flow(74, 76).
-flow(75, 76).
-flow(81, 43).
-flow(82, 43).
-flow(83, 43).
-flow(84, 43).
-flow(85, 43).
-flow(86, 43).
-flow(87, 43).
-flow(88, 89).
-flow(90, 91).
-flow(92, 73).
-flow(96, 97).
-flow(99, 103).
-flow(99, 105).
-flow(99, 107).
-flow(101, 103).
-flow(101, 105).
-flow(101, 107).
-flow(104, 105).
-flow(104, 107).
-flow(121, 122).
-flow(128, 129).
-flow(131, 93).
-flow(132, 93).
+flow(0x47eb41c4babb391, 0x3878d6f8104e53eb).
+flow(0x6d927060002797e, 0x109641115cbe37d1).
+flow(0x929e24c548f9676, 0x8c8d5c534f771f3).
+flow(0x110db908230d70a7, 0x543e549b12b7b71).
+flow(0x112a5f9436b9fa52, 0x36fcc833efb3375).
+flow(0x1527b72b81a73f55, 0x63c4c06c75243313).
+flow(0x17b8b7dc1a4cf940, 0x1d43e0ab9ee3f71a).
+flow(0x17b8b7dc1a4cf940, 0x4fd0ef15038dbdc8).
+flow(0x1ab29235333d35fa, 0x36fcc833efb3375).
+flow(0x1b8f4dd77f693330, 0x11d233cc22ad94dd).
+flow(0x1d588107ce527be0, 0x139b66fc7196dd8d).
+flow(0x1f70a67d1a0611c4, 0x81c359cd04bfb94).
+flow(0x212998c8d24a58ae, 0x2ae6b2d42f061701).
+flow(0x214f3816239cf5dd, 0x2b0c52218058b430).
+flow(0x23e40f47a3b035af, 0x5ea3138aed56bbc1).
+flow(0x277d58516dfeb0f8, 0x1dc03e46114312a5).
+flow(0x2da66f8f0ebf110e, 0x3763899a6b7abf61).
+flow(0x2e18b0f681de95de, 0x37d5cb01de9a3431).
+flow(0x2e5831ea098d159e, 0x109641115cbe37d1).
+flow(0x346c707f1d92de28, 0x2aaf5673c0d73fd5).
+flow(0x353dde659e769d99, 0x45058afb341e98b0).
+flow(0x36304d4f7f861055, 0x143352a5ffa354ab).
+flow(0x36304d4f7f861055, 0x1d43e0ab9ee3f71a).
+flow(0x36304d4f7f861055, 0x4fd0ef15038dbdc8).
+flow(0x383d23a4eed85941, 0x36fcc833efb3375).
+flow(0x3cb68c74c9b3f68d, 0x32d2a099c6bb766b).
+flow(0x3fa2f121c0637a25, 0x81c359cd04bfb94).
+flow(0x4236198ef824bb69, 0x5e5772dd0a629c93).
+flow(0x425c96608e25bac0, 0x389f7c55316a1c6d).
+flow(0x43aeabd824dad9d4, 0x8c8d5c534f771f3).
+flow(0x48ce42fa2d2791fd, 0x2b0c52218058b430).
+flow(0x49075b238be11535, 0x40445031ca81b6e2).
+flow(0x4b16e137aa4dbbf1, 0x143352a5ffa354ab).
+flow(0x4b16e137aa4dbbf1, 0x1d43e0ab9ee3f71a).
+flow(0x4b16e137aa4dbbf1, 0x4fd0ef15038dbdc8).
+flow(0x4c816daa2dd1ffd8, 0x42c4539ed1165185).
+flow(0x5251224e1087dd9c, 0x2b0c52218058b430).
+flow(0x54e5f97f909b1d6e, 0x5ea3138aed56bbc1).
+flow(0x5597bbda8b6911fe, 0x37d5cb01de9a3431).
+flow(0x55d73cce131791bf, 0x109641115cbe37d1).
+flow(0x5df129b1a71c348d, 0x36fcc833efb3375).
+flow(0x5f0ad0c930475286, 0x68c7ead48d02f0d9).
+flow(0x61aad7684b051a56, 0x8c8d5c534f771f3).
+flow(0x65addbaa922c55a8, 0x3878d6f8104e53eb).
+flow(0x65addbaa922c55a8, 0x5e5772dd0a629c93).
+flow(0x6b2db6bc2e6575f4, 0x8c8d5c534f771f3).
+flow(0x6da8ac47781cb335, 0x63c4c06c75243313).
+flow(0x6e3a6308b79b1dd9, 0x36fcc833efb3375).
+flow(0x74357ac53b2cba45, 0x36fcc833efb3375).
+flow(0x768b387ebf95f450, 0x6cce1e7362da55fd).
+flow(0x7e590687864999c9, 0x36fcc833efb3375).
 function(0x401000).
 function(0x401010).
 function(0x401020).
@@ -1858,8 +1858,8 @@ loop(0x401220, 0x401200).
 loop(0x401280, 0x401240).
 loop(0x4012c0, 0x401240).
 loop(0x401410, 0x4013f0).
-memory(93, 0x4030a0).
-memory(132, 0x4030c0).
+memory(0x81c359cd04bfb94, 0x4030a0).
+memory(0x1f70a67d1a0611c4, 0x4030c0).
 no_return(0x4014c0).
 no_return(0x4014d0).
 operand_number(0x40104f, 1, 1).
@@ -1972,66 +1972,66 @@ operand_offset(0x40149f, 0, 0).
 operand_offset(0x4014a8, 0, 0).
 operand_offset(0x401547, 1, 0).
 os("unknown").
-param(0x401000, 0, 1).
-param(0x401000, 1, 2).
-param(0x401010, 0, 4).
-param(0x401010, 1, 5).
-param(0x401010, 2, 6).
-param(0x401020, 0, 8).
-param(0x401020, 1, 9).
-param(0x401020, 2, 10).
-param(0x401040, 0, 12).
-param(0x401040, 1, 13).
-param(0x401040, 2, 14).
-param(0x4010a0, 0, 16).
-param(0x4010a0, 1, 17).
-param(0x4010a0, 2, 18).
-param(0x4010e0, 0, 20).
-param(0x401110, 0, 22).
-param(0x401110, 1, 23).
-param(0x401120, 0, 24).
-param(0x401130, 0, 26).
-param(0x401140, 0, 28).
-param(0x401150, 0, 30).
-param(0x401160, 0, 32).
-param(0x401170, 0, 34).
-param(0x401180, 0, 36).
-param(0x401190, 0, 38).
-param(0x401190, 1, 39).
-param(0x401190, 3, 40).
-param(0x401190, 4, 41).
-param(0x401190, 5, 42).
-param(0x401200, 0, 44).
-param(0x401240, 0, 46).
-param(0x401240, 1, 47).
-param(0x401240, 2, 48).
-param(0x401240, 4, 49).
-param(0x401320, 6, 51).
-param(0x401340, 0, 52).
-param(0x401340, 1, 53).
-param(0x401360, 0, 54).
-param(0x401360, 1, 55).
-param(0x401360, 2, 56).
-param(0x401390, 0, 57).
-param(0x401390, 1, 58).
-param(0x4013b0, 0, 59).
-param(0x4013b0, 1, 60).
-param(0x4013b0, 2, 61).
-param(0x4013d0, 0, 62).
-param(0x4013d0, 1, 63).
-param(0x4013f0, 0, 64).
-param(0x4013f0, 1, 65).
-param(0x401430, 0, 67).
-param(0x401430, 1, 68).
-param(0x401430, 3, 69).
-param(0x401430, 4, 70).
-param(0x401430, 5, 71).
-param(0x401460, 2, 92).
-param(0x401470, 2, 74).
-param(0x401470, 3, 75).
-param(0x401490, 0, 77).
-param(0x4014b0, 0, 78).
-param(0x4014b0, 1, 79).
+param(0x401000, 0, 0x2e18b0f681de95de).
+param(0x401000, 1, 0x5597bbda8b6911fe).
+param(0x401010, 0, 0x5f0ad0c930475286).
+param(0x401010, 1, 0x689dbad39d1dea6).
+param(0x401010, 2, 0x2e08e691435c5ac7).
+param(0x401020, 0, 0x212998c8d24a58ae).
+param(0x401020, 1, 0x48a8a3acdbd4f4ce).
+param(0x401020, 2, 0x7027ae90e55f70ef).
+param(0x401040, 0, 0x6d927060002797e).
+param(0x401040, 1, 0x2e5831ea098d159e).
+param(0x401040, 2, 0x55d73cce131791bf).
+param(0x4010a0, 0, 0x54e5f97f909b1d6e).
+param(0x4010a0, 1, 0x7c6504639a25998e).
+param(0x4010a0, 2, 0x23e40f47a3b035af).
+param(0x4010e0, 0, 0x2da66f8f0ebf110e).
+param(0x401110, 0, 0x597085d7dd661d08).
+param(0x401110, 1, 0x31f17af3d3db90e8).
+param(0x401120, 0, 0x1b8f4dd77f693330).
+param(0x401130, 0, 0x4c816daa2dd1ffd8).
+param(0x401140, 0, 0x425c96608e25bac0).
+param(0x401150, 0, 0x346c707f1d92de28).
+param(0x401160, 0, 0x768b387ebf95f450).
+param(0x401170, 0, 0x277d58516dfeb0f8).
+param(0x401180, 0, 0x1d588107ce527be0).
+param(0x401190, 0, 0xd2ce68e9bb6d1c8).
+param(0x401190, 1, 0x65addbaa922c55a8).
+param(0x401190, 3, 0x34abf172a5415de9).
+param(0x401190, 4, 0x2b29121ec1e1124a).
+param(0x401190, 5, 0x3aa073ab856762a).
+param(0x401200, 0, 0x46534d6ee37034bd).
+param(0x401240, 0, 0x214f3816239cf5dd).
+param(0x401240, 1, 0x48ce42fa2d2791fd).
+param(0x401240, 2, 0x5251224e1087dd9c).
+param(0x401240, 4, 0x3f4b63a649c7365f).
+param(0x401320, 6, 0x490b1d8f69c476cc).
+param(0x401340, 0, 0x1bb4ed24d0bbd05f).
+param(0x401340, 1, 0x7435e240c731543f).
+param(0x401360, 0, 0xec5d4f72127b32f).
+param(0x401360, 1, 0x6746ca13179d170f).
+param(0x401360, 2, 0x3fc7bf2f0e129aee).
+param(0x401390, 0, 0x27a2f79ebf515e27).
+param(0x401390, 1, 0x23ecbab5c6d207).
+param(0x4013b0, 0, 0x599625252eb8ba37).
+param(0x4013b0, 1, 0x32171a41252e3e17).
+param(0x4013b0, 2, 0xa980f5d1ba3b1f6).
+param(0x4013d0, 0, 0x636dae3d7551c7).
+param(0x4013d0, 1, 0x58e462ca33eab5a7).
+param(0x4013f0, 0, 0x34920fcc6ee57b57).
+param(0x4013f0, 1, 0xd1304e8655aff37).
+param(0x401430, 0, 0x43aeabd824dad9d4).
+param(0x401430, 1, 0x6b2db6bc2e6575f4).
+param(0x401430, 3, 0x3a2bcc84417a7e35).
+param(0x401430, 4, 0x61aad7684b051a56).
+param(0x401430, 5, 0x929e24c548f9676).
+param(0x401460, 2, 0x3cb68c74c9b3f68d).
+param(0x401470, 2, 0x6da8ac47781cb335).
+param(0x401470, 3, 0x1527b72b81a73f55).
+param(0x401490, 0, 0x45a24bc92bfbbc4).
+param(0x4014b0, 0, 0x776b0c8ee32b9e94).
+param(0x4014b0, 1, 0x1eea1772ecb61ab4).
 reference(0x40119b, 0x402000).
 reference(0x4012e4, 0x402038).
 reference(0x401328, 0x402048).
@@ -2052,73 +2052,73 @@ reference(0x40167a, 0x4030a8).
 reference(0x4016a4, 0x4030c0).
 reference(0x4016b1, 0x4030a0).
 reference(0x4016b8, 0x4030a0).
-ret(0x4011b0, 88).
-ret(0x4011b7, 81).
-ret(0x4011c0, 90).
-ret(0x4011c7, 82).
-ret(0x4011d0, 83).
-ret(0x4011d8, 84).
-ret(0x4011e0, 85).
-ret(0x4011e8, 86).
-ret(0x4011f0, 87).
-ret(0x4014e5, 95).
-ret(0x4014ef, 96).
-ret(0x401500, 99).
-ret(0x40150d, 101).
-ret(0x401523, 104).
-ret(0x401550, 108).
-ret(0x401564, 110).
-ret(0x40157b, 113).
-ret(0x4015da, 114).
-ret(0x401628, 119).
-ret(0x401648, 121).
-ret(0x40165e, 124).
-ret(0x401665, 125).
-ret(0x40166d, 126).
-ret(0x401681, 128).
-ret(0x40169c, 131).
-return_flow(0x4011b0, 31, 88).
-return_flow(0x4011b7, 29, 81).
-return_flow(0x4011c0, 27, 90).
-return_flow(0x4011c7, 25, 82).
-return_flow(0x4011d0, 27, 83).
-return_flow(0x4011d8, 31, 84).
-return_flow(0x4011e0, 33, 85).
-return_flow(0x4011e8, 35, 86).
-return_flow(0x4011f0, 37, 87).
-return_flow(0x4014e5, 15, 95).
-return_flow(0x4014ef, 19, 96).
-return_flow(0x401500, 3, 99).
-return_flow(0x40150d, 21, 101).
-return_flow(0x401550, 43, 108).
-return_flow(0x401564, 45, 110).
-return_flow(0x40157b, 50, 113).
-return_flow(0x401648, 66, 121).
-return_flow(0x40165e, 72, 124).
-return_flow(0x401665, 73, 125).
-return_flow(0x40166d, 76, 126).
-return_flow(0x40169c, 80, 131).
-return_value(0x401000, 3).
-return_value(0x401010, 7).
-return_value(0x401020, 11).
-return_value(0x401040, 15).
-return_value(0x4010a0, 19).
-return_value(0x4010e0, 21).
-return_value(0x401120, 25).
-return_value(0x401130, 27).
-return_value(0x401140, 29).
-return_value(0x401150, 31).
-return_value(0x401160, 33).
-return_value(0x401170, 35).
-return_value(0x401180, 37).
-return_value(0x401190, 43).
-return_value(0x401200, 45).
-return_value(0x401240, 50).
-return_value(0x4013f0, 66).
-return_value(0x401430, 72).
-return_value(0x401460, 73).
-return_value(0x401470, 76).
-return_value(0x4014b0, 80).
+ret(0x4011b0, 0x4236198ef824bb69).
+ret(0x4011b7, 0x112a5f9436b9fa52).
+ret(0x4011c0, 0x47eb41c4babb391).
+ret(0x4011c7, 0x1ab29235333d35fa).
+ret(0x4011d0, 0x6e3a6308b79b1dd9).
+ret(0x4011d8, 0x74357ac53b2cba45).
+ret(0x4011e0, 0x383d23a4eed85941).
+ret(0x4011e8, 0x5df129b1a71c348d).
+ret(0x4011f0, 0x7e590687864999c9).
+ret(0x4014e5, 0x367c05866d9dbb04).
+ret(0x4014ef, 0x49075b238be11535).
+ret(0x401500, 0x4b16e137aa4dbbf1).
+ret(0x40150d, 0x36304d4f7f861055).
+ret(0x401523, 0x17b8b7dc1a4cf940).
+ret(0x401550, 0x5df8ad3f073d1fc9).
+ret(0x401564, 0x6e3a4285a92b5597).
+ret(0x40157b, 0xf7ed04471253dec).
+ret(0x4015da, 0x2969a822a16078ce).
+ret(0x401628, 0x248ee19328dd1e77).
+ret(0x401648, 0x110db908230d70a7).
+ret(0x40165e, 0x55ce00506a06bcbc).
+ret(0x401665, 0x3b867dc23718713f).
+ret(0x40166d, 0x53df08d8aeee9883).
+ret(0x401681, 0x353dde659e769d99).
+ret(0x40169c, 0x3fa2f121c0637a25).
+return_flow(0x4011b0, 0x2aaf5673c0d73fd5, 0x4236198ef824bb69).
+return_flow(0x4011b7, 0x389f7c55316a1c6d, 0x112a5f9436b9fa52).
+return_flow(0x4011c0, 0x42c4539ed1165185, 0x47eb41c4babb391).
+return_flow(0x4011c7, 0x11d233cc22ad94dd, 0x1ab29235333d35fa).
+return_flow(0x4011d0, 0x42c4539ed1165185, 0x6e3a6308b79b1dd9).
+return_flow(0x4011d8, 0x2aaf5673c0d73fd5, 0x74357ac53b2cba45).
+return_flow(0x4011e0, 0x6cce1e7362da55fd, 0x383d23a4eed85941).
+return_flow(0x4011e8, 0x1dc03e46114312a5, 0x5df129b1a71c348d).
+return_flow(0x4011f0, 0x139b66fc7196dd8d, 0x7e590687864999c9).
+return_flow(0x4014e5, 0x109641115cbe37d1, 0x367c05866d9dbb04).
+return_flow(0x4014ef, 0x5ea3138aed56bbc1, 0x49075b238be11535).
+return_flow(0x401500, 0x37d5cb01de9a3431, 0x4b16e137aa4dbbf1).
+return_flow(0x40150d, 0x3763899a6b7abf61, 0x36304d4f7f861055).
+return_flow(0x401550, 0x36fcc833efb3375, 0x5df8ad3f073d1fc9).
+return_flow(0x401564, 0x5010677a402bf310, 0x6e3a4285a92b5597).
+return_flow(0x40157b, 0x2b0c52218058b430, 0xf7ed04471253dec).
+return_flow(0x401648, 0x6f77e5df5ec8f338, 0x110db908230d70a7).
+return_flow(0x40165e, 0x8c8d5c534f771f3, 0x55ce00506a06bcbc).
+return_flow(0x401665, 0x32d2a099c6bb766b, 0x3b867dc23718713f).
+return_flow(0x40166d, 0x63c4c06c75243313, 0x53df08d8aeee9883).
+return_flow(0x40169c, 0x3c85367bf34816b3, 0x3fa2f121c0637a25).
+return_value(0x401000, 0x37d5cb01de9a3431).
+return_value(0x401010, 0x68c7ead48d02f0d9).
+return_value(0x401020, 0x2ae6b2d42f061701).
+return_value(0x401040, 0x109641115cbe37d1).
+return_value(0x4010a0, 0x5ea3138aed56bbc1).
+return_value(0x4010e0, 0x3763899a6b7abf61).
+return_value(0x401120, 0x11d233cc22ad94dd).
+return_value(0x401130, 0x42c4539ed1165185).
+return_value(0x401140, 0x389f7c55316a1c6d).
+return_value(0x401150, 0x2aaf5673c0d73fd5).
+return_value(0x401160, 0x6cce1e7362da55fd).
+return_value(0x401170, 0x1dc03e46114312a5).
+return_value(0x401180, 0x139b66fc7196dd8d).
+return_value(0x401190, 0x36fcc833efb3375).
+return_value(0x401200, 0x5010677a402bf310).
+return_value(0x401240, 0x2b0c52218058b430).
+return_value(0x4013f0, 0x6f77e5df5ec8f338).
+return_value(0x401430, 0x8c8d5c534f771f3).
+return_value(0x401460, 0x32d2a099c6bb766b).
+return_value(0x401470, 0x63c4c06c75243313).
+return_value(0x4014b0, 0x3c85367bf34816b3).
 section(".bss", 0x4030a0, 0x4030e0, "rw-", 0).
 section(".data", 0x403000, 0x403088, "rw-", 3605).
 section(".eh_frame", 0x402050, 0x402300, "r--", 3012).
@@ -2136,135 +2136,135 @@ tail_call(0x4011d8).
 tail_call(0x4011e0).
 tail_call(0x4011e8).
 tail_call(0x4011f0).
-value(1, 0x401000).
-value(2, 0x401000).
-value(3, 0x401000).
-value(4, 0x401010).
-value(5, 0x401010).
-value(6, 0x401010).
-value(7, 0x401010).
-value(8, 0x401020).
-value(9, 0x401020).
-value(10, 0x401020).
-value(11, 0x401020).
-value(12, 0x401040).
-value(13, 0x401040).
-value(14, 0x401040).
-value(15, 0x401040).
-value(16, 0x4010a0).
-value(17, 0x4010a0).
-value(18, 0x4010a0).
-value(19, 0x4010a0).
-value(20, 0x4010e0).
-value(21, 0x4010e0).
-value(22, 0x401110).
-value(23, 0x401110).
-value(24, 0x401120).
-value(25, 0x401120).
-value(26, 0x401130).
-value(27, 0x401130).
-value(28, 0x401140).
-value(29, 0x401140).
-value(30, 0x401150).
-value(31, 0x401150).
-value(32, 0x401160).
-value(33, 0x401160).
-value(34, 0x401170).
-value(35, 0x401170).
-value(36, 0x401180).
-value(37, 0x401180).
-value(38, 0x401190).
-value(39, 0x401190).
-value(40, 0x401190).
-value(41, 0x401190).
-value(42, 0x401190).
-value(43, 0x401190).
-value(44, 0x401200).
-value(45, 0x401200).
-value(46, 0x401240).
-value(47, 0x401240).
-value(48, 0x401240).
-value(49, 0x401240).
-value(50, 0x401240).
-value(51, 0x401320).
-value(52, 0x401340).
-value(53, 0x401340).
-value(54, 0x401360).
-value(55, 0x401360).
-value(56, 0x401360).
-value(57, 0x401390).
-value(58, 0x401390).
-value(59, 0x4013b0).
-value(60, 0x4013b0).
-value(61, 0x4013b0).
-value(62, 0x4013d0).
-value(63, 0x4013d0).
-value(64, 0x4013f0).
-value(65, 0x4013f0).
-value(66, 0x4013f0).
-value(67, 0x401430).
-value(68, 0x401430).
-value(69, 0x401430).
-value(70, 0x401430).
-value(71, 0x401430).
-value(72, 0x401430).
-value(73, 0x401460).
-value(74, 0x401470).
-value(75, 0x401470).
-value(76, 0x401470).
-value(77, 0x401490).
-value(78, 0x4014b0).
-value(79, 0x4014b0).
-value(80, 0x4014b0).
-value(81, 0x401190).
-value(82, 0x401190).
-value(83, 0x401190).
-value(84, 0x401190).
-value(85, 0x401190).
-value(86, 0x401190).
-value(87, 0x401190).
-value(88, 0x401190).
-value(89, 0x401190).
-value(90, 0x401190).
-value(91, 0x401190).
-value(92, 0x401460).
-value(93, 0).
-value(94, 0x4014d0).
-value(95, 0x4014d0).
-value(96, 0x4014d0).
-value(97, 0x4014d0).
-value(98, 0x4014d0).
-value(99, 0x4014d0).
-value(100, 0x4014d0).
-value(101, 0x4014d0).
-value(102, 0x4014d0).
-value(103, 0x4014d0).
-value(104, 0x4014d0).
-value(105, 0x4014d0).
-value(106, 0x4014d0).
-value(107, 0x4014d0).
-value(108, 0x4014d0).
-value(109, 0x4014d0).
-value(110, 0x4014d0).
-value(111, 0x4014d0).
-value(112, 0x4014d0).
-value(113, 0x4014d0).
-value(114, 0x4014d0).
-value(115, 0x4014d0).
-value(116, 0x4014d0).
-value(117, 0x4014d0).
-value(118, 0x4014d0).
-value(119, 0x4014d0).
-value(120, 0x4014d0).
-value(121, 0x4014d0).
-value(122, 0x4014d0).
-value(123, 0x4014d0).
-value(124, 0x4014d0).
-value(125, 0x4014d0).
-value(126, 0x4014d0).
-value(127, 0x4014d0).
-value(128, 0x4014d0).
-value(129, 0x4014d0).
-value(130, 0x4014d0).
-value(131, 0x4014d0).
-value(132, 0).
+value(0x23ecbab5c6d207, 0x401390).
+value(0x636dae3d7551c7, 0x4013d0).
+value(0x36fcc833efb3375, 0x401190).
+value(0x3aa073ab856762a, 0x401190).
+value(0x45a24bc92bfbbc4, 0x401490).
+value(0x47eb41c4babb391, 0x401190).
+value(0x4b5ef217a2b9f9b, 0x4014d0).
+value(0x543e549b12b7b71, 0x4014d0).
+value(0x689dbad39d1dea6, 0x401010).
+value(0x6d927060002797e, 0x401040).
+value(0x81c359cd04bfb94, 0).
+value(0x8c8d5c534f771f3, 0x401430).
+value(0x929e24c548f9676, 0x401430).
+value(0xa980f5d1ba3b1f6, 0x4013b0).
+value(0xd1304e8655aff37, 0x4013f0).
+value(0xd2ce68e9bb6d1c8, 0x401190).
+value(0xdc67d27196c520a, 0x4014d0).
+value(0xec5d4f72127b32f, 0x401360).
+value(0xf7ed04471253dec, 0x4014d0).
+value(0x109641115cbe37d1, 0x401040).
+value(0x110db908230d70a7, 0x4014d0).
+value(0x112a5f9436b9fa52, 0x401190).
+value(0x11d233cc22ad94dd, 0x401120).
+value(0x139b66fc7196dd8d, 0x401180).
+value(0x143352a5ffa354ab, 0x4014d0).
+value(0x14c148ce36a33081, 0x4014d0).
+value(0x1527b72b81a73f55, 0x401470).
+value(0x17b8b7dc1a4cf940, 0x4014d0).
+value(0x1ab29235333d35fa, 0x401190).
+value(0x1b8f4dd77f693330, 0x401120).
+value(0x1bb4ed24d0bbd05f, 0x401340).
+value(0x1d43e0ab9ee3f71a, 0x4014d0).
+value(0x1d588107ce527be0, 0x401180).
+value(0x1dc03e46114312a5, 0x401170).
+value(0x1eea1772ecb61ab4, 0x4014b0).
+value(0x1f70a67d1a0611c4, 0).
+value(0x1fc9db0e199b924e, 0x4014d0).
+value(0x212998c8d24a58ae, 0x401020).
+value(0x214f3816239cf5dd, 0x401240).
+value(0x22609b81a34e9506, 0x4014d0).
+value(0x23e40f47a3b035af, 0x4010a0).
+value(0x248ee19328dd1e77, 0x4014d0).
+value(0x277d58516dfeb0f8, 0x401170).
+value(0x27a2f79ebf515e27, 0x401390).
+value(0x2969a822a16078ce, 0x4014d0).
+value(0x2aaf5673c0d73fd5, 0x401150).
+value(0x2ae6b2d42f061701, 0x401020).
+value(0x2b0c52218058b430, 0x401240).
+value(0x2b29121ec1e1124a, 0x401190).
+value(0x2da66f8f0ebf110e, 0x4010e0).
+value(0x2e08e691435c5ac7, 0x401010).
+value(0x2e18b0f681de95de, 0x401000).
+value(0x2e5831ea098d159e, 0x401040).
+value(0x30c6ecad450a11d2, 0x4014d0).
+value(0x31f17af3d3db90e8, 0x401110).
+value(0x32171a41252e3e17, 0x4013b0).
+value(0x32d2a099c6bb766b, 0x401460).
+value(0x346c707f1d92de28, 0x401150).
+value(0x34920fcc6ee57b57, 0x4013f0).
+value(0x34abf172a5415de9, 0x401190).
+value(0x353dde659e769d99, 0x4014d0).
+value(0x35f2aab34b6a1684, 0x4014d0).
+value(0x36304d4f7f861055, 0x4014d0).
+value(0x367c05866d9dbb04, 0x4014d0).
+value(0x3763899a6b7abf61, 0x4010e0).
+value(0x37d5cb01de9a3431, 0x401000).
+value(0x383d23a4eed85941, 0x401190).
+value(0x3878d6f8104e53eb, 0x401190).
+value(0x389f7c55316a1c6d, 0x401140).
+value(0x3a2bcc84417a7e35, 0x401430).
+value(0x3a6a5a9d8bbefff3, 0x4014d0).
+value(0x3b867dc23718713f, 0x4014d0).
+value(0x3c85367bf34816b3, 0x4014b0).
+value(0x3cb68c74c9b3f68d, 0x401460).
+value(0x3ec4a217248adc6f, 0x4014d0).
+value(0x3f4b63a649c7365f, 0x401240).
+value(0x3fa2f121c0637a25, 0x4014d0).
+value(0x3fc7bf2f0e129aee, 0x401360).
+value(0x40445031ca81b6e2, 0x4014d0).
+value(0x4236198ef824bb69, 0x401190).
+value(0x425c96608e25bac0, 0x401140).
+value(0x42c4539ed1165185, 0x401130).
+value(0x433f227989e253c6, 0x4014d0).
+value(0x43aeabd824dad9d4, 0x401430).
+value(0x45058afb341e98b0, 0x4014d0).
+value(0x46534d6ee37034bd, 0x401200).
+value(0x48a8a3acdbd4f4ce, 0x401020).
+value(0x48ce42fa2d2791fd, 0x401240).
+value(0x49075b238be11535, 0x4014d0).
+value(0x490b1d8f69c476cc, 0x401320).
+value(0x4b16e137aa4dbbf1, 0x4014d0).
+value(0x4c816daa2dd1ffd8, 0x401130).
+value(0x4d95fb65366f7192, 0x4014d0).
+value(0x4fd0ef15038dbdc8, 0x4014d0).
+value(0x5010677a402bf310, 0x401200).
+value(0x5251224e1087dd9c, 0x401240).
+value(0x52bc85fe0f59f8d6, 0x4014d0).
+value(0x53df08d8aeee9883, 0x4014d0).
+value(0x5482ee7fb9963dc0, 0x4014d0).
+value(0x54e5f97f909b1d6e, 0x4010a0).
+value(0x5597bbda8b6911fe, 0x401000).
+value(0x55ce00506a06bcbc, 0x4014d0).
+value(0x55d73cce131791bf, 0x401040).
+value(0x58e462ca33eab5a7, 0x4013d0).
+value(0x597085d7dd661d08, 0x401110).
+value(0x599625252eb8ba37, 0x4013b0).
+value(0x5df129b1a71c348d, 0x401190).
+value(0x5df8ad3f073d1fc9, 0x4014d0).
+value(0x5e5772dd0a629c93, 0x401190).
+value(0x5ea3138aed56bbc1, 0x4010a0).
+value(0x5f0ad0c930475286, 0x401010).
+value(0x61aad7684b051a56, 0x401430).
+value(0x63c4c06c75243313, 0x401470).
+value(0x65addbaa922c55a8, 0x401190).
+value(0x66cce3622d6c9756, 0x4014d0).
+value(0x6746ca13179d170f, 0x401360).
+value(0x68c7ead48d02f0d9, 0x401010).
+value(0x6b2db6bc2e6575f4, 0x401430).
+value(0x6c40f59b1b6755d4, 0x4014d0).
+value(0x6cce1e7362da55fd, 0x401160).
+value(0x6da8ac47781cb335, 0x401470).
+value(0x6e3a4285a92b5597, 0x4014d0).
+value(0x6e3a6308b79b1dd9, 0x401190).
+value(0x6f77e5df5ec8f338, 0x4013f0).
+value(0x7027ae90e55f70ef, 0x401020).
+value(0x74357ac53b2cba45, 0x401190).
+value(0x7435e240c731543f, 0x401340).
+value(0x764a46e6b2e43c66, 0x4014d0).
+value(0x768b387ebf95f450, 0x401160).
+value(0x776b0c8ee32b9e94, 0x4014b0).
+value(0x7c6504639a25998e, 0x4010a0).
+value(0x7e590687864999c9, 0x401190).
