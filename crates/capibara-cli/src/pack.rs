@@ -4,7 +4,7 @@ use std::io::BufReader;
 use std::path::{Path, PathBuf};
 
 use anyhow::{Context, Result, bail};
-use capibara_facts::read_snapshot;
+use capibara_facts::{read_snapshot, schema};
 use capibara_rules::{
     CapaFile, Pack, Severity, Store, compile, is_pack_name, load_pack, load_tests, parse_manifest,
     run,
@@ -219,8 +219,14 @@ fn import_capa(rules: &Path, output: &Path, name: &str, version: &str) -> Result
     if !is_pack_name(name) {
         bail!("{name} isn't a pack name; use lowercase letters, digits, and underscores");
     }
+    // The pack needs the minor version of the schema that translated it,
+    // which is a compatible version while the schema is below 1.0.
+    let schema = schema()
+        .version
+        .rsplit_once('.')
+        .map_or(schema().version.as_str(), |(minor, _)| minor);
     let manifest = format!(
-        "[pack]\nname = \"{name}\"\nversion = \"{version}\"\nschema = \"^0.2\"\ndescription = \"Rules translated from capa rules by capibara pack import-capa.\"\n"
+        "[pack]\nname = \"{name}\"\nversion = \"{version}\"\nschema = \"^{schema}\"\ndescription = \"Rules translated from capa rules by capibara pack import-capa.\"\n"
     );
     parse_manifest(&manifest, &output.join("pack.toml"))
         .with_context(|| format!("can't make a pack named {name} with version {version}"))?;

@@ -637,3 +637,103 @@ fn finds_what_execution_reaches() {
     // Nothing goes back.
     assert!(named("backward").is_empty());
 }
+
+#[test]
+fn atoms_can_restrict_the_sources_of_facts() {
+    let rules = r#"
+rule any_alloc {
+  meta { name = "allocate" scope = instruction }
+  match(S) :- call_api(S, _, "VirtualAlloc").
+}
+rule hidden_alloc {
+  meta { name = "allocate where only normalization sees it" scope = instruction }
+  match(S) :- call_api(S, _, "VirtualAlloc") from [runtime_imports, api_hashing].
+}
+rule visible_alloc {
+  meta { name = "allocate where extraction sees it" scope = instruction }
+  match(S) :- call_api(S, _, "VirtualAlloc") from original.
+}
+rule hashed_in_function {
+  meta { name = "a function that hashes an allocation" scope = function }
+  match(F) :-
+    in_function(S, F),
+    call_api(S, _, Name) from api_hashing,
+    not call_api(S, _, Name) from original,
+    Name = "VirtualAlloc".
+}
+"#;
+    let (compiled, diagnostics) = compile_ok(&[pack("t", &[("t.rule", rules)])]);
+    assert!(diagnostics.is_empty(), "{diagnostics:#?}");
+    let mut facts = Facts::new();
+    let call = |site: u64| {
+        vec![
+            Term::Int(site),
+            "kernel32.dll".into(),
+            "VirtualAlloc".into(),
+        ]
+    };
+    facts.insert("call_api", call(0x101)).unwrap();
+    facts
+        .insert_from("api_hashing", "call_api", call(0x201))
+        .unwrap();
+    facts
+        .insert_from("runtime_imports", "call_api", call(0x301))
+        .unwrap();
+    for (site, function) in [(0x101, 0x100), (0x201, 0x200), (0x301, 0x300)] {
+        facts
+            .insert("in_function", vec![Term::Int(site), Term::Int(function)])
+            .unwrap();
+    }
+    assert_eq!(
+        matches(&compiled, &facts),
+        [
+            ("t.any_alloc".into(), 0x101),
+            ("t.any_alloc".into(), 0x201),
+            ("t.any_alloc".into(), 0x301),
+            ("t.hidden_alloc".into(), 0x201),
+            ("t.hidden_alloc".into(), 0x301),
+            ("t.visible_alloc".into(), 0x101),
+            ("t.hashed_in_function".into(), 0x200),
+        ]
+    );
+    // Explanations name the predicate, not the relation of the sources.
+    let result = run(&compiled, &facts, DEFAULT_BUDGET).unwrap();
+    let found = result
+        .matches
+        .iter()
+        .find(|found| compiled.rules[found.rule].name == "t.hidden_alloc")
+        .unwrap();
+    let lines = explain(&compiled, &result, found);
+    assert!(
+        lines.iter().any(|line| line.contains("    call_api(513, ")),
+        "{lines:#?}"
+    );
+}
+
+#[test]
+fn reports_bad_source_restrictions() {
+    for (text, expected) in [
+        (
+            "rule a { meta { name = \"a\" scope = function } match(F) :- function(F) from nowhere. }",
+            "unknown source nowhere",
+        ),
+        (
+            "rule a { meta { name = \"a\" scope = function } match(F) :- function(F), within(S, F) from original, insn(S, _). }",
+            "within isn't a predicate of the fact schema",
+        ),
+        (
+            "rule a { meta { name = \"a\" scope = function } match(F) from original :- function(F). }",
+            "only atoms in the body",
+        ),
+        (
+            "rule a { meta { name = \"a\" scope = function } match(F) :- function(F) from [original. }",
+            "expected ] after the sources",
+        ),
+    ] {
+        let found = errors(text);
+        assert!(
+            found.iter().any(|message| message.contains(expected)),
+            "{text}: {found:#?}"
+        );
+    }
+}

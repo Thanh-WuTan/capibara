@@ -11,7 +11,8 @@
 //! literal   = "not" atom | atom | term comparison term
 //!           | "count" "(" variable { "," variable } ";" literal { "," literal } ")"
 //!             comparison term ;
-//! atom      = identifier "(" [ term { "," term } ] ")" ;
+//! atom      = identifier "(" [ term { "," term } ] ")" [ "from" sources ] ;
+//! sources   = identifier | "[" identifier { "," identifier } "]" ;
 //! term      = variable | "_" | integer | string | name ;
 //! ```
 //!
@@ -315,6 +316,9 @@ pub struct Atom {
     pub predicate: String,
     /// The terms.
     pub terms: Vec<Term>,
+    /// The sources that facts matching the atom must come from, sorted, or
+    /// nothing for facts from any source.
+    pub sources: Vec<String>,
     /// Where the atom starts.
     pub position: Position,
 }
@@ -671,9 +675,30 @@ impl Parser {
             terms.push(self.term()?);
         }
         self.next();
+        let mut sources = Vec::new();
+        if matches!(self.peek(), Token::Identifier(word) if word == "from") {
+            self.next();
+            if self.peek() == &Token::LeftBracket {
+                self.next();
+                loop {
+                    sources.push(self.identifier("a source")?);
+                    if self.peek() == &Token::Comma {
+                        self.next();
+                    } else {
+                        break;
+                    }
+                }
+                self.expect(Token::RightBracket, "] after the sources")?;
+            } else {
+                sources.push(self.identifier("a source")?);
+            }
+            sources.sort();
+            sources.dedup();
+        }
         Ok(Atom {
             predicate,
             terms,
+            sources,
             position,
         })
     }

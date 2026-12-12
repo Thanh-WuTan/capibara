@@ -5,7 +5,7 @@ use std::fmt::Write as _;
 use std::io::Write as _;
 
 use anyhow::{Context, Result, bail};
-use capibara_facts::{Facts, Term};
+use capibara_facts::{Facts, ORIGINAL, Term};
 use capibara_rules::{Explained, Store, explain_tree, run};
 
 use crate::ExplainArgs;
@@ -92,7 +92,18 @@ pub(crate) fn explain_command(args: &ExplainArgs) -> Result<()> {
         for fact in &tree {
             let indent = "  ".repeat(fact.depth + 1);
             let terms: Vec<String> = fact.terms.iter().map(Term::to_string).collect();
-            writeln!(text, "{indent}{}({})", fact.predicate, terms.join(", "))?;
+            let source = analyzed
+                .facts
+                .source_of(&fact.predicate, &fact.terms)
+                .filter(|&source| source != ORIGINAL)
+                .map(|source| format!(" from {source}"))
+                .unwrap_or_default();
+            writeln!(
+                text,
+                "{indent}{}({}){source}",
+                fact.predicate,
+                terms.join(", ")
+            )?;
             if let Some(clause) = &fact.clause {
                 writeln!(text, "{indent}  by {clause}")?;
             }

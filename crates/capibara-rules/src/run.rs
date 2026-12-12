@@ -34,7 +34,13 @@ pub fn run(compiled: &Compiled, facts: &Facts, budget: u64) -> Result<Run, EvalE
         let Some(relation) = compiled.inputs.get(predicate) else {
             continue;
         };
-        for terms in facts.relation(predicate) {
+        let restricted: Vec<(&[String], RelationId)> = compiled
+            .restricted_inputs
+            .range((predicate.to_string(), Vec::new())..)
+            .take_while(|((name, _), _)| name == predicate)
+            .map(|((_, sources), &relation)| (sources.as_slice(), relation))
+            .collect();
+        for (terms, source) in facts.relation_with_sources(predicate) {
             let values: Vec<Value> = terms
                 .iter()
                 .map(|term| match term {
@@ -43,6 +49,11 @@ pub fn run(compiled: &Compiled, facts: &Facts, budget: u64) -> Result<Run, EvalE
                 })
                 .collect();
             database.insert(relation.0 as usize, &values);
+            for (sources, relation) in &restricted {
+                if sources.iter().any(|name| name == source) {
+                    database.insert(relation.0 as usize, &values);
+                }
+            }
         }
     }
     let outcome = evaluate(&compiled.program, database, budget)?;
@@ -136,7 +147,13 @@ fn explain_fact(
             Value::Sym(_) => Term::str(database.text(value).unwrap_or("")),
         })
         .collect();
-    let predicate = compiled.program.info(relation).name.clone();
+    // Relations of facts restricted to sources have the predicate and the
+    // sources in their names.
+    let name = &compiled.program.info(relation).name;
+    let predicate = name
+        .split_once(" from ")
+        .map_or(name.as_str(), |(predicate, _)| predicate)
+        .to_string();
     let derivation = (depth <= MAX_DEPTH)
         .then(|| run.outcome.derivations.get(&(relation, row)))
         .flatten();

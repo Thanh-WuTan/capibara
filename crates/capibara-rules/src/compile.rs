@@ -136,6 +136,9 @@ pub struct Compiled {
     pub rules: Vec<CompiledRule>,
     /// The input relations, by predicate name.
     pub inputs: BTreeMap<String, RelationId>,
+    /// The input relations that hold only the facts of some sources, by
+    /// predicate name and the sorted names of the sources.
+    pub restricted_inputs: BTreeMap<(String, Vec<String>), RelationId>,
 }
 
 impl Compiled {
@@ -287,6 +290,80 @@ pub fn compile(packs: &[PackSource]) -> (Option<Compiled>, Vec<Diagnostic>) {
             false,
         );
         inputs.insert(predicate.name.clone(), relation);
+    }
+    // Atoms that name sources read relations that hold only the facts of
+    // those sources, one for each predicate and set of sources.
+    let mut restricted_inputs = BTreeMap::new();
+    for (_, file, contents) in &parsed {
+        let clauses = contents
+            .clauses
+            .iter()
+            .chain(contents.rules.iter().flat_map(|rule| rule.clauses.iter()));
+        for clause in clauses {
+            if !clause.head.sources.is_empty() {
+                diagnostics.push(error(
+                    file,
+                    clause.head.position,
+                    "only atoms in the body of a clause can name sources".to_string(),
+                ));
+            }
+            let mut atoms = Vec::new();
+            collect_atoms(&clause.body, &mut atoms);
+            for atom in atoms.into_iter().filter(|atom| !atom.sources.is_empty()) {
+                let Some(predicate) = schema().predicate(&atom.predicate) else {
+                    diagnostics.push(error(
+                        file,
+                        atom.position,
+                        format!(
+                            "{} isn't a predicate of the fact schema, so it can't name sources",
+                            atom.predicate
+                        ),
+                    ));
+                    continue;
+                };
+                let unknown: Vec<&String> = atom
+                    .sources
+                    .iter()
+                    .filter(|source| schema().source(source).is_none())
+                    .collect();
+                if !unknown.is_empty() {
+                    let known: Vec<&str> = schema()
+                        .sources
+                        .iter()
+                        .map(|source| source.name.as_str())
+                        .collect();
+                    diagnostics.push(error(
+                        file,
+                        atom.position,
+                        format!(
+                            "unknown source {}; the sources are {}",
+                            unknown[0],
+                            known.join(", ")
+                        ),
+                    ));
+                    continue;
+                }
+                let key = (atom.predicate.clone(), atom.sources.clone());
+                if restricted_inputs.contains_key(&key) {
+                    continue;
+                }
+                let types = predicate
+                    .arguments
+                    .iter()
+                    .map(|argument| Some(argument.kind))
+                    .collect();
+                let relation = declare(
+                    &mut relations,
+                    &mut predicates,
+                    format!("{} from {}", atom.predicate, atom.sources.join(", ")),
+                    predicate.arguments.len(),
+                    Kind::Input,
+                    types,
+                    false,
+                );
+                restricted_inputs.insert(key, relation);
+            }
+        }
     }
     for clause in &derived.clauses {
         let name = &clause.head.predicate;
@@ -490,6 +567,7 @@ pub fn compile(packs: &[PackSource]) -> (Option<Compiled>, Vec<Diagnostic>) {
             let resolver = Resolver {
                 predicates: &predicates,
                 rules: &rules,
+                restricted_inputs: &restricted_inputs,
             };
             for unit in units.iter().filter(|unit| unit.rule.is_none()) {
                 let Some(key) = predicate_key(unit, &predicates) else {
@@ -525,6 +603,7 @@ pub fn compile(packs: &[PackSource]) -> (Option<Compiled>, Vec<Diagnostic>) {
     let resolver = Resolver {
         predicates: &predicates,
         rules: &rules,
+        restricted_inputs: &restricted_inputs,
     };
     for unit in &units {
         let mut problems = Vec::new();
@@ -614,6 +693,7 @@ pub fn compile(packs: &[PackSource]) -> (Option<Compiled>, Vec<Diagnostic>) {
             database,
             rules,
             inputs,
+            restricted_inputs,
         }),
         diagnostics,
     )
@@ -668,6 +748,7 @@ enum Target {
 struct Resolver<'a> {
     predicates: &'a HashMap<String, PredicateEntry>,
     rules: &'a [CompiledRule],
+    restricted_inputs: &'a BTreeMap<(String, Vec<String>), RelationId>,
 }
 
 type Problems = Vec<(Position, String)>;
@@ -678,6 +759,31 @@ impl Resolver<'_> {
     /// schema predicate.
     fn resolve(&self, unit: &Unit, atom: &Atom) -> Result<(Target, usize), String> {
         let name = atom.predicate.as_str();
+        if !atom.sources.is_empty() {
+            let key = (atom.predicate.clone(), atom.sources.clone());
+            let relation = *self
+                .restricted_inputs
+                .get(&key)
+                .ok_or_else(|| format!("{name} can't name sources"))?;
+            let types: Vec<Option<Type>> = schema()
+                .predicate(name)
+                .map(|predicate| {
+                    predicate
+                        .arguments
+                        .iter()
+                        .map(|argument| Some(argument.kind))
+                        .collect()
+                })
+                .unwrap_or_default();
+            if types.len() != atom.terms.len() {
+                return Err(format!(
+                    "{name} takes {} arguments, not {}",
+                    types.len(),
+                    atom.terms.len()
+                ));
+            }
+            return Ok((Target::Relation(relation, types), 0));
+        }
         if name == "capability" {
             let Some(Term::Name(rule)) = atom.terms.first() else {
                 return Err("capability takes a rule name and a location, such as capability(host.process.create, F)".into());
