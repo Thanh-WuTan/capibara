@@ -225,6 +225,8 @@ impl Driver<Numbers> for SystemDriver<'_> {
 /// Emulates functions of one file.
 pub struct Emulator<'a> {
     image: &'a Image,
+    /// The format whose process the model imitates.
+    format: Format,
     language: &'a LanguageInfo,
     calls: CallModel,
     code: Code<'a>,
@@ -294,6 +296,7 @@ impl<'a> Emulator<'a> {
         .unwrap_or(0x7ff0_0000);
         Emulator {
             image,
+            format: crate::system::model_format(image),
             language,
             calls: program.call_model(image, language),
             code: Code {
@@ -420,6 +423,7 @@ impl<'a> Emulator<'a> {
         let mut distinct: HashSet<(u64, String)> = HashSet::new();
         let mut counted = (0, 0, 0);
         let mut last_found = 0;
+        let mut module_reads = 0;
         loop {
             if run.found.steps >= limits.steps {
                 run.found.end = Some(End::Steps);
@@ -442,6 +446,12 @@ impl<'a> Emulator<'a> {
                 if new {
                     last_found = run.found.steps;
                 }
+            }
+            // Reading modules, as code that walks export directories does,
+            // is progress toward finding functions.
+            if run.system.module_reads() != module_reads {
+                module_reads = run.system.module_reads();
+                last_found = run.found.steps;
             }
             if run.found.steps - last_found >= limits.idle {
                 run.found.end = Some(End::Idle);
@@ -636,7 +646,7 @@ impl<'a> Emulator<'a> {
     /// return address.
     fn argument(&self, run: &mut Run, index: usize) -> u64 {
         let stack = self.read_register(run, self.stack_register());
-        match (self.image.format, self.image.arch) {
+        match (self.format, self.image.arch) {
             (Format::Pe, Arch::X86_64) => match index {
                 0..=3 => self.read_register(run, ["RCX", "RDX", "R8", "R9"][index]),
                 _ => self.read_memory(run, stack + 0x28 + 8 * (index as u64 - 4), 8),
@@ -682,16 +692,16 @@ impl<'a> Emulator<'a> {
             name: name.clone(),
             found_by,
         });
-        if is_noreturn(self.image.format, &name) {
+        if is_noreturn(self.format, &name) {
             return None;
         }
         let pointer = self.pointer();
         let result = self.stub(run, &name);
         let stack = self.read_register(run, self.stack_register());
         let back = self.read_memory(run, stack, pointer);
-        let change = match (self.image.format, self.image.arch) {
+        let change = match (self.format, self.image.arch) {
             (Format::Pe, Arch::X86) => {
-                import_stack_change(self.image.arch, self.image.format, &library, &name)
+                import_stack_change(self.image.arch, self.format, &library, &name)
                     .or_else(|| self.calls.stack_changes.get(&site).copied())
                     .unwrap_or(4)
             }
@@ -719,7 +729,7 @@ impl<'a> Emulator<'a> {
                 let module = run.system.module_at(handle).or_else(|| {
                     // dlsym with RTLD_DEFAULT or RTLD_NEXT searches every
                     // library; the C library stands for them.
-                    (self.image.format == Format::Elf).then(|| run.system.load("libc.so.6"))?
+                    (self.format == Format::Elf).then(|| run.system.load("libc.so.6"))?
                 });
                 match module.and_then(|module| run.system.function_address(module, &text)) {
                     Some(address) if !text.is_empty() => {
@@ -759,7 +769,7 @@ impl<'a> Emulator<'a> {
                 let module = if loading {
                     run.system.load(&text)
                 } else {
-                    let key = crate::system::library_key(self.image.format, &text);
+                    let key = crate::system::library_key(self.format, &text);
                     run.system.module(&key)
                 };
                 module.map_or(0, |module| run.system.modules[module].base)

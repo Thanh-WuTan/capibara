@@ -60,7 +60,7 @@ pub(crate) fn explain_command(args: &ExplainArgs) -> Result<()> {
     let normalization = (!args.no_normalize).then(capibara_normalize::Options::default);
     let analyzed = analyze_file(
         &args.file,
-        args.raw,
+        args.raw.map(|arch| (arch, args.os)),
         args.base,
         &signatures,
         normalization.as_ref(),

@@ -99,7 +99,7 @@ pub(crate) fn roots(image: &Image, facts: &Facts, limit: usize) -> Vec<u64> {
     }
     add_callers(&mut groups[0], lookups, &callers);
 
-    if image.format == Format::Pe {
+    if capibara_interp::model_format(image) == Format::Pe {
         let mut readers = BTreeSet::new();
         for terms in facts.relation("insn_characteristic") {
             if let (Some(site), Some(name)) = (int(&terms[0]), text(&terms[1]))

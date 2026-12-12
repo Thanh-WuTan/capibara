@@ -147,6 +147,13 @@ struct AnalyzeArgs {
     /// The address of the first byte of a raw file.
     #[arg(long, value_parser = parse_address, default_value = "0", requires = "raw")]
     base: u64,
+
+    /// The operating system that a raw file runs on, which rules can test
+    /// and whose process normalization emulates it in. Without it, the
+    /// system is unknown to rules, and normalization emulates a Windows
+    /// process.
+    #[arg(long, value_enum, requires = "raw")]
+    os: Option<RawOs>,
 }
 
 /// Analysis profiles.
@@ -204,6 +211,13 @@ struct ExplainArgs {
     /// The address of the first byte of a raw file.
     #[arg(long, value_parser = parse_address, default_value = "0", requires = "raw")]
     base: u64,
+
+    /// The operating system that a raw file runs on, which rules can test
+    /// and whose process normalization emulates it in. Without it, the
+    /// system is unknown to rules, and normalization emulates a Windows
+    /// process.
+    #[arg(long, value_enum, requires = "raw")]
+    os: Option<RawOs>,
 }
 
 /// Options for the extract command.
@@ -233,6 +247,13 @@ struct ExtractArgs {
     /// The address of the first byte of a raw file.
     #[arg(long, value_parser = parse_address, default_value = "0", requires = "raw")]
     base: u64,
+
+    /// The operating system that a raw file runs on, which rules can test
+    /// and whose process normalization emulates it in. Without it, the
+    /// system is unknown to rules, and normalization emulates a Windows
+    /// process.
+    #[arg(long, value_enum, requires = "raw")]
+    os: Option<RawOs>,
 }
 
 /// Options for the signatures command.
@@ -319,6 +340,15 @@ enum PackCommand {
         #[arg(long, default_value = "0.1.0")]
         version: String,
     },
+}
+
+/// Operating systems for raw files.
+#[derive(Clone, Copy, ValueEnum)]
+enum RawOs {
+    /// Microsoft Windows.
+    Windows,
+    /// Linux.
+    Linux,
 }
 
 /// Architectures for raw files.

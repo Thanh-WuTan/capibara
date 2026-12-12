@@ -6,7 +6,7 @@
 # don't need these compilers. Rebuild them only when a source changes, and
 # expect tests that depend on exact instruction counts to need updates.
 #
-# Needs gcc, g++, clang, llvm-dlltool, llvm-objcopy, and rust-lld, which
+# Needs gcc, g++, clang, llvm-dlltool, llvm-objcopy, python3, and rust-lld, which
 # ships with the Rust toolchain. Override the tool paths with the CC_GCC,
 # CXX_GCC, CLANG, LLVM_DLLTOOL, LLVM_OBJCOPY, and RUST_LLD environment
 # variables.
@@ -177,6 +177,31 @@ build_obfuscated() {
 }
 build_obfuscated x86_64-pc-windows-msvc x64 "${out}/obfuscated-pe-x86_64.exe"
 build_obfuscated i686-pc-windows-msvc x86 "${out}/obfuscated-pe-i386.exe"
+
+# The shellcode is the code section of an object file, without headers.
+build_shellcode() {
+  local target="$1" output="$2"
+  shift 2
+  "${clang}" --target="${target}" -O2 "$@" -fno-vectorize -fno-slp-vectorize \
+    "${freestanding[@]}" -fno-asynchronous-unwind-tables \
+    -c -o "${work}/shellcode.obj" "${src}/shellcode.c"
+  python3 - "${work}/shellcode.obj" "${output}" <<'EOF2'
+import struct
+import sys
+
+data = open(sys.argv[1], "rb").read()
+sections, = struct.unpack_from("<H", data, 2)
+optional, = struct.unpack_from("<H", data, 16)
+for index in range(sections):
+    header = 20 + optional + 40 * index
+    size, pointer = struct.unpack_from("<II", data, header + 16)
+    if data[header:header + 8].rstrip(b"\0") == b".text":
+        open(sys.argv[2], "wb").write(data[pointer:pointer + size])
+EOF2
+}
+build_shellcode x86_64-pc-windows-msvc "${out}/shellcode-x86_64.bin"
+# Without SSE, so that no constants end up outside the code section.
+build_shellcode i686-pc-windows-msvc "${out}/shellcode-i386.bin" -mno-sse
 
 # The library imports GetTickCount from kernel32.dll and MessageBeep from
 # user32.dll, which it loads on first use.
