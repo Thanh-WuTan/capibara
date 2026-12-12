@@ -896,7 +896,7 @@ impl<'a> Emulator<'a> {
             for wide in [false, true] {
                 if let Some((start, end, text)) = self.string_around(run, address, wide) {
                     covered = covered.max(end);
-                    self.report(run, site, start, end, text, wide);
+                    self.report(run, site, start, end, text, wide, &dirty);
                 }
             }
         }
@@ -954,17 +954,25 @@ impl<'a> Emulator<'a> {
         }
     }
 
-    fn report(&self, run: &mut Run, site: u64, start: u64, end: u64, text: String, wide: bool) {
-        // A string starts at the first byte that the program wrote, when
-        // the bytes before it are data of the image that it didn't touch,
-        // such as an array that happens to have no zero at its end.
+    #[allow(clippy::too_many_arguments)]
+    fn report(
+        &self,
+        run: &mut Run,
+        site: u64,
+        start: u64,
+        end: u64,
+        text: String,
+        wide: bool,
+        dirty: &BTreeSet<u64>,
+    ) {
+        // A string starts at the first byte written since the last look.
+        // Bytes before it are older: data of the image, such as an array
+        // that happens to have no zero at its end, or what a function that
+        // returned left on the stack.
         let unit = if wide { 2 } else { 1 };
         let mut start = start;
         let mut text = text;
-        while start < end
-            && !run.writers.contains_key(&start)
-            && self.image.region_containing(start).is_some()
-        {
+        while start < end && !dirty.contains(&start) {
             start += unit;
             text.remove(0);
         }
