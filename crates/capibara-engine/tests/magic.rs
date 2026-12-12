@@ -185,12 +185,18 @@ fn compare(queries: Vec<RelationInfo>, mut rules: Vec<Rule>) -> (usize, usize) {
         }
         let plain = evaluate(&program, input, u64::MAX).unwrap();
         let magic = evaluate(&transformed, wider, u64::MAX).unwrap();
-        for query in 5..5 + query_count {
+        for (query, relation) in program
+            .relations
+            .iter()
+            .enumerate()
+            .skip(5)
+            .take(query_count)
+        {
             assert_eq!(
                 rows(&plain.database, query),
                 rows(&magic.database, query),
                 "query {} differs on round {round}",
-                program.relations[query].name
+                relation.name
             );
         }
         sizes.0 += plain.database.relation(1).len();
