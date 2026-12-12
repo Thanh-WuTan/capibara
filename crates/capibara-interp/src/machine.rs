@@ -35,6 +35,25 @@ pub trait Driver<D: Domain> {
 
     /// Makes an address concrete. `None` stops execution.
     fn address(&mut self, domain: &mut D, address: &D::Value) -> Option<u64>;
+
+    /// Returns true if the driver computes some operations that the
+    /// language declares without semantics, with [`Driver::user_op`].
+    fn computes_user_ops(&self) -> bool {
+        false
+    }
+
+    /// Computes an operation that the language declares without semantics,
+    /// by name, from its inputs. None makes the result a value from
+    /// [`Driver::unknown`].
+    fn user_op(
+        &mut self,
+        _domain: &mut D,
+        _name: &str,
+        _inputs: &[D::Value],
+        _size: u32,
+    ) -> Option<D::Value> {
+        None
+    }
 }
 
 /// How control leaves an instruction.
@@ -93,6 +112,9 @@ pub struct Machine<'a, D: Domain> {
     /// The number of calls that execution skipped, after which writable
     /// memory may hold anything.
     epoch: u32,
+    /// The stores since the last call to [`Machine::take_stores`], as
+    /// addresses and sizes, if the machine records them.
+    stores: Option<Vec<(u64, u32)>>,
 }
 
 impl<'a, D: Domain> Machine<'a, D> {
@@ -159,7 +181,24 @@ impl<'a, D: Domain> Machine<'a, D> {
                 })
                 .collect(),
             epoch: 0,
+            stores: None,
         }
+    }
+
+    /// Starts recording the address and size of every store to memory.
+    pub fn record_stores(&mut self) {
+        self.stores.get_or_insert_with(Vec::new);
+    }
+
+    /// Returns the stores recorded since the last call, in order.
+    pub fn take_stores(&mut self) -> Vec<(u64, u32)> {
+        self.stores.as_mut().map(std::mem::take).unwrap_or_default()
+    }
+
+    /// Returns the value of memory that a store or the image gave, without
+    /// asking the driver, one byte at a time.
+    pub fn stored_byte(&self, address: u64) -> Option<&D::Value> {
+        self.memory.get(&address)
     }
 
     /// Records that execution skipped a call, which may have changed any
@@ -370,6 +409,9 @@ impl<'a, D: Domain> Machine<'a, D> {
 
     /// Writes a value to memory, little-endian.
     pub fn store(&mut self, domain: &mut D, address: u64, value: &D::Value) {
+        if let Some(stores) = &mut self.stores {
+            stores.push((address, domain.size(value)));
+        }
         for index in 0..domain.size(value) {
             let byte = domain.extract(value, index, 1);
             self.memory
@@ -479,12 +521,27 @@ impl<'a, D: Domain> Machine<'a, D> {
                 _ => {
                     if let Some(output) = op.output {
                         let mut inputs = Vec::with_capacity(op.inputs.len());
+                        let user_op = (op.opcode == Opcode::CallOther)
+                            .then(|| op.inputs.first())
+                            .flatten()
+                            .and_then(|index| self.language.user_ops.get(index.offset as usize));
                         if op.opcode != Opcode::CallOther {
                             for input in &op.inputs {
                                 inputs.push(self.read(domain, driver, input)?);
                             }
+                        } else if user_op.is_some() && driver.computes_user_ops() {
+                            for input in &op.inputs[1..] {
+                                inputs.push(self.read(domain, driver, input)?);
+                            }
                         }
-                        let value = match domain.operate(op.opcode, &inputs, output.size) {
+                        let computed = match user_op {
+                            Some(name) if driver.computes_user_ops() => {
+                                driver.user_op(domain, name, &inputs, output.size)
+                            }
+                            Some(_) => None,
+                            None => domain.operate(op.opcode, &inputs, output.size),
+                        };
+                        let value = match computed {
                             Some(value) => value,
                             None => driver
                                 .unknown(domain, instruction.address, output.size)

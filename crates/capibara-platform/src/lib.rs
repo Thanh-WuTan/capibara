@@ -16,6 +16,7 @@ pub use convention::{CompilerSpec, Convention, Location, ParamEntry, ValueClass,
 pub use noreturn::{is_noreturn, normalize};
 pub use ordinals::ordinal_name;
 pub use prototypes::{
-    CallingConvention, Parameter, Prototype, Type, import_stack_change, is_c_runtime, prototype,
+    CallingConvention, Parameter, Prototype, Type, exported_names, import_stack_change,
+    is_c_runtime, prototype,
 };
 pub use syscalls::linux_syscall_name;
