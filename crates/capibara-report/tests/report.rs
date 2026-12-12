@@ -3,6 +3,7 @@
 use capibara_metrics::{FileMetrics, SectionEntropy};
 use capibara_report::{
     Analysis, Capability, Location, Metrics, PackInfo, PackingSign, Report, SCHEMA_VERSION, Sample,
+    VerdictCounts,
 };
 
 fn report() -> Report {
@@ -38,13 +39,19 @@ fn report() -> Report {
             rule_steps: 50,
             rule_budget: 1000,
             rules_partial: false,
+            profile: "default".into(),
+            verdicts: VerdictCounts {
+                confirmed: 1,
+                possible: 4,
+                unreachable: 0,
+            },
         },
         capabilities: vec![Capability {
             rule: "core.host.process.create".into(),
             name: "create a process".into(),
             pack: "core".into(),
             scope: "function".into(),
-            verdict: "possible".into(),
+            verdict: "confirmed".into(),
             attack: vec!["T1106".into()],
             mbc: vec![],
             locations: (0..5)
@@ -53,6 +60,9 @@ fn report() -> Report {
                     function: Some(format!("{:#x}", 0x1000 + index * 0x10)),
                     function_name: None,
                     library: None,
+                    verdict: if index == 0 { "confirmed" } else { "possible" }.into(),
+                    reason: None,
+                    witness: None,
                 })
                 .collect(),
             evidence: vec!["rule:core.host.process.create(0x1000)".into()],
@@ -98,11 +108,17 @@ fn text_summarizes_the_report() {
     assert!(text.contains("packing       high_entropy (UPX1)"), "{text}");
     assert!(text.contains("from core 1.2.0"), "{text}");
     assert!(
-        text.contains("  create a process\n    core.host.process.create [function] T1106\n"),
+        text.contains("verdicts      1 confirmed, 4 possible, 0 unreachable (default profile)"),
         "{text}"
     );
     assert!(
-        text.contains("at 0x1000, 0x1010, 0x1020 and 2 more"),
+        text.contains(
+            "  create a process [confirmed]\n    core.host.process.create [function] T1106\n"
+        ),
+        "{text}"
+    );
+    assert!(
+        text.contains("at 0x1000 (confirmed), 0x1010, 0x1020 and 2 more"),
         "{text}"
     );
     assert!(text.contains("UPX1 7.90"), "{text}");

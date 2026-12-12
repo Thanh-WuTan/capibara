@@ -187,7 +187,10 @@ fn analyze_writes_a_json_report() {
         .iter()
         .find(|capability| capability["rule"] == "starter.host.memory.allocate_rwx")
         .unwrap();
-    assert_eq!(allocate["verdict"], "possible");
+    // The entry point reaches the call, so a witness confirms it.
+    assert_eq!(allocate["verdict"], "confirmed");
+    assert_eq!(allocate["locations"][0]["verdict"], "confirmed");
+    assert!(allocate["locations"][0]["witness"]["chain"].is_array());
     assert_eq!(allocate["mbc"], serde_json::json!(["C0007"]));
     assert!(
         allocate["locations"][0]["address"]
@@ -512,4 +515,67 @@ fn signatures_identify_library_functions_in_stripped_files() {
     let location = &capabilities[0]["locations"][0];
     assert_eq!(location["library"], "unwind");
     assert_eq!(location["function_name"], "_Z5parsePKc");
+}
+
+#[test]
+fn reports_verdicts_with_witnesses() {
+    let scratch = Scratch::new("verdicts");
+    let pack = scratch.0.join("probe");
+    std::fs::create_dir_all(pack.join("rules")).unwrap();
+    std::fs::write(
+        pack.join("pack.toml"),
+        "[pack]\nname = \"probe\"\nversion = \"0.1.0\"\nschema = \"^0.2\"\n",
+    )
+    .unwrap();
+    std::fs::write(
+        pack.join("rules/actions.rule"),
+        "rule action {\n  meta {\n    name = \"run an action\"\n    scope = function\n  }\n  match(F) :- function_name(F, Name), prefix(Name, \"action_\").\n}\n",
+    )
+    .unwrap();
+    let file = corpus("verdicts-elf-x86_64");
+    let analyze = |profile: &str| {
+        let output = capibara(&[
+            "analyze",
+            file.to_str().unwrap(),
+            "--no-installed",
+            "--json",
+            "--profile",
+            profile,
+            "--pack",
+            pack.to_str().unwrap(),
+        ]);
+        assert!(output.status.success(), "{output:?}");
+        serde_json::from_str::<serde_json::Value>(&stdout(&output)).unwrap()
+    };
+    let report = analyze("default");
+    let locations = report["capabilities"][0]["locations"].as_array().unwrap();
+    let verdict = |name: &str| {
+        locations
+            .iter()
+            .find(|location| location["function_name"] == name)
+            .unwrap_or_else(|| panic!("no {name}"))
+    };
+    assert_eq!(report["capabilities"][0]["verdict"], "confirmed");
+    assert_eq!(verdict("action_magic")["verdict"], "confirmed");
+    let free = &verdict("action_magic")["witness"]["free_values"];
+    assert!(
+        free.as_array()
+            .unwrap()
+            .iter()
+            .any(|value| value["value"] == "0x1234abcd"),
+        "{free}"
+    );
+    assert_eq!(verdict("action_never")["verdict"], "possible");
+    assert_eq!(verdict("action_dead")["verdict"], "unreachable");
+    assert_eq!(
+        report["analysis"]["verdicts"],
+        serde_json::json!({"confirmed": 3, "possible": 1, "unreachable": 1})
+    );
+
+    // The fast profile doesn't search.
+    let report = analyze("fast");
+    assert_eq!(
+        report["analysis"]["verdicts"],
+        serde_json::json!({"confirmed": 0, "possible": 4, "unreachable": 1})
+    );
 }

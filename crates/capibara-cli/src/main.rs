@@ -128,6 +128,12 @@ struct AnalyzeArgs {
     #[arg(long, default_value_t = capibara_rules::DEFAULT_BUDGET)]
     budget: u64,
 
+    /// How much work to spend on verdicts: fast skips the search for
+    /// execution witnesses, default searches within moderate limits, and
+    /// deep raises the limits.
+    #[arg(long, value_enum, default_value_t = Profile::Default)]
+    profile: Profile,
+
     /// The directory of installed packs. Defaults to CAPIBARA_HOME or
     /// ~/.local/share/capibara.
     #[arg(long, value_name = "DIRECTORY")]
@@ -140,6 +146,17 @@ struct AnalyzeArgs {
     /// The address of the first byte of a raw file.
     #[arg(long, value_parser = parse_address, default_value = "0", requires = "raw")]
     base: u64,
+}
+
+/// Analysis profiles.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, ValueEnum)]
+enum Profile {
+    /// Skip the search for execution witnesses.
+    Fast,
+    /// Search for witnesses within moderate limits.
+    Default,
+    /// Search for witnesses with higher limits.
+    Deep,
 }
 
 /// Options for the explain command.

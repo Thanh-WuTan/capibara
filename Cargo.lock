@@ -89,6 +89,7 @@ dependencies = [
  "anyhow",
  "capibara-disasm",
  "capibara-facts",
+ "capibara-interp",
  "capibara-ir",
  "capibara-loader",
  "capibara-metrics",
