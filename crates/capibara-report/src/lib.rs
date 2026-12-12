@@ -88,6 +88,21 @@ pub struct Analysis {
     pub rule_budget: u64,
     /// True if rule evaluation ran out of budget.
     pub rules_partial: bool,
+    /// The analysis profile: fast, default, or deep.
+    pub profile: String,
+    /// The number of match locations by verdict.
+    pub verdicts: VerdictCounts,
+}
+
+/// The number of match locations with each verdict.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct VerdictCounts {
+    /// Locations with a witness that replayed.
+    pub confirmed: usize,
+    /// Locations that may run.
+    pub possible: usize,
+    /// Locations that no entry point reaches.
+    pub unreachable: usize,
 }
 
 /// A place where a rule matched.
@@ -104,6 +119,51 @@ pub struct Location {
     /// The library, when the function is library code that Capibara
     /// identified, such as zlib.
     pub library: Option<String>,
+    /// The verdict: confirmed, possible, or unreachable.
+    pub verdict: String,
+    /// Why a possible match isn't confirmed.
+    pub reason: Option<String>,
+    /// For a confirmed match, the witness that reaches it.
+    pub witness: Option<WitnessReport>,
+}
+
+/// A step of a witness's call chain.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ChainStep {
+    /// The function's entry.
+    pub function: String,
+    /// The call or jump that leaves the function for the next one.
+    pub leaves_at: Option<String>,
+}
+
+/// A value that a witness gives an input.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct InputValue {
+    /// What the input is: a register name, a memory address, or the
+    /// address of the instruction that met a free value.
+    pub input: String,
+    /// The value, in hexadecimal.
+    pub value: String,
+}
+
+/// An execution witness: a chain of calls from an entry point, and the
+/// inputs that drive execution to the match. Capibara replayed it with
+/// concrete values before reporting it.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct WitnessReport {
+    /// The calls from the entry point to the function of the match.
+    pub chain: Vec<ChainStep>,
+    /// The stack pointer on entry.
+    pub stack_pointer: String,
+    /// The registers on entry that the path reads.
+    pub registers: Vec<InputValue>,
+    /// Memory that the path reads and that neither the file nor the path
+    /// wrote.
+    pub memory: Vec<InputValue>,
+    /// Results of calls that the witness doesn't follow, and of operations
+    /// without modeled semantics, in the order the path meets them, by the
+    /// address of the instruction.
+    pub free_values: Vec<InputValue>,
 }
 
 /// A capability that a rule found.
@@ -117,8 +177,8 @@ pub struct Capability {
     pub pack: String,
     /// The scope: file, function, block, or instruction.
     pub scope: String,
-    /// The verdict. Until witness search arrives, every match is possible:
-    /// the rule matched, and Capibara hasn't shown that the code runs.
+    /// The strongest verdict of the locations: confirmed if any location
+    /// is, then possible, then unreachable.
     pub verdict: String,
     /// MITRE ATT&CK identifiers from the rule's metadata.
     pub attack: Vec<String>,
@@ -267,6 +327,12 @@ impl Report {
                 packs.join(", ")
             }
         );
+        let counts = &analysis.verdicts;
+        let _ = writeln!(
+            out,
+            "verdicts      {} confirmed, {} possible, {} unreachable ({} profile)",
+            counts.confirmed, counts.possible, counts.unreachable, analysis.profile
+        );
         let _ = writeln!(out);
         let _ = writeln!(out, "capabilities ({})", self.capabilities.len());
         for capability in &self.capabilities {
@@ -284,14 +350,19 @@ impl Report {
                         }
                         _ => location.address.clone(),
                     };
-                    match &location.library {
+                    let place = match &location.library {
                         Some(library) => format!("{place} of {library}"),
                         None => place,
+                    };
+                    if location.verdict == "possible" {
+                        place
+                    } else {
+                        format!("{place} ({})", location.verdict)
                     }
                 })
                 .collect();
             let more = capability.locations.len().saturating_sub(3);
-            let _ = writeln!(out, "  {}", capability.name);
+            let _ = writeln!(out, "  {} [{}]", capability.name, capability.verdict);
             let _ = writeln!(
                 out,
                 "    {} [{}]{}",

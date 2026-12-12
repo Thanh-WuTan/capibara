@@ -9,23 +9,27 @@ use capibara_disasm::{Options, Program, recover};
 use capibara_facts::{
     Facts, Metadata, Signatures, extract_with_signatures, parse_signatures, schema, write_snapshot,
 };
+use capibara_interp::{
+    Context as SearchContext, Limits, Reachability, Target, Verdict, Witness, decide,
+};
 use capibara_ir::Lifter;
-use capibara_loader::{Arch, Format, Image};
+use capibara_loader::{Arch, EntryKind, Format, Image};
 use capibara_metrics::classical;
 use capibara_report::{
-    Analysis, Capability, FunctionReport, Location, Metrics, PackInfo, PackingSign, Report, Sample,
-    address,
+    Analysis, Capability, ChainStep, FunctionReport, InputValue, Location, Metrics, PackInfo,
+    PackingSign, Report, Sample, VerdictCounts, WitnessReport, address,
 };
 use capibara_rules::{Compiled, Pack, Scope, Severity, Store, compile, explain, load_pack, run};
 use capibara_sleigh::{Language, Sleigh};
 
-use crate::{AnalyzeArgs, ExtractArgs, RawArch, SignaturesArgs};
+use crate::{AnalyzeArgs, ExtractArgs, Profile, RawArch, SignaturesArgs};
 
 /// A file after loading, code recovery, and fact extraction.
 pub(crate) struct Analyzed {
     pub(crate) image: Image,
     pub(crate) program: Program,
     pub(crate) facts: Facts,
+    pub(crate) language: capibara_ir::LanguageInfo,
 }
 
 /// Returns the signatures of library functions that packs ship.
@@ -64,6 +68,7 @@ pub(crate) fn analyze_file(
         image,
         program,
         facts,
+        language: sleigh.language().clone(),
     })
 }
 
@@ -207,7 +212,7 @@ pub(crate) fn analyze_command(args: &AnalyzeArgs) -> Result<()> {
     let compiled = compile_packs(&packs)?;
     let signatures = pack_signatures(&packs)?;
     let analyzed = analyze_file(&args.file, args.raw, args.base, &signatures)?;
-    let report = build_report(&analyzed, &packs, &compiled, args.budget)?;
+    let report = build_report(&analyzed, &packs, &compiled, args.budget, args.profile)?;
     let text = if args.json {
         report.to_json()
     } else {
@@ -223,6 +228,172 @@ pub(crate) fn analyze_command(args: &AnalyzeArgs) -> Result<()> {
         }
     }
     Ok(())
+}
+
+/// Decides verdicts on match locations within the limits of a profile.
+struct Verdicts<'a> {
+    context: SearchContext<'a>,
+    reachability: Reachability,
+    limits: Option<Limits>,
+    /// Searches left, for profiles that limit them.
+    searches_left: Option<usize>,
+    counts: VerdictCounts,
+}
+
+impl<'a> Verdicts<'a> {
+    fn new(analyzed: &'a Analyzed, profile: Profile) -> Verdicts<'a> {
+        let image = &analyzed.image;
+        // Entry points of the program first, then other entries, then the
+        // functions whose address the program takes.
+        let mut roots: Vec<u64> = image
+            .entry_points
+            .iter()
+            .filter(|entry| entry.kind == EntryKind::Program)
+            .map(|entry| entry.address)
+            .collect();
+        roots.extend(image.entry_points.iter().map(|entry| entry.address));
+        roots.extend(
+            analyzed
+                .facts
+                .relation("address_taken")
+                .filter_map(|terms| terms[0].as_int()),
+        );
+        let mut seen = std::collections::HashSet::new();
+        roots.retain(|root| seen.insert(*root));
+        let reachability = Reachability::new(&analyzed.program, &roots);
+        let context = SearchContext::new(image, &analyzed.program, &analyzed.language, roots);
+        let (limits, searches_left) = match profile {
+            Profile::Fast => (None, None),
+            Profile::Default => (Some(Limits::default()), Some(DEFAULT_SEARCHES)),
+            Profile::Deep => (
+                Some(Limits {
+                    chains: 8,
+                    paths: 128,
+                    visits: 8,
+                    steps: 500_000,
+                    solver_resources: 20_000_000,
+                }),
+                None,
+            ),
+        };
+        Verdicts {
+            context,
+            reachability,
+            limits,
+            searches_left,
+            counts: VerdictCounts::default(),
+        }
+    }
+
+    /// Returns the verdict on a location, the reason that a possible match
+    /// isn't confirmed, and the witness of a confirmed one.
+    fn decide(
+        &mut self,
+        target: Option<Target>,
+    ) -> (&'static str, Option<String>, Option<WitnessReport>) {
+        let Some(target) = target else {
+            self.counts.possible += 1;
+            return (
+                "possible",
+                Some("file rules have no code to reach".into()),
+                None,
+            );
+        };
+        let reachable = if target.site == target.function {
+            self.reachability.reaches_function(target.function)
+        } else {
+            self.reachability.reaches(self.context.program, target.site)
+        };
+        if !reachable {
+            self.counts.unreachable += 1;
+            return ("unreachable", None, None);
+        }
+        let Some(limits) = self.limits else {
+            self.counts.possible += 1;
+            return (
+                "possible",
+                Some("the fast profile doesn't search for witnesses".into()),
+                None,
+            );
+        };
+        if self.searches_left == Some(0) {
+            self.counts.possible += 1;
+            return (
+                "possible",
+                Some("the profile's limit on witness searches was reached".into()),
+                None,
+            );
+        }
+        if let Some(left) = &mut self.searches_left {
+            *left -= 1;
+        }
+        match decide(&self.context, &self.reachability, target, &limits) {
+            Verdict::Confirmed(witness) => {
+                self.counts.confirmed += 1;
+                ("confirmed", None, Some(witness_report(&witness)))
+            }
+            Verdict::Possible(reason) => {
+                self.counts.possible += 1;
+                ("possible", Some(reason), None)
+            }
+            Verdict::Unreachable => {
+                self.counts.unreachable += 1;
+                ("unreachable", None, None)
+            }
+        }
+    }
+}
+
+/// The most witness searches that the default profile runs for one file.
+const DEFAULT_SEARCHES: usize = 256;
+
+/// Writes bytes, least significant first, as a hexadecimal number.
+fn hex_bytes(bytes: &[u8]) -> String {
+    let digits: String = bytes
+        .iter()
+        .rev()
+        .map(|byte| format!("{byte:02x}"))
+        .collect();
+    let trimmed = digits.trim_start_matches('0');
+    format!("0x{}", if trimmed.is_empty() { "0" } else { trimmed })
+}
+
+fn witness_report(witness: &Witness) -> WitnessReport {
+    WitnessReport {
+        chain: witness
+            .chain
+            .iter()
+            .map(|step| ChainStep {
+                function: address(step.function),
+                leaves_at: step.leaves_at.map(address),
+            })
+            .collect(),
+        stack_pointer: address(witness.stack_pointer),
+        registers: witness
+            .registers
+            .iter()
+            .map(|(name, bytes)| InputValue {
+                input: name.clone(),
+                value: hex_bytes(bytes),
+            })
+            .collect(),
+        memory: witness
+            .memory
+            .iter()
+            .map(|(&at, &byte)| InputValue {
+                input: address(at),
+                value: hex_bytes(&[byte]),
+            })
+            .collect(),
+        free_values: witness
+            .free_values
+            .iter()
+            .map(|free| InputValue {
+                input: address(free.site),
+                value: hex_bytes(&free.bytes),
+            })
+            .collect(),
+    }
 }
 
 fn format_name(format: Format) -> &'static str {
@@ -245,11 +416,13 @@ fn build_report(
     packs: &[Pack],
     compiled: &Compiled,
     budget: u64,
+    profile: Profile,
 ) -> Result<Report> {
     let Analyzed {
         image,
         program,
         facts,
+        language: _,
     } = analyzed;
     let result = run(compiled, facts, budget)?;
     let mut warnings: Vec<String> = image.warnings.clone();
@@ -299,6 +472,7 @@ fn build_report(
             .or_else(|| libraries.get(&entry).map(|(_, name)| name.clone()))
     };
 
+    let mut verdicts = Verdicts::new(analyzed, profile);
     let mut capabilities: BTreeMap<usize, Capability> = BTreeMap::new();
     for found in &result.matches {
         let rule = &compiled.rules[found.rule];
@@ -327,6 +501,14 @@ fn build_report(
             Scope::Function => Some(found.location),
             Scope::Block | Scope::Instruction => owner.get(&found.location).copied(),
         };
+        let target = match (rule.scope, function) {
+            (Scope::File, _) | (_, None) => None,
+            (_, Some(function)) => Some(Target {
+                function,
+                site: found.location,
+            }),
+        };
+        let (verdict, reason, witness) = verdicts.decide(target);
         capability.locations.push(Location {
             address: address(if rule.scope == Scope::File {
                 image.base
@@ -337,7 +519,22 @@ fn build_report(
             function_name: function.and_then(name_of),
             library: function
                 .and_then(|entry| libraries.get(&entry).map(|(library, _)| library.clone())),
+            verdict: verdict.into(),
+            reason,
+            witness,
         });
+    }
+    for capability in capabilities.values_mut() {
+        let strongest = ["confirmed", "possible", "unreachable"]
+            .into_iter()
+            .find(|verdict| {
+                capability
+                    .locations
+                    .iter()
+                    .any(|location| location.verdict == *verdict)
+            })
+            .unwrap_or("possible");
+        capability.verdict = strongest.into();
     }
     let mut capabilities: Vec<Capability> = capabilities.into_values().collect();
     capabilities.sort_by(|a, b| a.rule.cmp(&b.rule));
@@ -397,6 +594,13 @@ fn build_report(
             rule_steps: result.outcome.steps,
             rule_budget: budget,
             rules_partial: result.outcome.partial,
+            profile: match profile {
+                Profile::Fast => "fast",
+                Profile::Default => "default",
+                Profile::Deep => "deep",
+            }
+            .into(),
+            verdicts: verdicts.counts.clone(),
         },
         capabilities,
         metrics: Metrics {
