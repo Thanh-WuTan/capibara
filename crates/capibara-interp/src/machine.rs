@@ -102,7 +102,9 @@ pub struct Machine<'a, D: Domain> {
     /// with its size and the name of its largest register.
     cells: BTreeMap<u64, (u32, String)>,
     registers: HashMap<u64, D::Value>,
-    temporaries: HashMap<(u64, u32), D::Value>,
+    /// The temporaries of the current instruction, by offset and size,
+    /// oldest first.
+    temporaries: Vec<((u64, u32), D::Value)>,
     /// Bytes that stores wrote.
     memory: HashMap<u64, D::Value>,
     /// The register that system calls return values in.
@@ -166,7 +168,7 @@ impl<'a, D: Domain> Machine<'a, D> {
             image,
             cells,
             registers: HashMap::new(),
-            temporaries: HashMap::new(),
+            temporaries: Vec::new(),
             memory: HashMap::new(),
             system_call_result: None,
             writable: image
@@ -320,14 +322,12 @@ impl<'a, D: Domain> Machine<'a, D> {
             return Ok(domain.constant(u128::from(varnode.offset), varnode.size));
         }
         if varnode.space == self.language.unique_space {
-            if let Some(value) = self.temporaries.get(&(varnode.offset, varnode.size)) {
-                return Ok(value.clone());
-            }
-            // A part of a wider temporary at the same offset.
+            // The latest temporary at the offset that is at least as wide.
             let wider = self
                 .temporaries
                 .iter()
-                .find(|((offset, size), _)| *offset == varnode.offset && *size > varnode.size)
+                .rev()
+                .find(|((offset, size), _)| *offset == varnode.offset && *size >= varnode.size)
                 .map(|(_, value)| value.clone());
             return match wider {
                 Some(value) => Ok(domain.extract(&value, 0, varnode.size)),
@@ -355,8 +355,9 @@ impl<'a, D: Domain> Machine<'a, D> {
         value: D::Value,
     ) -> Result<(), Stop> {
         if varnode.space == self.language.unique_space {
-            self.temporaries
-                .insert((varnode.offset, varnode.size), value);
+            let key = (varnode.offset, varnode.size);
+            self.temporaries.retain(|(known, _)| *known != key);
+            self.temporaries.push((key, value));
             return Ok(());
         }
         if self.is_register_space(varnode) {
