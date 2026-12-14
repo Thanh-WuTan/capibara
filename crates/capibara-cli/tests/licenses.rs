@@ -1,10 +1,10 @@
 //! Checks that every Rust dependency has a license on the allowlist.
 //!
-//! The project license isn't decided yet. To keep every option open,
-//! Capibara accepts only permissive licenses in its dependencies. This test
-//! reads the license expression of every package that `cargo metadata`
-//! reports and fails if a package could be used only under a license that
-//! isn't listed here. See docs/licenses.md.
+//! Capibara is licensed under the Apache License 2.0, and accepts only
+//! permissive licenses that are compatible with it in its dependencies.
+//! This test reads the license expression of every package that `cargo
+//! metadata` reports and fails if a package could be used only under a
+//! license that isn't listed here. See docs/dependencies.md.
 
 use std::process::Command;
 

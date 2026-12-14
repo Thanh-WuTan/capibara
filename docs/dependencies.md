@@ -4,7 +4,7 @@ This document records Capibara's third-party code: what it is, why Capibara uses
 
 ## Policy
 
-- **Permissive licenses only.** The project license isn't decided yet. To keep every option open, Capibara depends only on code under permissive licenses, such as MIT, Apache 2.0, BSD, ISC, and zlib. The test `crates/capibara-cli/tests/licenses.rs` reads the license of every Rust package in the build and fails if one isn't on its allowlist.
+- **Permissive licenses only.** Capibara is licensed under the Apache License 2.0, and depends only on code under permissive licenses that are compatible with it, such as MIT, Apache 2.0, BSD, ISC, and zlib. The test `crates/capibara-cli/tests/licenses.rs` reads the license of every Rust package in the build and fails if one isn't on its allowlist.
 - **Vetted crates only.** Before a crate is added, someone checks who maintains it, how widely it is used, whether it is maintained, and the star count of its repository, and records the result in this document.
 - **Pinned versions.** `Cargo.lock` pins every crate, and CI builds with `--locked`. Vendored C++ sources are pinned to commits in `scripts/vendor-sleigh.sh`.
 

@@ -787,7 +787,7 @@ Capibara logs each stage and pass with its work count. The `--verbose` flag prin
 
 ### Licensing
 
-The project license is not decided yet. To keep every option open, Capibara depends only on code under permissive licenses, and a test enforces this for every Rust crate. Ghidra and `lifting-bits/sleigh` are licensed under Apache 2.0. Milestone M0 reviewed the licenses of the vendored projects, every Rust dependency, and the libraries planned for later milestones; [dependencies.md](dependencies.md) records the results. Bitwuzla and ApproxMC need GMP, which is licensed under the LGPL or the GPL. M4 decided to use neither: Z3 and CaDiCaL, which is licensed under MIT, do the solving and the counting.
+Capibara is licensed under the Apache License 2.0, the license of capa, its rules, Ghidra, and `lifting-bits/sleigh`. The binary includes Ghidra's Sleigh library, so it carries Apache 2.0's terms whatever the license of Capibara's own code, and one license for both is the simplest. Apache 2.0 also grants rights to any patents of contributors, and it is familiar to the companies and platforms that might embed Capibara. Capibara depends only on code under permissive licenses that are compatible with Apache 2.0, and a test enforces this for every Rust crate. Ghidra and `lifting-bits/sleigh` are licensed under Apache 2.0. Milestone M0 reviewed the licenses of the vendored projects, every Rust dependency, and the libraries planned for later milestones; [dependencies.md](dependencies.md) records the results. Bitwuzla and ApproxMC need GMP, which is licensed under the LGPL or the GPL. M4 decided to use neither: Z3 and CaDiCaL, which is licensed under MIT, do the solving and the counting.
 
 ## Evaluation plan
 
@@ -958,7 +958,6 @@ Exit criteria:
 ## Open questions
 
 - Should Capibara patch the vendored x86 specification for the bugs that M0 found, or only report them upstream and work around them?
-- Which project license should Capibara use?
 - May the obfuscated corpus, which Tigress made, be published? Tigress's license allows its use for assessment, and the evaluation plan says to publish the corpus.
 
 ## Glossary
