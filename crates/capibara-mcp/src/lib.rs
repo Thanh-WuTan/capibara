@@ -116,9 +116,38 @@ fn send(output: &Output, message: &Value) -> std::io::Result<()> {
     output.flush()
 }
 
-/// Returns the key of a request id in the set of cancelled requests.
+/// Returns the key of a request id in the sets of requests.
 fn id_key(id: &Value) -> String {
     id.to_string()
+}
+
+/// Returns true for ids that the protocol allows: strings and numbers.
+fn valid_id(id: &Value) -> bool {
+    id.is_string() || id.is_number()
+}
+
+/// The requests that the reader has passed on and the server hasn't
+/// answered yet, and which of them the client cancelled.
+#[derive(Default)]
+struct Requests {
+    pending: HashSet<String>,
+    cancelled: HashSet<String>,
+}
+
+/// The requests, shared by the reader, the server, and progress
+/// notifications.
+type Shared = Arc<Mutex<Requests>>;
+
+/// Locks the requests, even if a thread panicked while it held them.
+fn lock(shared: &Shared) -> std::sync::MutexGuard<'_, Requests> {
+    shared
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+}
+
+/// Returns an error answer.
+fn error_answer(id: Value, code: i64, message: impl Into<String>) -> Value {
+    json!({"jsonrpc": "2.0", "id": id, "error": RpcError::new(code, message).json()})
 }
 
 /// A server for one client.
@@ -127,116 +156,181 @@ struct Server<'a> {
     /// The legacy revision that `initialize` chose, if the client sent it.
     legacy: Option<String>,
     output: Output<'a>,
-    cancelled: Arc<Mutex<HashSet<String>>>,
+    requests: Shared,
     progress_interval: Duration,
+}
+
+/// Reads messages until the input ends, records the requests among them,
+/// and passes them on. Cancellations of pending requests mark them, and
+/// the server drops their answers.
+fn read_messages(
+    mut input: impl BufRead,
+    requests: &Shared,
+    sender: &mpsc::Sender<Result<Value, String>>,
+) -> std::io::Result<()> {
+    let mut line = Vec::new();
+    loop {
+        line.clear();
+        if input.read_until(b'\n', &mut line)? == 0 {
+            return Ok(());
+        }
+        let message = match std::str::from_utf8(&line) {
+            Err(_) => Err("the message isn't UTF-8".to_string()),
+            Ok(text) if text.trim().is_empty() => continue,
+            Ok(text) => serde_json::from_str::<Value>(text).map_err(|error| error.to_string()),
+        };
+        if let Ok(message) = &message {
+            if message.get("method") == Some(&json!("notifications/cancelled")) {
+                if let Some(id) = message
+                    .get("params")
+                    .and_then(|params| params.get("requestId"))
+                {
+                    let key = id_key(id);
+                    let mut requests = lock(requests);
+                    if requests.pending.contains(&key) {
+                        requests.cancelled.insert(key);
+                    }
+                }
+                continue;
+            }
+            let items = match message {
+                Value::Array(items) => items.iter().collect(),
+                other => vec![other],
+            };
+            let mut requests = lock(requests);
+            for item in items {
+                if item.get("method").is_some()
+                    && let Some(id) = item.get("id").filter(|id| valid_id(id))
+                {
+                    requests.pending.insert(id_key(id));
+                }
+            }
+        }
+        if sender.send(message).is_err() {
+            return Ok(());
+        }
+    }
 }
 
 /// Serves a client: reads messages from `input` until it ends, and writes
 /// answers and notifications to `output`. Progress notifications go out at
-/// `progress_interval`.
+/// `progress_interval`. If writing to `output` fails, the client is gone,
+/// and the server returns at once, without waiting for more input.
 pub fn serve(
-    input: impl BufRead + Send,
+    input: impl BufRead + Send + 'static,
     output: impl Write + Send,
     session: Session,
     progress_interval: Duration,
 ) -> std::io::Result<()> {
     let output: Output = Arc::new(Mutex::new(Box::new(output)));
-    let cancelled: Arc<Mutex<HashSet<String>>> = Arc::default();
+    let requests: Shared = Arc::default();
     let (sender, receiver) = mpsc::channel::<Result<Value, String>>();
     let mut server = Server {
         session,
         legacy: None,
         output: Arc::clone(&output),
-        cancelled: Arc::clone(&cancelled),
+        requests: Arc::clone(&requests),
         progress_interval,
     };
-    std::thread::scope(|scope| {
-        // Read messages as they come, so that a cancellation can arrive
-        // while a tool runs.
-        let reader = scope.spawn(move || -> std::io::Result<()> {
-            for line in input.lines() {
-                let line = line?;
-                if line.trim().is_empty() {
-                    continue;
-                }
-                let message =
-                    serde_json::from_str::<Value>(&line).map_err(|error| error.to_string());
-                if let Ok(message) = &message
-                    && message["method"] == "notifications/cancelled"
-                    && let Some(id) = message["params"].get("requestId")
-                {
-                    cancelled
-                        .lock()
-                        .unwrap_or_else(std::sync::PoisonError::into_inner)
-                        .insert(id_key(id));
-                    continue;
-                }
-                if sender.send(message).is_err() {
-                    break;
-                }
-            }
-            Ok(())
-        });
-        for message in receiver {
-            if let Some(answer) = server.handle(message) {
-                send(&server.output, &answer)?;
-            }
+    // Read messages as they come, so that a cancellation can arrive while
+    // a tool runs. The reader isn't scoped, so that a failed output doesn't
+    // wait for it.
+    let reader = std::thread::spawn(move || read_messages(input, &requests, &sender));
+    for message in receiver {
+        if let Some(answer) = server.handle(message) {
+            send(&server.output, &answer)?;
         }
-        reader.join().expect("the reader doesn't panic")
-    })
+    }
+    reader.join().expect("the reader doesn't panic")
 }
 
 impl Server<'_> {
     /// Returns true if the client cancelled a request.
     fn is_cancelled(&self, id: &Value) -> bool {
-        self.cancelled
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
-            .contains(&id_key(id))
+        lock(&self.requests).cancelled.contains(&id_key(id))
     }
 
-    /// Handles a message, and returns the answer to send, if any.
+    /// Forgets a request that the server answered or dropped, and returns
+    /// true if the client cancelled it.
+    fn finish(&self, id: &Value) -> bool {
+        let key = id_key(id);
+        let mut requests = lock(&self.requests);
+        requests.pending.remove(&key);
+        requests.cancelled.remove(&key)
+    }
+
+    /// Handles a message or a batch of them, and returns the answer to
+    /// send, if any.
     fn handle(&mut self, message: Result<Value, String>) -> Option<Value> {
-        let message = match message {
-            Ok(message) => message,
-            Err(error) => {
-                return Some(json!({
-                    "jsonrpc": "2.0",
-                    "id": null,
-                    "error": RpcError::new(PARSE_ERROR, format!("Parse error: {error}")).json(),
-                }));
+        match message {
+            Err(error) => Some(error_answer(
+                Value::Null,
+                PARSE_ERROR,
+                format!("Parse error: {error}"),
+            )),
+            Ok(Value::Array(items)) if items.is_empty() => Some(error_answer(
+                Value::Null,
+                INVALID_REQUEST,
+                "Invalid Request: the batch is empty",
+            )),
+            Ok(Value::Array(items)) => {
+                let answers: Vec<Value> = items
+                    .into_iter()
+                    .filter_map(|item| self.handle_one(item))
+                    .collect();
+                (!answers.is_empty()).then_some(Value::Array(answers))
             }
+            Ok(message) => self.handle_one(message),
+        }
+    }
+
+    /// Handles one message, and returns the answer to send, if any.
+    fn handle_one(&mut self, message: Value) -> Option<Value> {
+        let Value::Object(object) = &message else {
+            return Some(error_answer(
+                Value::Null,
+                INVALID_REQUEST,
+                "Invalid Request: a message must be an object",
+            ));
         };
-        let id = message.get("id").cloned();
-        let Some(method) = message.get("method").and_then(Value::as_str) else {
-            // Responses from the client: the server sends no requests.
-            return match id {
-                Some(id) if message.get("result").is_none() && message.get("error").is_none() => {
-                    Some(json!({
-                        "jsonrpc": "2.0",
-                        "id": id,
-                        "error": RpcError::new(INVALID_REQUEST, "Invalid Request: no method").json(),
-                    }))
-                }
-                _ => None,
-            };
+        let Some(method) = object.get("method").and_then(Value::as_str) else {
+            // Responses from the client need no answer: the server sends no
+            // requests.
+            if object.contains_key("result") || object.contains_key("error") {
+                return None;
+            }
+            let id = object.get("id").filter(|id| valid_id(id)).cloned();
+            return Some(error_answer(
+                id.unwrap_or(Value::Null),
+                INVALID_REQUEST,
+                "Invalid Request: no method",
+            ));
         };
         // Notifications, such as notifications/initialized, need no
         // answer.
-        let id = id.filter(|id| !id.is_null())?;
-        if message.get("jsonrpc") != Some(&json!("2.0")) {
-            return Some(json!({
-                "jsonrpc": "2.0",
-                "id": id,
-                "error": RpcError::new(INVALID_REQUEST, "Invalid Request: jsonrpc must be 2.0").json(),
-            }));
+        let id = object.get("id")?.clone();
+        if !valid_id(&id) {
+            return Some(error_answer(
+                Value::Null,
+                INVALID_REQUEST,
+                "Invalid Request: an id must be a string or a number",
+            ));
+        }
+        if object.get("jsonrpc") != Some(&json!("2.0")) {
+            self.finish(&id);
+            return Some(error_answer(
+                id,
+                INVALID_REQUEST,
+                "Invalid Request: jsonrpc must be 2.0",
+            ));
         }
         if self.is_cancelled(&id) {
+            self.finish(&id);
             return None;
         }
-        let params = message.get("params").cloned().unwrap_or_else(|| json!({}));
+        let params = object.get("params").cloned().unwrap_or_else(|| json!({}));
         let result = self.dispatch(method, &params, &id);
-        if self.is_cancelled(&id) {
+        if self.finish(&id) {
             return None;
         }
         Some(match result {
@@ -413,9 +507,9 @@ impl Server<'_> {
         id: &Value,
     ) -> Option<Result<Value, String>> {
         let (done, finished) = mpsc::channel::<()>();
-        let (output, cancelled, interval) = (
+        let (output, requests, interval) = (
             Arc::clone(&self.output),
-            Arc::clone(&self.cancelled),
+            Arc::clone(&self.requests),
             self.progress_interval,
         );
         let id = id_key(id);
@@ -425,11 +519,7 @@ impl Server<'_> {
                 scope.spawn(move || {
                     let mut progress = 0u64;
                     while let Err(RecvTimeoutError::Timeout) = finished.recv_timeout(interval) {
-                        if cancelled
-                            .lock()
-                            .unwrap_or_else(std::sync::PoisonError::into_inner)
-                            .contains(&id)
-                        {
+                        if lock(&requests).cancelled.contains(&id) {
                             break;
                         }
                         progress += 1;
