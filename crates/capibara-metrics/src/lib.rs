@@ -5,6 +5,13 @@
 //! ground in formal methods. Each value is computed from what code
 //! recovery found, so it describes work that Capibara actually did.
 
+mod branches;
+
+pub use branches::{
+    Bias, BiasMethod, BranchLimits, BranchMetrics, Decider, ProofSize, branch_metrics,
+    function_branches,
+};
+
 use capibara_disasm::{CallTarget, Flow, Function, Program};
 use capibara_ir::Dominators;
 use capibara_loader::{Arch, Image};
