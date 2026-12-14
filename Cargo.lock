@@ -107,7 +107,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "87a0cf66fd1eb2fb7b822cb78370d82303750809bc6ba855f3f58e517d3238db"
 
 [[package]]
-name = "capibara-cli"
+name = "capibara"
 version = "0.1.0"
 dependencies = [
  "anyhow",
@@ -119,6 +119,23 @@ dependencies = [
  "capibara-metrics",
  "capibara-normalize",
  "capibara-report",
+ "capibara-rules",
+ "capibara-sleigh",
+ "serde",
+ "serde_json",
+ "sha2",
+]
+
+[[package]]
+name = "capibara-cli"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "capibara",
+ "capibara-disasm",
+ "capibara-facts",
+ "capibara-ir",
+ "capibara-loader",
  "capibara-rules",
  "capibara-sleigh",
  "clap",

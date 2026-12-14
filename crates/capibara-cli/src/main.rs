@@ -1,8 +1,8 @@
 //! The `capibara` command.
 
 mod analyze;
+mod cache;
 mod explain;
-mod hidden;
 mod lift;
 mod pack;
 
@@ -36,6 +36,17 @@ enum Command {
     /// graph is. Only the rule and what it uses run.
     Explain(ExplainArgs),
 
+    /// Answer a query in the rule language about a file.
+    ///
+    /// The query is the body of a clause, such as
+    /// 'call_api(S, _, "VirtualAlloc"), arg(S, 3, P), const(P, 0x40)'. It
+    /// can use the predicates of the fact schema, the derived predicates,
+    /// the matches of rules through capability, and the helper predicates
+    /// of the packs. Prints a row for each distinct set of values of its
+    /// variables. Facts come from the fact cache when it has them, so later
+    /// queries of the same file are fast.
+    Query(QueryArgs),
+
     /// Write the facts of a file to a snapshot.
     ///
     /// Rule packs test their rules against snapshots, so that authors can
@@ -51,6 +62,16 @@ enum Command {
 
     /// Install, update, list, check, and test rule packs.
     Pack(PackArgs),
+
+    /// List or clear the fact cache.
+    ///
+    /// The cache holds the facts of analyzed files, so that queries and
+    /// explanations don't analyze them again. It is in CAPIBARA_CACHE, or
+    /// in the system's directory for caches, and holds at most
+    /// CAPIBARA_CACHE_MB megabytes, 1024 by default. When it is full, the
+    /// entries used least recently go first. CAPIBARA_CACHE_MB=0 turns it
+    /// off.
+    Cache(CacheArgs),
 
     /// Lift machine code to p-code and print it.
     ///
@@ -154,6 +175,84 @@ struct AnalyzeArgs {
     /// process.
     #[arg(long, value_enum, requires = "raw")]
     os: Option<RawOs>,
+
+    /// Don't store the facts in the fact cache.
+    #[arg(long)]
+    no_cache: bool,
+}
+
+/// Options for the query command.
+#[derive(clap::Args)]
+struct QueryArgs {
+    /// The file: a PE or ELF file, or raw code with --raw.
+    file: PathBuf,
+
+    /// The query: literals of the rule language, separated by commas.
+    query: String,
+
+    /// The profile whose facts to query: fast has only the facts from
+    /// before normalization, and default and deep add those that
+    /// normalization finds within their limits.
+    #[arg(long, value_enum, default_value_t = Profile::Default)]
+    profile: Profile,
+
+    /// Write JSON instead of text. Integers are hexadecimal strings.
+    #[arg(long)]
+    json: bool,
+
+    /// Print at most this many rows.
+    #[arg(long)]
+    limit: Option<usize>,
+
+    /// Use the rules of the pack in this directory too. Repeat for more
+    /// packs.
+    #[arg(long, value_name = "DIRECTORY")]
+    pack: Vec<PathBuf>,
+
+    /// Don't use the installed packs.
+    #[arg(long)]
+    no_installed: bool,
+
+    /// The most join steps that evaluation may take.
+    #[arg(long, default_value_t = capibara_rules::DEFAULT_BUDGET)]
+    budget: u64,
+
+    /// The directory of installed packs. Defaults to CAPIBARA_HOME or
+    /// ~/.local/share/capibara.
+    #[arg(long, value_name = "DIRECTORY")]
+    home: Option<PathBuf>,
+
+    /// Treat the file as raw code for this architecture.
+    #[arg(long, value_enum)]
+    raw: Option<RawArch>,
+
+    /// The address of the first byte of a raw file.
+    #[arg(long, value_parser = parse_address, default_value = "0", requires = "raw")]
+    base: u64,
+
+    /// The operating system that a raw file runs on.
+    #[arg(long, value_enum, requires = "raw")]
+    os: Option<RawOs>,
+
+    /// Don't use the fact cache: analyze the file, and don't store its
+    /// facts.
+    #[arg(long)]
+    no_cache: bool,
+}
+
+/// Options for the cache commands.
+#[derive(clap::Args)]
+struct CacheArgs {
+    #[command(subcommand)]
+    command: CacheCommand,
+}
+
+#[derive(Subcommand)]
+enum CacheCommand {
+    /// List the entries, most recently used first.
+    List,
+    /// Remove every entry.
+    Clear,
 }
 
 /// Analysis profiles.
@@ -218,6 +317,15 @@ struct ExplainArgs {
     /// process.
     #[arg(long, value_enum, requires = "raw")]
     os: Option<RawOs>,
+
+    /// Write JSON instead of text.
+    #[arg(long)]
+    json: bool,
+
+    /// Don't use the fact cache: analyze the file, and don't store its
+    /// facts.
+    #[arg(long)]
+    no_cache: bool,
 }
 
 /// Options for the extract command.
@@ -254,6 +362,11 @@ struct ExtractArgs {
     /// process.
     #[arg(long, value_enum, requires = "raw")]
     os: Option<RawOs>,
+
+    /// Don't use the fact cache: analyze the file, and don't store its
+    /// facts.
+    #[arg(long)]
+    no_cache: bool,
 }
 
 /// Options for the signatures command.
@@ -374,9 +487,11 @@ fn main() -> ExitCode {
     let result = match cli.command {
         Command::Analyze(args) => analyze::analyze_command(&args),
         Command::Explain(args) => explain::explain_command(&args),
+        Command::Query(args) => explain::query_command(&args),
         Command::Extract(args) => analyze::extract_command(&args),
         Command::Signatures(args) => analyze::signatures_command(&args),
         Command::Pack(args) => pack::run_command(&args),
+        Command::Cache(args) => cache::run_command(&args),
         Command::Lift(args) => lift::run(&args),
     };
     match result {
