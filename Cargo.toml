@@ -28,6 +28,8 @@ anyhow = "1.0.100"
 clap = { version = "4.6", features = ["derive"] }
 cxx = "1.0.206"
 cxx-build = "1.0.206"
+# E-graphs for simplifying expressions. No default features.
+egg = { version = "0.11", default-features = false }
 gimli = { version = "0.34", default-features = false, features = ["read", "std"] }
 iced-x86 = { version = "1.22", default-features = false, features = ["std", "decoder", "intel", "instr_info"] }
 libz-sys = { version = "1.1.33", default-features = false, features = ["static"] }

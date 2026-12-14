@@ -2,7 +2,7 @@
 
 use capibara_disasm::{Options, recover};
 use capibara_ir::Lifter;
-use capibara_metrics::{BranchLimits, Decider, branch_metrics};
+use capibara_metrics::{Decider, FormalLimits, SimplifyLimits, formal_metrics};
 use capibara_sleigh::{Language, Sleigh};
 
 fn main() {
@@ -23,13 +23,42 @@ fn main() {
         let program = recover(&image, &mut sleigh, &Options::default());
         let recovered = start.elapsed();
         let start = std::time::Instant::now();
-        let metrics = branch_metrics(
+        let formal = formal_metrics(
             &image,
             &program,
             sleigh.language(),
-            &BranchLimits::default(),
+            &FormalLimits {
+                expressions: Some(SimplifyLimits::default()),
+                ..FormalLimits::default()
+            },
         );
+        let metrics = formal.branches;
         let elapsed = start.elapsed();
+        let ratios: Vec<f64> = formal.expressions.iter().map(|e| e.ratio()).collect();
+        let mean = ratios.iter().sum::<f64>() / ratios.len().max(1) as f64;
+        let high = ratios.iter().filter(|&&ratio| ratio >= 2.0).count();
+        let max = ratios.iter().copied().fold(0.0, f64::max);
+        let constants = formal
+            .expressions
+            .iter()
+            .filter(|e| e.constant.is_some())
+            .count();
+        println!(
+            "{path}: {} mixed expressions, mean ratio {mean:.2}, max {max:.2}, {high} at least 2, {constants} constants",
+            ratios.len()
+        );
+        if verbose {
+            for expression in &formal.expressions {
+                println!(
+                    "  expression {:x} {:?} {} -> {} {:?}",
+                    expression.site,
+                    expression.sink,
+                    expression.before,
+                    expression.after,
+                    expression.constant
+                );
+            }
+        }
         let mut depths = [0usize; 6];
         for branch in &metrics {
             let slot = match branch.depth() {

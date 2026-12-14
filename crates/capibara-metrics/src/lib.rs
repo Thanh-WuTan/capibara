@@ -6,12 +6,18 @@
 //! recovery found, so it describes work that Capibara actually did.
 
 mod branches;
+mod expressions;
+mod linear;
 
 pub use capibara_interp::Outcome;
+pub use expressions::{
+    BitVector, ExpressionMetrics, Folding, Simplified, SimplifyLimits, Sink, function_expressions,
+    is_mixed, operations, rules as simplify_rules, simplify, to_expression,
+};
 
 pub use branches::{
-    Bias, BiasMethod, BranchLimits, BranchMetrics, Decider, ProofSize, branch_metrics,
-    function_branches, sat_solver,
+    Bias, BiasMethod, BranchLimits, BranchMetrics, Decider, Formal, FormalLimits, ProofSize,
+    branch_metrics, formal_metrics, function_branches, sat_solver,
 };
 
 use capibara_disasm::{CallTarget, Flow, Function, Program};
