@@ -33,6 +33,8 @@
 //! the bit-blasted circuit, and the proof size is the number of conflicts
 //! and of derived clauses that the proof needs.
 
+use std::collections::BTreeSet;
+use std::hash::{Hash, Hasher};
 use std::sync::Mutex;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
@@ -250,6 +252,8 @@ impl BranchLimits {
             solver_resources: 2_000_000,
             conflicts: 100_000,
             count_cap: 32,
+            more_samples: 262_144,
+            circuit_literals: 1_500_000,
             hashing: true,
             ..BranchLimits::default()
         }
@@ -263,12 +267,12 @@ impl Default for BranchLimits {
             slice: SliceLimits::default(),
             branches_per_function: 256,
             samples: 1024,
-            more_samples: 65_536,
+            more_samples: 16_384,
             exact_bits: 16,
             solver_resources: 100_000,
             conflicts: 20_000,
             count_cap: 8,
-            circuit_literals: 1_500_000,
+            circuit_literals: 200_000,
             hashing: false,
         }
     }
@@ -323,7 +327,23 @@ pub fn formal_metrics(
     language: &LanguageInfo,
     limits: &FormalLimits,
 ) -> Formal {
-    let functions: Vec<&Function> = program.functions.values().collect();
+    formal_metrics_of(image, program, language, limits, None)
+}
+
+/// Computes the formal metrics of some functions of a program, or of all
+/// of them for `None`, in the order of their entries.
+pub fn formal_metrics_of(
+    image: &Image,
+    program: &Program,
+    language: &LanguageInfo,
+    limits: &FormalLimits,
+    only: Option<&BTreeSet<u64>>,
+) -> Formal {
+    let functions: Vec<&Function> = program
+        .functions
+        .values()
+        .filter(|function| only.is_none_or(|only| only.contains(&function.entry)))
+        .collect();
     let model = program.call_model(image, language);
     let threads = std::thread::available_parallelism()
         .map_or(1, |count| count.get())
@@ -364,6 +384,56 @@ pub fn formal_metrics(
     formal
 }
 
+/// Returns a number that changes when anything changes in a function that
+/// the formal metrics depend on: its blocks, edges, calls, and indirect
+/// jumps. Normalization patches functions, and only the functions whose
+/// fingerprint changes need their metrics again.
+pub fn fingerprint(function: &Function) -> u64 {
+    let mut hasher = std::hash::DefaultHasher::new();
+    function.entry.hash(&mut hasher);
+    for block in &function.blocks {
+        block.start.hash(&mut hasher);
+        block.instructions.hash(&mut hasher);
+        for edge in &block.successors {
+            edge.target.hash(&mut hasher);
+            (edge.kind as u8).hash(&mut hasher);
+        }
+    }
+    for call in &function.calls {
+        call.address.hash(&mut hasher);
+        format!("{:?}", call.target).hash(&mut hasher);
+        call.tail.hash(&mut hasher);
+    }
+    function.unresolved_jumps.hash(&mut hasher);
+    function.loads.hash(&mut hasher);
+    function.returns.hash(&mut hasher);
+    hasher.finish()
+}
+
+impl Formal {
+    /// Replaces the metrics of the functions in `functions` with those in
+    /// `fresh`, and drops metrics of functions that `keep` rejects, keeping
+    /// the order of functions.
+    pub fn merge(&mut self, fresh: Formal, functions: &BTreeSet<u64>, keep: impl Fn(u64) -> bool) {
+        self.branches
+            .retain(|branch| !functions.contains(&branch.function) && keep(branch.function));
+        self.expressions.retain(|expression| {
+            !functions.contains(&expression.function) && keep(expression.function)
+        });
+        self.branches.extend(fresh.branches);
+        self.expressions.extend(fresh.expressions);
+        // Stable sorts keep the order of branches and expressions within
+        // each function.
+        self.branches.sort_by_key(|branch| branch.function);
+        self.expressions
+            .sort_by_key(|expression| expression.function);
+    }
+}
+
+/// Functions with at least this many blocks run their four analyses in
+/// parallel.
+const PARALLEL_BLOCKS: usize = 500;
+
 /// Computes the metrics of the branches of one function.
 pub fn function_branches(
     image: &Image,
@@ -376,15 +446,30 @@ pub fn function_branches(
     if branches.is_empty() {
         return Vec::new();
     }
-    let outcomes: Vec<(Analysis, Vec<Outcome>)> = Analysis::ALL
-        .iter()
-        .map(|&analysis| {
-            let result =
-                analyze_branches(analysis, function, ssa, &branches, image, &limits.analysis);
-            (analysis, result.outcomes)
+    let run = |analysis: Analysis| {
+        let result = analyze_branches(analysis, function, ssa, &branches, image, &limits.analysis);
+        (analysis, result.outcomes)
+    };
+    // The analyses of a large function run in parallel, so that one large
+    // function doesn't hold up the whole file.
+    let outcomes: Vec<(Analysis, Vec<Outcome>)> = if function.blocks.len() >= PARALLEL_BLOCKS {
+        std::thread::scope(|scope| {
+            let handles: Vec<_> = Analysis::ALL
+                .iter()
+                .map(|&analysis| scope.spawn(move || run(analysis)))
+                .collect();
+            handles
+                .into_iter()
+                .map(|handle| handle.join().expect("no analysis panicked"))
+                .collect()
         })
-        .collect();
-    branches
+    } else {
+        Analysis::ALL
+            .iter()
+            .map(|&analysis| run(analysis))
+            .collect()
+    };
+    let mut metrics: Vec<BranchMetrics> = branches
         .iter()
         .enumerate()
         .map(|(index, branch)| {
@@ -398,7 +483,7 @@ pub fn function_branches(
                     decided_by.push(Decider::of(*analysis));
                 }
             }
-            let mut metrics = BranchMetrics {
+            BranchMetrics {
                 address: branch.address,
                 function: function.entry,
                 decided_by,
@@ -406,13 +491,34 @@ pub fn function_branches(
                 input_bits: None,
                 bias: None,
                 proof: None,
-            };
-            if index < limits.branches_per_function {
-                slice_metrics(image, ssa, branch, limits, &mut metrics);
             }
-            metrics
         })
-        .collect()
+        .collect();
+    let count = branches.len().min(limits.branches_per_function);
+    if function.blocks.len() >= PARALLEL_BLOCKS && count > 1 {
+        // The branches of a large function are independent, so they are
+        // split among threads, so that one large function doesn't hold up
+        // the whole file.
+        let threads = std::thread::available_parallelism()
+            .map_or(1, |threads| threads.get())
+            .clamp(1, count);
+        let chunk = count.div_ceil(threads);
+        std::thread::scope(|scope| {
+            for (part, results) in metrics[..count].chunks_mut(chunk).enumerate() {
+                let branches = &branches[part * chunk..];
+                scope.spawn(move || {
+                    for (branch, result) in branches.iter().zip(results.iter_mut()) {
+                        slice_metrics(image, ssa, branch, limits, result);
+                    }
+                });
+            }
+        });
+    } else {
+        for (branch, result) in branches.iter().zip(metrics.iter_mut()).take(count) {
+            slice_metrics(image, ssa, branch, limits, result);
+        }
+    }
+    metrics
 }
 
 /// Adds what the branch's slice shows: the SMT decision, the bias, and the

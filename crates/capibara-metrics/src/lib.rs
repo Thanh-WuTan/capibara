@@ -17,7 +17,7 @@ pub use expressions::{
 
 pub use branches::{
     Bias, BiasMethod, BranchLimits, BranchMetrics, Decider, Formal, FormalLimits, ProofSize,
-    branch_metrics, formal_metrics, function_branches, sat_solver,
+    branch_metrics, fingerprint, formal_metrics, formal_metrics_of, function_branches, sat_solver,
 };
 
 use capibara_disasm::{CallTarget, Flow, Function, Program};

@@ -218,14 +218,18 @@ pub struct SimplifyLimits {
     pub nodes: usize,
     /// The smallest expression, in operations, worth simplifying.
     pub min_operations: usize,
+    /// The most expressions of one function to simplify, in the order of
+    /// their uses.
+    pub per_function: usize,
 }
 
 impl Default for SimplifyLimits {
     fn default() -> SimplifyLimits {
         SimplifyLimits {
-            iterations: 12,
-            nodes: 20_000,
+            iterations: 10,
+            nodes: 10_000,
             min_operations: 6,
+            per_function: 128,
         }
     }
 }
@@ -688,6 +692,9 @@ pub fn function_expressions(
         };
         if operations(&expression) < limits.min_operations || !is_mixed(&expression) {
             continue;
+        }
+        if results.len() >= limits.per_function {
+            break;
         }
         let simplified = simplify(&expression, limits);
         let text = (simplified.after < simplified.before).then(|| {
