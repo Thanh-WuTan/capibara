@@ -21,6 +21,7 @@ capibara-normalize = { path = "crates/capibara-normalize" }
 capibara-platform = { path = "crates/capibara-platform" }
 capibara-report = { path = "crates/capibara-report" }
 capibara-rules = { path = "crates/capibara-rules" }
+capibara-sat = { path = "crates/capibara-sat" }
 capibara-sleigh = { path = "crates/capibara-sleigh" }
 
 anyhow = "1.0.100"
