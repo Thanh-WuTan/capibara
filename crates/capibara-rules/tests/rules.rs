@@ -1,8 +1,9 @@
 //! Tests of checking, compiling, and running rules.
 
-use capibara_facts::{Facts, Term};
+use capibara_facts::{Facts, Term, Type};
 use capibara_rules::{
-    Compiled, DEFAULT_BUDGET, Diagnostic, PackSource, Severity, compile, explain, run,
+    Compiled, DEFAULT_BUDGET, Diagnostic, PackSource, QUERY_FILE, QueryResults, Severity, compile,
+    compile_query, explain, run, run_query,
 };
 
 fn pack(name: &str, files: &[(&str, &str)]) -> PackSource {
@@ -736,4 +737,132 @@ fn reports_bad_source_restrictions() {
             "{text}: {found:#?}"
         );
     }
+}
+
+fn query(packs: &[PackSource], text: &str) -> QueryResults {
+    let (compiled, diagnostics) = compile_query(packs, text);
+    let Some(compiled) = compiled else {
+        panic!("{diagnostics:#?}")
+    };
+    run_query(&compiled, &sample(), DEFAULT_BUDGET).unwrap()
+}
+
+fn query_errors(text: &str) -> Vec<String> {
+    let (compiled, diagnostics) = compile_query(&[pack("core", &[("core.rule", RULES)])], text);
+    assert!(compiled.is_none(), "expected errors in {text}");
+    diagnostics
+        .into_iter()
+        .filter(|diagnostic| diagnostic.severity == Severity::Error)
+        .inspect(|diagnostic| assert_eq!(diagnostic.file, QUERY_FILE))
+        .map(|diagnostic| format!("{}: {}", diagnostic.position, diagnostic.message))
+        .collect()
+}
+
+#[test]
+fn answers_queries_over_facts() {
+    let packs = [pack("core", &[("core.rule", RULES)])];
+    let results = query(
+        &packs,
+        r#"call_api(S, Library, Name), iequal(Library, "kernel32.dll")"#,
+    );
+    assert_eq!(results.columns, ["S", "Library", "Name"]);
+    assert_eq!(results.types, [Type::Int, Type::String, Type::String]);
+    assert_eq!(
+        results.rows,
+        [
+            vec![
+                Term::Int(0x101),
+                "kernel32.dll".into(),
+                "VirtualAlloc".into()
+            ],
+            vec![
+                Term::Int(0x103),
+                "kernel32.dll".into(),
+                "CreateProcessA".into()
+            ],
+            vec![
+                Term::Int(0x201),
+                "KERNEL32.DLL".into(),
+                "VirtualAlloc".into()
+            ],
+        ]
+    );
+    assert!(!results.partial);
+
+    // Wildcards leave values out, and the rows are distinct.
+    let results = query(&packs, "in_function(_, F).");
+    assert_eq!(results.columns, ["F"]);
+    assert_eq!(
+        results.rows,
+        [vec![Term::Int(0x100)], vec![Term::Int(0x200)]]
+    );
+
+    // Derived predicates, rules, helpers, negation, and comparisons.
+    let results = query(
+        &packs,
+        "capability(core.host.process.create, S), within(S, F), not leaf(F), S > 0x100",
+    );
+    assert_eq!(results.columns, ["S", "F"]);
+    // 0x100 calls nothing, so it is a leaf, and only its caller remains.
+    assert_eq!(results.rows, [vec![Term::Int(0x103), Term::Int(0x200)]]);
+
+    // A query without variables has one empty row when it holds.
+    let results = query(&packs, r#"os("windows")"#);
+    assert!(results.columns.is_empty());
+    assert_eq!(results.rows, [Vec::<Term>::new()]);
+    assert!(query(&packs, r#"os("linux")"#).rows.is_empty());
+
+    // Queries need no packs.
+    let results = query(&[], "function(F), count(S; in_function(S, F)) >= 3");
+    assert_eq!(results.rows, [vec![Term::Int(0x100)]]);
+
+    // A variable that only a comparison binds takes the type of its value.
+    let results = query(&[], r#"os(Name), Kind = "windows", Name = Kind"#);
+    assert_eq!(results.columns, ["Name", "Kind"]);
+    assert_eq!(results.types, [Type::String, Type::String]);
+}
+
+#[test]
+fn queries_see_helpers_that_one_pack_defines() {
+    let other = "leaf(F) :- function(F).\n";
+    let packs = [
+        pack("core", &[("core.rule", RULES)]),
+        pack("other", &[("other.rule", other)]),
+    ];
+    let (compiled, diagnostics) = compile_query(&packs, "leaf(F)");
+    assert!(compiled.is_none());
+    assert!(
+        diagnostics
+            .iter()
+            .any(|diagnostic| diagnostic.message
+                == "leaf is a helper predicate of more than one pack"),
+        "{diagnostics:#?}"
+    );
+    assert_eq!(query(&packs, "called(F)").rows, [vec![Term::Int(0x100)]]);
+}
+
+#[test]
+fn reports_errors_in_queries() {
+    assert_eq!(query_errors(""), ["1:1: the query is empty"]);
+    assert_eq!(
+        query_errors("insn(S, M) insn(S, N)"),
+        ["1:12: expected , or the end of the query, found \"insn\""]
+    );
+    assert_eq!(
+        query_errors("nothing(X)"),
+        ["1:1: unknown predicate nothing"]
+    );
+    assert_eq!(
+        query_errors("insn(S, 3)"),
+        ["1:1: insn expects string where 3 is given"]
+    );
+    assert!(
+        query_errors("not insn(S, _)")
+            .iter()
+            .any(|error| error.contains("S")),
+    );
+    assert_eq!(
+        query_errors("capability(nothing.here, S)"),
+        ["1:1: unknown rule nothing.here"]
+    );
 }

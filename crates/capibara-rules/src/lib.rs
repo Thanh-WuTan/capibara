@@ -9,14 +9,20 @@ mod store;
 mod syntax;
 
 pub use capa::{CapaFile, Imported, import_capa};
-pub use compile::{Compiled, CompiledRule, Diagnostic, PackSource, Scope, Severity, compile};
+pub use compile::{
+    Compiled, CompiledQuery, CompiledRule, Diagnostic, PackSource, QUERY_FILE, Scope, Severity,
+    compile, compile_query,
+};
 pub use pack::{
     Dependency, Manifest, Pack, PackError, PackTest, is_pack_name, load_pack, load_tests,
     parse_manifest,
 };
-pub use run::{DEFAULT_BUDGET, Explained, Match, Run, explain, explain_tree, run, run_on_sources};
+pub use run::{
+    DEFAULT_BUDGET, Explained, Match, QueryResults, Run, explain, explain_tree, run,
+    run_on_sources, run_query,
+};
 pub use store::{LockEntry, Store, StoreError};
 pub use syntax::{
     Atom, Clause, Comparison, Literal, MetaValue, Position, RuleDef, RuleFile, SyntaxError, Term,
-    parse,
+    parse, parse_query,
 };
