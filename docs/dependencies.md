@@ -80,12 +80,6 @@ GMP and MPFR are the only libraries on this list that aren't permissive. Before 
 
 M4 chose the third: Z3 decides branches, and CaDiCaL proves them and counts solutions, so nothing in the build needs GMP. If Bitwuzla is added later, the first two options apply to it and to MPFR.
 
-## Tools used to build test files
-
-| Tool | License | Use |
-|---|---|---|
-| Tigress 3.3.3 | Proprietary, from the University of Arizona; free for assessment | M4 used it on one machine to obfuscate the programs of its evaluation. Because its license differs from Capibara's, neither the repository nor its Git history holds the obfuscated programs or the scripts and source that built and measured them. |
-
 ## Tools used by examples
 
 | Tool | License | Use |

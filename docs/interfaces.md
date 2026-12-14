@@ -186,6 +186,6 @@ The exit criterion is that an external script can run Capibara and parse its rep
 
 - Python bindings and Windows and macOS builds, which M5 deferred.
 - Progress that reports the stage of an analysis, and cancellation that stops it, which need points in the pipeline where it reports and checks.
-- A budget for the witness searches of a whole file. The searches of the flattened Tigress program take about 100 seconds, which makes analyze slow for agents.
+- A budget for the witness searches of a whole file. The searches of the program of the M4 corpus that combines flattening with opaque expressions take about 100 seconds, which makes analyze slow for agents.
 - Queries that define helper predicates of their own, with more than one clause.
 - A binary format for the cache, if text snapshots take too much disk space for large collections of files.

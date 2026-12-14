@@ -50,7 +50,7 @@ Milestone M4 added the obfuscation metrics that rest on formal methods:
 - Proof size: the conflicts and derived clauses that CaDiCaL needs to prove a branch constant.
 - Expression simplification: mixed boolean-arithmetic expressions undone by their signatures and with e-graphs, and the ratio of their sizes before and after.
 - Two passes that use them: code behind opaque predicates becomes unreachable, and constants that encoded arithmetic computes become facts.
-- An evaluation on programs that Tigress obfuscated at increasing strength.
+- An evaluation on programs obfuscated at increasing strength with opaque predicates, MBA encoding of arithmetic, control-flow flattening, and virtualization.
 
 [docs/formal-metrics.md](docs/formal-metrics.md) reports what M4 built and measured.
 

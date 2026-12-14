@@ -825,7 +825,7 @@ mod tests {
             simplified("(+ 32 (^ 32 x y) (* 32 2 (& 32 x y)))"),
             "(+ 32 x y)"
         );
-        // (x - ~y) - 1, which Tigress writes for x + y.
+        // (x - ~y) - 1, which obfuscators write for x + y.
         assert_eq!(simplified("(- 32 (- 32 x (~ 32 y)) 1)"), "(+ 32 x y)");
         // A constant stays in the sum: (x - 2) - ~y is x + y - 1.
         assert_eq!(

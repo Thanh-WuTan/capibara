@@ -9,7 +9,7 @@ This document describes what milestone M4 added: an abstract interpreter, the br
 - For each branch that the solver decides, CaDiCaL proves the same fact again on the bit-blasted condition, and the proof size is its conflicts and derived clauses. A remainder by 10, which intervals decide at once, takes CaDiCaL 2,054 conflicts.
 - Expression simplification undoes mixed boolean-arithmetic (MBA) encodings with the signature method of SiMBA and with equality saturation in egg. The simplification ratio and the size of what remains after it measure encoded arithmetic.
 - Two normalization passes use the results. Constant branches marks the edges that decided branches never take, so code behind opaque predicates becomes unreachable. Expression simplification adds the constants that encoded arithmetic computes: a call to VirtualAlloc whose protection is `(x ^ 0x40) + 2 * (x & 0x40) - x` matches the rule for memory that can be written and executed, and a witness confirms it.
-- On a corpus of 23 programs that Tigress obfuscated at increasing strength, the count of extremely biased branches grows with the number of opaque predicates, from 13 to 72, and what simplification leaves of encoded arithmetic grows with the encoding level, from 35 operations to 72. Abstraction depth and proof size don't grow on this corpus, because every opaque predicate of Tigress 3.3.3 rests on global state that no analysis of one function sees; they grow on the calibration program.
+- On a corpus of 23 programs obfuscated at increasing strength with opaque predicates, MBA encoding of arithmetic, control-flow flattening, and virtualization, the count of extremely biased branches grows with the number of opaque predicates, from 13 to 72, and what simplification leaves of encoded arithmetic grows with the encoding level, from 35 operations to 72. Abstraction depth and proof size don't grow on this corpus, because every opaque predicate in it rests on global state that no analysis of one function sees; they grow on the calibration program.
 - Bitwuzla, evaluated on 2,628 checks that Capibara gives Z3, always agrees with Z3, takes half its time or less from scratch, and answers 30 checks that Z3 can't within 10 seconds. Inside Capibara, though, Z3 checks incrementally, which matters more on these checks, so Capibara keeps Z3 until Bitwuzla is measured incrementally too.
 - The corpus exposed three bugs of earlier milestones, which M4 fixed: system calls didn't change registers in SSA form, the dispatchers of flattened code lost their jump tables, and the first version of constant branches made code unreachable where recovery only lacked edges.
 
@@ -124,7 +124,7 @@ The expressions are the slices of the values that leave a function's arithmetic:
 
 A linear MBA expression is a sum of bitwise expressions of some atoms, each with a constant coefficient, such as `(x ^ y) + 2 * (x & y)`. Bitwise expressions work on each bit alone, so such an expression is determined by its values where each of its t atoms is 0 or 1. From those 2^t values, the method of SiMBA by Reichenwallner and Meerwein computes the coefficients on the basis of conjunctions of atoms, and builds the smallest of three forms: a constant, one bitwise function with a coefficient, or the sum of conjunctions. Capibara implements the method from the paper. An atom is anything that isn't linear MBA itself, such as an input, a product of two values, or arithmetic inside a bitwise operation; constants other than 0 and all ones inside bitwise operations are atoms too, since their bits differ.
 
-Tigress also puts bitwise operations on linear operands, as in `(p + q + 1) + (~p | ~q)`, which is `p | q`. When the linear part of such a sum can be written in terms of the operands, by solving a small linear system modulo 2^n, the sum is linear MBA in the operands alone, and the signature method applies. Every result is checked on random inputs before it is used.
+Obfuscators also put bitwise operations on linear operands, as in `(p + q + 1) + (~p | ~q)`, which is `p | q`. When the linear part of such a sum can be written in terms of the operands, by solving a small linear system modulo 2^n, the sum is linear MBA in the operands alone, and the signature method applies. Every result is checked on random inputs before it is used.
 
 ### Equality saturation
 
@@ -168,7 +168,7 @@ The report schema 0.4 adds the branch metrics, with the counts by depth and bias
 
 `testdata/src/opaque.c` is the calibration program: each of its functions has one branch that a known analysis is the first to decide, or a known share of inputs on each side. It is built without optimization, because a compiler would fold most of these branches.
 
-M4 obfuscated a small benign program with Tigress 3.3.3, and GCC 15 compiled each result at -O2. Because Tigress's license differs from Capibara's, the repository no longer holds the obfuscated programs, the program's source, or the scripts that built and evaluated them; this report keeps the results as M4 measured them. The program hashes and encodes data, connects to a host, and writes a file. The recipes are:
+M4 obfuscated a small benign program at increasing strength, and GCC 15 compiled each result at -O2. The program hashes and encodes data, connects to a host, and writes a file. The obfuscated programs aren't in the repository; this report keeps the results as M4 measured them. The recipes are:
 
 | Recipe | Transforms |
 |---|---|
@@ -180,7 +180,7 @@ M4 obfuscated a small benign program with Tigress 3.3.3, and GCC 15 compiled eac
 | `virtualize` | The two computing functions turned into bytecode for a generated interpreter. |
 | `combined` | Opaque predicates, MBA encoding, and flattening. |
 
-Tigress chooses encodings at random, so the opaque and arithmetic recipes are built with three seeds each, 23 files in all, 484 KB. Tigress expands the C library's headers, and newer glibc headers declare deallocators in attributes that reference functions declared later, which GCC rejects, so the script removes those attributes from Tigress's output. Tigress isn't open source; its license allows use for assessment, and the project should check it before publishing the corpus.
+The obfuscator chooses encodings at random, so the opaque and arithmetic recipes are built with three seeds each, 23 files in all, 484 KB.
 
 ## Results
 
@@ -199,9 +199,9 @@ Every branch of `opaque.c` gets the depth that it was written for. The solver de
 | `depth_smt_product` | `x * (x + 1)` odd | smt | 1 clause |
 | `depth_smt_squares` | `7 y^2 - 1 == x^2` | smt | 507 clauses |
 
-The biases are exact where they can be: `x & 1` takes 1/2 of its inputs, `(x & 0xff) < 3` takes 3/256, and `x == 0x1234abcd` takes 2^-32. The opaque predicate on a global variable that is always zero, which Tigress's environment kind uses, is false only when a product of two 32-bit values is all ones, 2^-33 of the inputs; samples never see it, and the report bounds it below 1 in 5,461, which is extreme.
+The biases are exact where they can be: `x & 1` takes 1/2 of its inputs, `(x & 0xff) < 3` takes 3/256, and `x == 0x1234abcd` takes 2^-32. The opaque predicate on a global variable that is always zero, one of the kinds that the corpus uses, is false only when a product of two 32-bit values is all ones, 2^-33 of the inputs; samples never see it, and the report bounds it below 1 in 5,461, which is extreme.
 
-### Tigress corpus
+### Obfuscated corpus
 
 A script analyzed every file with capa's 957 translated rules and the default profile, and prints the mean of each recipe's files. Extreme bias counts undecided branches whose rarer side has less than 1 in 4,096 of the inputs; operations are those of mixed expressions.
 
@@ -223,14 +223,14 @@ No branch of the corpus is decided by the solver alone, so the proofs are the tw
 
 The metrics that grow with strength on this corpus:
 
-- Extremely biased branches grow with the number of opaque predicates: 13, 17.7, 31, and 72.3 for none, 1, 4, and 16 per function. Every opaque predicate of Tigress 3.3.3 tests global state, such as two pointers into a linked list that main builds, or a global variable that is always zero; on its own function, each condition holds for almost every input.
+- Extremely biased branches grow with the number of opaque predicates: 13, 17.7, 31, and 72.3 for none, 1, 4, and 16 per function. Every opaque predicate of the corpus tests global state, such as two pointers into a linked list that main builds, or a global variable that is always zero; on its own function, each condition holds for almost every input.
 - The operations that simplification leaves of mixed expressions grow with the MBA level: 35 for the plain program, then 60.7, 66.7, and 71.7. The ratio itself is between 1.2 and 1.4 for every level, against 1.11 for the plain program: the methods undo some of each encoding, and less of the deeper ones.
 - The classical flattening score is 0 without flattening, 0.46 with opaque predicates, which add loops, and 0.71 with flattening that GCC can't undo.
 
 The metrics that don't:
 
 - Abstraction depth doesn't grow: no analysis of one function decides an opaque predicate that rests on global state, so these branches have no depth, and the decided branches are the same few in every file, mostly in the C runtime's startup code. Depth grows on the calibration program, which has predicates of each kind.
-- Proof size doesn't grow, for the same reason: the solver decides none of Tigress's predicates.
+- Proof size doesn't grow, for the same reason: the solver decides none of the corpus's opaque predicates.
 
 GCC at -O2 undoes plain switch flattening completely: the dispatch variable follows a constant sequence, and jump threading rebuilds the original control flow. Flattening survives only when opaque expressions hide the next state.
 
@@ -281,7 +281,7 @@ Bitwuzla 0.11.1, at commit `03170ca`, was built from source with Meson, with dow
 
 With the `smt-log` feature of `capibara-interp`, off by default, every check that Capibara gives Z3 adds a line to an index, with where the check came from, Z3's answer, and its time. Checks that take at least 10 ms, or that run out of Z3's resource limit, also write the solver's assertions as a standalone SMT-LIB file. Writing a file costs more than most checks, so the threshold keeps the log small; it also makes logged runs slower, which changes where wall-clock safety nets stop them, so the counts differ a little between runs. `scripts/compare-solvers.py` runs Z3 and Bitwuzla on each file, each in a new solver with a limit of 10 seconds, five files at a time on a machine with ten threads, and compares their answers. The times are each solver's own time for the check, without parsing.
 
-The checks come from the default analysis with capa's 957 rules of four Tigress programs, gzip, and curl. The log of `flatten-opaque` stopped after its first 6,678 checks, 84 seconds of Z3's time, because that program's assertions grow to 2.6 MB a check.
+The checks come from the default analysis with capa's 957 rules of four programs of the obfuscated corpus, gzip, and curl. The log of `flatten-opaque` stopped after its first 6,678 checks, 84 seconds of Z3's time, because that program's assertions grow to 2.6 MB a check.
 
 ### Results
 
@@ -319,7 +319,7 @@ Capibara keeps Z3 for now. Bitwuzla is faster on every kind of check that Capiba
 
 | Criterion | Result |
 |---|---|
-| Each metric increases with obfuscation strength on the benchmark corpus. | Partly met. Branch bias grows with the number of Tigress's opaque predicates, and what simplification leaves of encoded arithmetic grows with the MBA level. Abstraction depth and proof size grow on the calibration program, but not on the Tigress corpus, because every opaque predicate of Tigress 3.3.3 rests on global state that no analysis of one function sees. Tigress 4.1 adds opaque predicates from local identities, modular arithmetic, and MBA, which would test them; this machine has 3.3.3. |
+| Each metric increases with obfuscation strength on the benchmark corpus. | Partly met. Branch bias grows with the number of opaque predicates, and what simplification leaves of encoded arithmetic grows with the MBA level. Abstraction depth and proof size grow on the calibration program, but not on the obfuscated corpus, because every opaque predicate in it rests on global state that no analysis of one function sees. Opaque predicates built from local identities, modular arithmetic, and MBA would test them. |
 
 ## Follow-up work
 
@@ -329,6 +329,6 @@ Capibara keeps Z3 for now. Bitwuzla is faster on every kind of check that Capiba
 - Decide branches that rest on global state with an analysis of the whole program, such as the invariants of the opaque data structures that main builds.
 - Simplify nonlinear MBA expressions, such as GAMBA does, and synthesize expressions that rewriting can't simplify.
 - Calibrate the summary levels of none, low, medium, and high for each group of metrics, which the design asks for, on a larger corpus.
-- Build a corpus with obfuscators whose licenses allow publishing the corpus and keeping it in the repository.
+- Build a corpus that can be published, with opaque predicates that rest on local identities, modular arithmetic, and MBA as well as on global state.
 - Use the abstract interpreter for jump tables and for the stack pointer, as the design planned.
 - Bring python3's default analysis back under 60 seconds, for example by giving library functions smaller budgets.

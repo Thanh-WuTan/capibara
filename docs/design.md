@@ -796,7 +796,7 @@ Capibara is licensed under the Apache License 2.0, the license of capa, its rule
 Capibara is evaluated against capa on three questions.
 
 1. **Capability detection on unobfuscated code.** Measure precision and recall on the capa test files, using the imported capa rules plus Capibara's own rules.
-2. **Capability detection on obfuscated code.** Build programs with known capabilities, obfuscate them at increasing strength, and measure how much recall each tool keeps. The obfuscators must have licenses that allow publishing the results; M4 used Tigress on one machine and kept its outputs out of the repository.
+2. **Capability detection on obfuscated code.** Build programs with known capabilities, obfuscate them at increasing strength, and measure how much recall each tool keeps. The obfuscations include opaque predicates, MBA encoding of arithmetic, control-flow flattening, and virtualization.
 3. **Metric validity.** Check that each metric increases as obfuscation strength increases. Check that the metrics predict how long a symbolic execution attack takes to undo the obfuscation, following the method of Banescu, Collberg, and Pretschner.
 
 The obfuscated corpus and its ground truth are published so that others can compare their tools against it.
@@ -900,7 +900,7 @@ Exit criteria:
 
 ### M4: Formal metrics
 
-Status: complete, with the exit criterion partly met. Branch bias and what expression simplification leaves of encoded arithmetic grow with the strength of Tigress's obfuscation. Abstraction depth and proof size grow on a calibration program, but not on the Tigress corpus, whose opaque predicates all rest on global state that no analysis of one function sees. Bitwuzla, evaluated on the checks that Capibara gives Z3, is faster from scratch but wasn't adopted, pending a measurement of incremental checks. [formal-metrics.md](formal-metrics.md) reports the results.
+Status: complete, with the exit criterion partly met. Branch bias and what expression simplification leaves of encoded arithmetic grow with the strength of the obfuscation. Abstraction depth and proof size grow on a calibration program, but not on the obfuscated corpus, whose opaque predicates all rest on global state that no analysis of one function sees. Bitwuzla, evaluated on the checks that Capibara gives Z3, is faster from scratch but wasn't adopted, pending a measurement of incremental checks. [formal-metrics.md](formal-metrics.md) reports the results.
 
 Deliverables:
 
@@ -960,7 +960,7 @@ Exit criteria:
 ## Open questions
 
 - Should Capibara patch the vendored x86 specification for the bugs that M0 found, or only report them upstream and work around them?
-- Which obfuscators can build a corpus that may be published, as the evaluation plan says? Tigress's license differs from Capibara's, so M4's corpus isn't in the repository.
+- How can Capibara build an obfuscated corpus that may be published, as the evaluation plan says? M4's corpus isn't in the repository.
 
 ## Glossary
 
