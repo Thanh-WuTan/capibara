@@ -6,7 +6,7 @@ The design is in [docs/design.md](docs/design.md).
 
 ## Status
 
-Capibara is in early development. Four milestones are complete.
+Capibara is in early development. Five milestones are complete.
 
 Milestone M0 built the Sleigh bridge: Ghidra's C++ Sleigh library, built from vendored sources without network access, with embedded x86 and x86-64 specifications and a differential test against the iced-x86 decoder. [docs/sleigh-bridge.md](docs/sleigh-bridge.md) reports what it built and measured.
 
@@ -53,6 +53,16 @@ Milestone M4 added the obfuscation metrics that rest on formal methods:
 - A corpus of programs that Tigress obfuscated at increasing strength.
 
 [docs/formal-metrics.md](docs/formal-metrics.md) reports what M4 built and measured.
+
+Milestone M5 added the interfaces for scripts and language-model agents:
+
+- A library crate that runs the whole analysis, which every interface calls.
+- A fact cache, so that later commands about a file don't analyze it again.
+- Ad hoc queries in the rule language, with `capibara query`.
+- Version 1.0 of the fact schema and of the report schema, with a published JSON Schema for the report, query results, and explanations.
+- `capibara mcp`, which serves the analysis as tools over the Model Context Protocol.
+
+[docs/interfaces.md](docs/interfaces.md) reports what M5 built and measured. Python bindings and Windows and macOS builds, also planned for M5, are deferred to a later milestone.
 
 ## Building
 
@@ -140,11 +150,46 @@ To analyze shellcode, give its architecture and, if you know it, the system it r
 
 With `--json`, it writes the report as JSON, for scripts and agents. The same file, rules, and version always give the same report.
 
-`capibara explain file rule` shows why a rule matched: the facts and clauses that derive each match, including how data flows and how execution reaches code, and which facts only normalization found.
+`capibara explain file rule` shows why a rule matched: the facts and clauses that derive each match, including how data flows and how execution reaches code, and which facts only normalization found. `--json` writes the explanation as JSON.
 
 `capibara extract file -o file.cfacts` writes the facts that rules match against to a snapshot, with the source of each fact that normalization found. `--no-normalize` leaves those out.
 
 `capibara signatures file --library name -o name.sig` makes signatures of the library functions that a file with symbols contains. A pack ships them under `signatures/`, and Capibara then identifies the same functions in stripped files.
+
+## Queries, schemas, and agents
+
+`capibara query` answers a question in the rule language about a file. The query is the body of a rule's clause, and Capibara prints a row for each distinct set of values of its variables:
+
+```sh
+capibara query testdata/bin/obfuscated-pe-x86_64.exe \
+  'call_api(S, Library, Name) from api_hashing, in_function(S, F), function_name(F, Function)'
+```
+
+```
+S	Library	Name	F	Function
+0x14000141d	"kernel32.dll"	"VirtualAlloc"	0x1400013f0	"allocate_executable"
+0x140001437	"kernel32.dll"	"IsDebuggerPresent"	0x140001420	"debugger_present"
+...
+```
+
+A query can use the predicates of the fact schema, the derived predicates such as `flows` and `within`, and the matches of the rules through `capability`. `--json` writes the results as JSON, and `capibara schema facts` lists the predicates that queries can use.
+
+Capibara caches the facts of each file it analyzes, so later queries and explanations of the file are fast: on python3, a query takes about 2 seconds from the cache instead of 35. The cache is in `~/.cache/capibara`, or in `CAPIBARA_CACHE`, and holds at most 1,024 MB, or `CAPIBARA_CACHE_MB` megabytes. `capibara cache list` and `capibara cache clear` manage it.
+
+The JSON report follows a published JSON Schema, which `capibara schema report` prints and `schema/report.schema.json` holds. [examples/scripts/summarize_report.py](examples/scripts/summarize_report.py) shows a script that reads reports by the schema alone.
+
+`capibara mcp` serves the analysis to language-model agents over the Model Context Protocol, with tools to analyze files, answer queries, explain matches, and list functions, rules, and the fact schema. Its tools read only files under the directories that `--root` names, the current directory by default. A typical client configuration is:
+
+```json
+{
+  "mcpServers": {
+    "capibara": {
+      "command": "capibara",
+      "args": ["mcp", "--root", "/path/to/samples"]
+    }
+  }
+}
+```
 
 ## Rule packs
 
@@ -232,11 +277,13 @@ To compare rules that follow data flow with rules that only require calls in one
 | `crates/capibara-engine` | The Datalog engine. |
 | `crates/capibara-metrics` | The obfuscation metrics: classical, branch, and expression simplification. |
 | `crates/capibara-report` | The report and its JSON and text forms. |
+| `crates/capibara` | The whole analysis as a library: reports, queries, explanations, and the fact cache. |
+| `crates/capibara-mcp` | The MCP server. |
 | `crates/capibara-cli` | The `capibara` command. |
 | `crates/capibara-difftest` | The differential test against iced-x86. |
-| `schema/` | The fact schema and its derived predicates. |
+| `schema/` | The fact schema and its derived predicates, and the JSON Schemas of the report, query results, and explanations. |
 | `data/` | Platform data files. |
-| `examples/` | Example rule packs. |
+| `examples/` | Example rule packs, and a script that reads reports by their schema. |
 | `fuzz/` | Fuzz targets. |
 | `testdata/` | The sources and built files of the test corpus, the Tigress corpus, and the pack that compares data flow rules with scope rules. |
 | `third_party/` | Vendored `lifting-bits/sleigh`, Ghidra, and CaDiCaL sources. |

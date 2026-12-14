@@ -3,7 +3,7 @@
 | | |
 |---|---|
 | Status | Draft |
-| Last updated | 2026-12-12 |
+| Last updated | 2026-12-14 |
 | Scope | First release: PE and ELF files for x86 and x86-64 |
 
 ## Summary
@@ -101,7 +101,7 @@ This document covers the first release: static analysis of PE and ELF files for 
 | NFR-3 | Safe with hostile input: malformed or adversarial files must not crash or hang Capibara. Capibara never executes the sample natively. |
 | NFR-4 | Bounded: every analysis step has a configurable budget. When a budget runs out, Capibara returns partial results and marks them as partial. |
 | NFR-5 | Performance: under 60 seconds for a 1 MB PE or ELF file with the default profile on a current laptop. After milestone M4, which added the formal metrics, 1 MB files take 16 to 33 seconds with capa's rules, but python3, with about a million instructions, takes 71 seconds, up from 56 after M3. |
-| NFR-6 | Platforms: Linux on x86-64 first. Windows and macOS builds by milestone M5. |
+| NFR-6 | Platforms: Linux on x86-64 first. Windows and macOS builds were planned for milestone M5 and deferred to a later milestone. |
 | NFR-7 | Offline builds: the build doesn't download anything. Third-party sources are vendored at pinned versions. |
 | NFR-8 | Stable interfaces: the fact schema and the report schema follow semantic versioning. |
 | NFR-9 | Extensible without source changes: new rules, rule packs, and library signatures never require a Capibara release. |
@@ -181,10 +181,12 @@ Capibara is a Rust workspace. Each component is a crate.
 | `capibara-engine` | Evaluates compiled rules and records derivations. |
 | `capibara-metrics` | Computes the obfuscation metrics. |
 | `capibara-report` | Defines the report schema and writes JSON and text reports. |
+| `capibara` | Runs the whole analysis as a library: reports, queries, explanations, and the fact cache. Every interface calls it. |
+| `capibara-mcp` | Serves the analysis as MCP tools over standard input and output. |
 | `capibara-cli` | Provides the `capibara` command. |
 | `capibara-difftest` | Compares Sleigh's decoding with the `iced-x86` decoder. A development tool, not part of the `capibara` command. |
 
-Milestones M0 to M4 built every crate. M4 added `capibara-sat` and the abstract mode of `capibara-interp`.
+Milestones M0 to M5 built every crate. M4 added `capibara-sat` and the abstract mode of `capibara-interp`, and M5 added `capibara` and `capibara-mcp`.
 
 The repository has the following layout:
 
@@ -197,8 +199,9 @@ capibara/
     sleigh/          lifting-bits/sleigh at a pinned commit
     ghidra/          Ghidra decompiler sources at a pinned release
     cadical/         the CaDiCaL SAT solver at a pinned release
-  schema/            fact schema and report schema
-  examples/          example rule packs
+  schema/            fact schema, report schema, and the schemas of query
+                     results and explanations
+  examples/          example rule packs and scripts
   testdata/          sources and built files of the test corpus
   fuzz/              fuzz targets
   scripts/           scripts to vendor sources, build the corpus, fuzz, generate
@@ -369,11 +372,11 @@ Every pass that changes control flow checks its result. It uses the symbolic int
 
 The fact schema is the contract between Capibara and the rules. Rules depend only on the schema, so Capibara can improve how it extracts facts without breaking rules.
 
-The schema follows semantic versioning. Adding a predicate is a minor version change. Changing the meaning or the arguments of a predicate is a major version change. Each rule pack declares the schema versions it supports. The schema stays at version 0 while the design settles, and version 1.0 is published in milestone M5.
+The schema follows semantic versioning. Adding a predicate, a source, or a value of an argument that names a kind is a minor version change. Changing the meaning or the arguments of a predicate, or removing one, is a major version change. Each rule pack declares the schema versions it supports. The schema stayed at version 0 while the design settled, and milestone M5 published version 1.0. `capibara schema facts` prints it.
 
 From milestone M3, every fact carries a source tag that names the stage or pass that produced it: `original` for extraction from the file, the name of a normalization pass, or `recovery` for other facts of the code recovered after normalization. Rules can restrict an atom of a schema predicate to some sources, as in `call_api(S, _, "VirtualAlloc") from api_hashing`, and the metrics use the tags to compare the program before and after normalization. Strings and import slots that normalization recovers without an address in the image have synthetic addresses, from `0xfff0000000000000`.
 
-The following table shows a first draft of the extracted predicates. Argument positions start at zero. Library names are stored in lowercase. Schema 0.4, in `schema/facts.toml`, has these predicates, with more detail than this draft. M1 defined schema 0.1 without data flow, M2 added data flow, reachability, and library functions, M3 added the sources of facts, and M4 added the branch metrics, infeasible edges, and mixed expressions. In schema 0.4, a value points to a string when `const(Value, Address)` and `string(Address, Text, Encoding)` hold.
+The following table shows a first draft of the extracted predicates. Argument positions start at zero. Library names are stored in lowercase. Schema 1.0, in `schema/facts.toml`, has these predicates, with more detail than this draft. M1 defined schema 0.1 without data flow, M2 added data flow, reachability, and library functions, M3 added the sources of facts, M4 added the branch metrics, infeasible edges, and mixed expressions, and M5 published schema 0.4 as 1.0. In schema 1.0, a value points to a string when `const(Value, Address)` and `string(Address, Text, Encoding)` hold.
 
 | Predicate | Meaning |
 |---|---|
@@ -649,13 +652,14 @@ Capibara reports each metric per function and per file, and it lists the most ob
 |---|---|
 | `capibara analyze <file>` | Runs the full analysis and writes a report. |
 | `capibara explain <file> <rule>` | Shows the derivation of a match. |
-| `capibara query <file> <query>` | Runs an ad hoc query in the rule language. |
+| `capibara query <file> <query>` | Answers an ad hoc query in the rule language, from the fact cache when it has the file's facts. |
 | `capibara extract <file> -o <snapshot>` | Writes the fact database to a snapshot. |
 | `capibara signatures <file> --library <name>` | Makes signatures of library functions from a file with symbols. |
 | `capibara pack <subcommand>` | Manages rule packs. |
-| `capibara cache clear` | Deletes cached fact databases. |
+| `capibara cache list` and `capibara cache clear` | List and delete cached fact databases. |
+| `capibara schema facts` and `capibara schema report` | Print the fact schema and the JSON Schema of the report. |
 | `capibara lift <file>` | Prints p-code, for development and debugging. |
-| `capibara mcp` | Serves the analysis over MCP. This command is an optional build feature. |
+| `capibara mcp` | Serves the analysis over MCP. This command is a default build feature that a build can leave out. |
 
 The `analyze` command accepts a profile:
 
@@ -671,15 +675,16 @@ The JSON report contains the following top-level fields:
 
 - `schema_version` and `tool_version`.
 - `sample`: hash, format, architecture, size, and signs of packing.
-- `analysis`: profile, budgets, analysis assumptions, the normalization passes that ran with their work counts and the functions and strings they found, and the installed rule packs with their versions.
-- `capabilities`: one entry per match, with the rule name, pack, verdict, locations, ATT&CK and MBC identifiers, whether the match is inside library code, the normalization pass that a location needs if only normalization shows it, and a reference to its evidence.
-- `evidence`: derivations and witnesses.
-- `metrics`: file-level and function-level metrics, and the hidden feature ratio by normalization pass.
+- `analysis`: profile, budgets, the normalization passes that ran with their work counts and the functions and strings they found, and the rule packs with their versions.
+- `capabilities`: one entry per rule that matched, with the rule name, pack, verdict, ATT&CK and MBC identifiers, and evidence: the derivation of its first match, fact by fact. Each location has its verdict, whether it is inside library code, the normalization pass that it needs if only normalization shows it, and, if it is confirmed, its execution witness.
+- `metrics`: file-level and function-level metrics, the hidden feature ratio by normalization pass, and the branch and expression metrics.
 - `warnings`: partial results, exhausted budgets, and failed checks.
+
+The report schema follows semantic versioning, as the fact schema does, and milestone M5 published version 1.0 as a JSON Schema in `schema/report.schema.json`. A minor version may add fields, so readers ignore fields that they don't know. [interfaces.md](interfaces.md#report-schema-10) describes the schema and how a test keeps it complete.
 
 #### Fact cache
 
-Capibara stores fact databases in a cache directory. Each entry is keyed by the file's SHA-256 hash, the Capibara version, the fact schema version, and the analysis profile, so a change to any of them creates a new entry and stale facts are never reused.
+Capibara stores fact databases in a cache directory. Each entry is keyed by the file's SHA-256 hash, the Capibara version and build, the fact schema version, the analysis profile, the options for raw code, and a digest of the library signatures, so a change to any of them creates a new entry and stale facts are never reused. The cache has a size limit and removes the entries used least recently first. [interfaces.md](interfaces.md#the-fact-cache) describes it.
 
 #### Use by language-model agents
 
@@ -689,7 +694,7 @@ Capibara doesn't depend on a language model, but its interfaces suit agents that
 - Every claim in the report points to evidence that an agent can check.
 - An agent can ask precise questions with `capibara query` and receive answers that Capibara computed, not guessed.
 - The fact cache makes repeated queries fast.
-- The `capibara mcp` command exposes analysis, explanation, queries, and function listings as MCP tools. It's a thin layer over the same library and adds no language-model code.
+- The `capibara mcp` command exposes analysis, explanation, queries, and listings of functions, rules, and the fact schema as MCP tools. It's a thin layer over the same library and adds no language-model code. Its tools read only files under directories that the user names, so that a prompt injection can't make it read other files.
 
 ## Alternatives considered
 
@@ -909,6 +914,8 @@ Exit criteria:
 
 ### M5: Interfaces
 
+Status: complete for the interfaces, with the Python bindings and the Windows and macOS builds deferred to a later milestone. The exit criterion is met: a Python script that uses only the standard library reads the report by the published schema, and a test runs it. [interfaces.md](interfaces.md) reports what M5 built.
+
 Deliverables:
 
 - `query` command and fact cache.
@@ -938,6 +945,7 @@ Exit criteria:
 
 ### Later milestones
 
+- Python bindings, and Windows and macOS builds, which M5 deferred.
 - Unpacking with the concrete interpreter.
 - Control-flow unflattening, path redundancy, and state expansion factor.
 - Program synthesis for expressions.

@@ -52,7 +52,7 @@ These are the crates that Capibara's own crates name directly. Star counts are a
 | `egg` | E-graphs for expression simplification | MIT | The egraphs-good project | About 1,900 stars and 4.5 million downloads; the e-graph library that research on equality saturation uses, and the one the design names. Version 0.11.0, from December 2025, without default features. It brings in `hashbrown`, `indexmap`, `log`, `num-bigint`, `num-traits`, `quanta`, `smallvec`, `symbol_table`, `symbolic_expressions`, and an `env_logger` without its default features, all under MIT or Apache 2.0. Capibara stops its runner by iterations and nodes, not time, so results repeat. |
 | `libfuzzer-sys` | Fuzz targets in `fuzz/` | MIT or Apache 2.0, and NCSA for libFuzzer | The rust-fuzz project | About 200 to 250 stars. The standard libFuzzer binding, which `cargo-fuzz` uses. Not part of the main build. |
 
-In total, the workspace depends on 124 third-party crates, counting every platform and test dependency; `egg` brought most of the 38 that M4 added, many of them only for Windows or WebAssembly targets. All of them are under MIT, Apache 2.0, Unlicense, zlib, or Unicode 3.0 terms, alone or as alternatives.
+In total, the workspace depends on 124 third-party crates, counting every platform and test dependency; `egg` brought most of the 38 that M4 added, many of them only for Windows or WebAssembly targets. All of them are under MIT, Apache 2.0, Unlicense, zlib, or Unicode 3.0 terms, alone or as alternatives. M5 added no third-party crates: the MCP server speaks JSON-RPC with `serde_json`, the fact cache hashes with `sha2`, and the test that checks reports against their JSON Schema has its own small validator.
 
 ## Libraries planned for later milestones
 
@@ -85,6 +85,12 @@ M4 chose the third: Z3 decides branches, and CaDiCaL proves them and counts solu
 | Tool | License | Use |
 |---|---|---|
 | Tigress 3.3.3 | Proprietary, from the University of Arizona; free for assessment | Obfuscates the benchmark corpus in `testdata/tigress`. Capibara doesn't ship it, and `scripts/build-tigress.sh` needs a local installation. Its output is checked in; the license should be checked before the corpus is published. |
+
+## Tools used by examples
+
+| Tool | License | Use |
+|---|---|---|
+| The `jsonschema` package for Python | MIT | Optional. `examples/scripts/summarize_report.py` validates the report with it when it is installed, and M5 used version 4.19.2, which the system already had, to check the published schemas. Nothing in the build or the tests needs it. |
 
 ## Test files
 
