@@ -1,6 +1,6 @@
 //! The `analyze` and `extract` commands.
 
-use std::collections::{BTreeMap, HashSet};
+use std::collections::{BTreeMap, BTreeSet, HashSet};
 use std::io::Write;
 use std::path::Path;
 
@@ -15,8 +15,9 @@ use capibara_interp::{
 use capibara_ir::Lifter;
 use capibara_loader::{Arch, EntryKind, Format, Image};
 use capibara_metrics::{
-    BranchLimits, BranchMetrics, ExpressionMetrics, FileMetrics, FormalLimits, FunctionMetrics,
-    SimplifyLimits, classical, formal_metrics, sat_solver,
+    BranchLimits, BranchMetrics, ExpressionMetrics, FileMetrics, Formal, FormalLimits,
+    FunctionMetrics, SimplifyLimits, classical, fingerprint, formal_metrics, formal_metrics_of,
+    sat_solver,
 };
 use capibara_report::{
     Analysis, BranchSummary, Capability, ChainStep, ExpressionSummary, FunctionReport, InputValue,
@@ -86,6 +87,7 @@ impl Passes {
                     expressions: Some(SimplifyLimits {
                         iterations: 20,
                         nodes: 50_000,
+                        per_function: 1024,
                         ..SimplifyLimits::default()
                     }),
                 }),
@@ -155,8 +157,24 @@ pub(crate) fn analyze_file(
         .with_context(|| format!("no embedded language for {}", image.arch))?;
     let mut sleigh = Sleigh::new(language)?;
     let program = recover(&image, &mut sleigh, &Options::default());
-    let facts = extract_with_signatures(&data, &image, &program, sleigh.language(), signatures);
     let language = sleigh.language().clone();
+    // The formal metrics need only the recovered code, so they run while
+    // facts are extracted. Normalization may change some functions, whose
+    // metrics are computed again below.
+    let fingerprints: BTreeMap<u64, u64> = program
+        .functions
+        .iter()
+        .map(|(&entry, function)| (entry, fingerprint(function)))
+        .collect();
+    let (facts, formal) = std::thread::scope(|scope| {
+        let formal = passes.formal.as_ref().map(|limits| {
+            let (image, program, language) = (&image, &program, &language);
+            scope.spawn(move || formal_metrics(image, program, language, limits))
+        });
+        let facts = extract_with_signatures(&data, &image, &program, sleigh.language(), signatures);
+        let formal = formal.map(|handle| handle.join().expect("the formal metrics don't panic"));
+        (facts, formal)
+    });
     let metrics = classical(&image, &program);
     let mut analyzed = match &passes.normalization {
         None => Analyzed {
@@ -193,15 +211,31 @@ pub(crate) fn analyze_file(
             }
         }
     };
-    if let Some(limits) = &passes.formal {
-        // On the code as normalization left it, which may have more
-        // functions than the file showed at first.
-        let formal = formal_metrics(
-            &analyzed.image,
-            &analyzed.program,
-            &analyzed.language,
-            limits,
-        );
+    if let (Some(limits), Some(mut formal)) = (&passes.formal, formal) {
+        // Normalization may have changed functions or added them: compute
+        // their metrics on the code as it left them.
+        let changed: BTreeSet<u64> = analyzed
+            .program
+            .functions
+            .iter()
+            .filter(|(entry, function)| fingerprints.get(entry) != Some(&fingerprint(function)))
+            .map(|(&entry, _)| entry)
+            .collect();
+        let fresh = if changed.is_empty() {
+            Formal::default()
+        } else {
+            formal_metrics_of(
+                &analyzed.image,
+                &analyzed.program,
+                &analyzed.language,
+                limits,
+                Some(&changed),
+            )
+        };
+        let program = &analyzed.program;
+        formal.merge(fresh, &changed, |entry| {
+            program.functions.contains_key(&entry)
+        });
         let infeasible = capibara_normalize::add_branch_facts(
             &mut analyzed.facts,
             &analyzed.program,

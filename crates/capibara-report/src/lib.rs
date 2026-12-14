@@ -451,9 +451,9 @@ impl ExpressionSummary {
 }
 
 /// The share of inputs on the rarer side below which a branch counts as
-/// extremely biased: one in 16,384. Bounds from 65,536 samples without a
-/// hit fall below it.
-pub const EXTREME_BIAS: f64 = 1.0 / 16_384.0;
+/// extremely biased: one in 4,096. The bound from 16,384 samples without a
+/// hit, 3 in 16,384, falls below it.
+pub const EXTREME_BIAS: f64 = 1.0 / 4_096.0;
 
 /// The most branches that a report lists.
 pub const MAX_LISTED_BRANCHES: usize = 1000;
