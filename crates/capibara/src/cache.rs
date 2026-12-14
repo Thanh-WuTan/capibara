@@ -265,8 +265,39 @@ impl FactCache {
             return Ok(false);
         }
         fs::rename(&temporary, &path)?;
+        self.remove_stale(key, &path)?;
         self.trim(&path)?;
         Ok(true)
+    }
+
+    /// Removes the entries for the same file that other builds of the same
+    /// version stored, which no build of this version can use: a rebuilt
+    /// program has a new build identifier. Entries of other versions stay,
+    /// since another installed version may use them.
+    fn remove_stale(&self, key: &FactKey, keep: &Path) -> io::Result<()> {
+        let Some(directory) = keep.parent() else {
+            return Ok(());
+        };
+        let prefix = format!("{}-", key.sha256);
+        for entry in fs::read_dir(directory)? {
+            let path = entry?.path();
+            let name = path
+                .file_name()
+                .and_then(|name| name.to_str())
+                .unwrap_or("");
+            if path == keep || !name.starts_with(&prefix) || !name.ends_with(".cfacts") {
+                continue;
+            }
+            let Ok(metadata) = read_header(&path) else {
+                continue;
+            };
+            if metadata.get("capibara") == Some(env!("CARGO_PKG_VERSION"))
+                && metadata.get("build") != Some(self.build.as_str())
+            {
+                let _ = fs::remove_file(&path);
+            }
+        }
+        Ok(())
     }
 
     /// Removes the entries used least recently, but not `keep`, while the
@@ -492,6 +523,12 @@ mod tests {
         assert!(cache.load(&key(2, Profile::Default)).is_none());
         let rebuilt = FactCache::new(scratch.0.clone(), "test 2".into(), 1 << 20);
         assert!(rebuilt.load(&first).is_none());
+        // The entry of a rebuilt program replaces the old build's.
+        rebuilt.store(&first, &facts(3)).unwrap();
+        assert!(rebuilt.load(&first).is_some());
+        assert!(cache.load(&first).is_none());
+        assert_eq!(rebuilt.entries().unwrap().len(), 1);
+        cache.store(&first, &facts(3)).unwrap();
         let signed = FactKey {
             signatures: "other".into(),
             ..first.clone()
