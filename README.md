@@ -204,4 +204,4 @@ scripts/fuzz.sh recover 600 -timeout=10
 
 ## License
 
-Capibara is licensed under the Apache License, Version 2.0; see [LICENSE](LICENSE). Every dependency uses a permissive license that is compatible with it.
+Capibara is licensed under the Apache License, Version 2.0; see [LICENSE](LICENSE).
