@@ -57,13 +57,12 @@ pub(crate) fn explain_command(args: &ExplainArgs) -> Result<()> {
     let rule = &compiled.rules[index];
     let narrowed = compiled.for_explaining(&[index]);
     let signatures = pack_signatures(&packs)?;
-    let normalization = (!args.no_normalize).then(capibara_normalize::Options::default);
     let analyzed = analyze_file(
         &args.file,
         args.raw.map(|arch| (arch, args.os)),
         args.base,
         &signatures,
-        normalization.as_ref(),
+        &crate::analyze::Passes::unless(args.no_normalize),
     )?;
     let result = run(&narrowed, &analyzed.facts, args.budget)?;
     let matches: Vec<_> = result

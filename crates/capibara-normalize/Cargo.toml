@@ -13,6 +13,7 @@ capibara-facts.workspace = true
 capibara-interp.workspace = true
 capibara-ir.workspace = true
 capibara-loader.workspace = true
+capibara-metrics.workspace = true
 capibara-platform.workspace = true
 
 [dev-dependencies]

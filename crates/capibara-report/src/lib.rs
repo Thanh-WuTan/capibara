@@ -9,11 +9,11 @@
 use std::collections::BTreeMap;
 use std::fmt::Write as _;
 
-use capibara_metrics::{FileMetrics, FunctionMetrics};
+use capibara_metrics::{BranchMetrics, Decider, FileMetrics, FunctionMetrics, ProofSize};
 use serde::{Deserialize, Serialize};
 
 /// The version of the report schema.
-pub const SCHEMA_VERSION: &str = "0.3.0";
+pub const SCHEMA_VERSION: &str = "0.4.0";
 
 /// Writes an address as the report does.
 pub fn address(value: u64) -> String {
@@ -302,6 +302,247 @@ pub struct Metrics {
     /// How much of what rules match only normalization shows, if
     /// normalization ran.
     pub hidden_features: Option<HiddenFeatures>,
+    /// The metrics of conditional branches, if the profile computed them.
+    #[serde(default)]
+    pub branches: Option<BranchSummary>,
+}
+
+/// The share of inputs on the rarer side below which a branch counts as
+/// extremely biased: one in 65,536.
+pub const EXTREME_BIAS: f64 = 1.0 / 65_536.0;
+
+/// The most branches that a report lists.
+pub const MAX_LISTED_BRANCHES: usize = 1000;
+
+/// The metrics of the conditional branches of a file: abstraction depth,
+/// branch bias, and proof size.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub struct BranchSummary {
+    /// The conditional branches.
+    pub branches: usize,
+    /// The branches by the first analysis that decides them.
+    pub depth: DepthCounts,
+    /// The branches that no analysis decides, by the share of inputs on
+    /// their rarer side.
+    pub bias: BiasCounts,
+    /// The proofs of the branches that the solver decides.
+    pub proofs: ProofCounts,
+    /// The SAT solver whose proofs the proof sizes count, with its version.
+    pub sat_solver: String,
+    /// The functions with the most decided branches, then the most
+    /// extremely biased ones, at most ten.
+    pub functions: Vec<FunctionBranches>,
+    /// The branches that some analysis decides and the extremely biased
+    /// ones, in address order, at most [`MAX_LISTED_BRANCHES`].
+    pub listed: Vec<BranchReport>,
+    /// The number of such branches, listed or not.
+    pub listed_total: usize,
+}
+
+/// Branches by abstraction depth.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct DepthCounts {
+    /// Decided first by constant propagation.
+    pub constants: usize,
+    /// Decided first by known bits.
+    pub known_bits: usize,
+    /// Decided first by intervals.
+    pub intervals: usize,
+    /// Decided first by congruences.
+    pub congruences: usize,
+    /// Decided only by the SMT solver.
+    pub smt: usize,
+    /// Decided by no analysis.
+    pub undecided: usize,
+}
+
+impl DepthCounts {
+    /// The branches that some analysis decides.
+    pub fn decided(&self) -> usize {
+        self.constants + self.known_bits + self.intervals + self.congruences + self.smt
+    }
+}
+
+/// Undecided branches by the share of inputs on their rarer side.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct BiasCounts {
+    /// At least a quarter.
+    pub balanced: usize,
+    /// From 1 percent to a quarter.
+    pub skewed: usize,
+    /// From [`EXTREME_BIAS`] to 1 percent.
+    pub rare: usize,
+    /// Less than [`EXTREME_BIAS`].
+    pub extreme: usize,
+    /// Without a computed bias.
+    pub unknown: usize,
+}
+
+/// The proofs that the SAT solver produced.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ProofCounts {
+    /// The proofs that finished.
+    pub proofs: usize,
+    /// The proofs that reached the conflict limit.
+    pub incomplete: usize,
+    /// The conflicts of all proofs.
+    pub conflicts: u64,
+    /// The clauses that all proofs derive.
+    pub clauses: u64,
+    /// The clauses of the largest proof.
+    pub largest: u64,
+}
+
+/// The branch metrics of a function.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct FunctionBranches {
+    /// The entry address.
+    pub entry: String,
+    /// A name, if the function has one.
+    pub name: Option<String>,
+    /// The conditional branches.
+    pub branches: usize,
+    /// The branches that some analysis decides.
+    pub decided: usize,
+    /// The deepest abstraction depth of its branches.
+    pub deepest: Option<String>,
+    /// The undecided branches with extreme bias.
+    pub extreme: usize,
+    /// The clauses of the proofs of its branches.
+    pub proof_clauses: u64,
+}
+
+/// The metrics of one branch.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct BranchReport {
+    /// The address of the conditional jump.
+    pub address: String,
+    /// The function that contains it.
+    pub function: String,
+    /// The analyses that decide it, cheapest first.
+    pub decided_by: Vec<String>,
+    /// What the first deciding analysis proves: taken, not_taken, or
+    /// unreachable, or unknown.
+    pub outcome: String,
+    /// The input bits of its condition that can change the outcome.
+    pub input_bits: Option<u64>,
+    /// The share of inputs that take it.
+    pub bias: Option<f64>,
+    /// How the bias was computed.
+    pub bias_method: Option<String>,
+    /// The size of the solver's proof, for branches that it decides.
+    pub proof: Option<ProofSize>,
+}
+
+fn depth_name(decider: Decider) -> String {
+    decider.name().to_string()
+}
+
+impl BranchSummary {
+    /// Summarizes the metrics of every branch of a file, naming functions
+    /// with `name_of`.
+    pub fn new(
+        branches: &[BranchMetrics],
+        sat_solver: &str,
+        name_of: impl Fn(u64) -> Option<String>,
+    ) -> BranchSummary {
+        let mut summary = BranchSummary {
+            branches: branches.len(),
+            sat_solver: sat_solver.to_string(),
+            ..BranchSummary::default()
+        };
+        let mut functions: BTreeMap<u64, FunctionBranches> = BTreeMap::new();
+        for branch in branches {
+            let function = functions
+                .entry(branch.function)
+                .or_insert_with(|| FunctionBranches {
+                    entry: address(branch.function),
+                    name: name_of(branch.function),
+                    branches: 0,
+                    decided: 0,
+                    deepest: None,
+                    extreme: 0,
+                    proof_clauses: 0,
+                });
+            function.branches += 1;
+            let rare = branch.bias.map(|bias| bias.rare());
+            let extreme = rare.is_some_and(|rare| rare > 0.0 && rare < EXTREME_BIAS);
+            match branch.depth() {
+                Some(depth) => {
+                    match depth {
+                        Decider::Constants => summary.depth.constants += 1,
+                        Decider::KnownBits => summary.depth.known_bits += 1,
+                        Decider::Intervals => summary.depth.intervals += 1,
+                        Decider::Congruences => summary.depth.congruences += 1,
+                        Decider::Smt => summary.depth.smt += 1,
+                    }
+                    function.decided += 1;
+                    let deeper = function.deepest.as_deref().is_none_or(|deepest| {
+                        Decider::ALL
+                            .iter()
+                            .position(|decider| decider.name() == deepest)
+                            < Decider::ALL.iter().position(|&decider| decider == depth)
+                    });
+                    if deeper {
+                        function.deepest = Some(depth_name(depth));
+                    }
+                }
+                None => {
+                    summary.depth.undecided += 1;
+                    match rare {
+                        None => summary.bias.unknown += 1,
+                        Some(rare) if rare >= 0.25 => summary.bias.balanced += 1,
+                        Some(rare) if rare >= 0.01 => summary.bias.skewed += 1,
+                        Some(rare) if rare >= EXTREME_BIAS => summary.bias.rare += 1,
+                        Some(_) => summary.bias.extreme += 1,
+                    }
+                    if extreme {
+                        function.extreme += 1;
+                    }
+                }
+            }
+            if let Some(proof) = branch.proof {
+                if proof.complete {
+                    summary.proofs.proofs += 1;
+                } else {
+                    summary.proofs.incomplete += 1;
+                }
+                summary.proofs.conflicts += proof.conflicts;
+                summary.proofs.clauses += proof.clauses;
+                summary.proofs.largest = summary.proofs.largest.max(proof.clauses);
+                function.proof_clauses += proof.clauses;
+            }
+            if branch.depth().is_some() || (branch.depth().is_none() && extreme) {
+                summary.listed_total += 1;
+                if summary.listed.len() < MAX_LISTED_BRANCHES {
+                    summary.listed.push(BranchReport {
+                        address: address(branch.address),
+                        function: address(branch.function),
+                        decided_by: branch.decided_by.iter().map(|&d| depth_name(d)).collect(),
+                        outcome: branch.outcome_name().to_string(),
+                        input_bits: branch.input_bits,
+                        bias: branch.bias.map(|bias| bias.taken),
+                        bias_method: branch.bias.map(|bias| bias.method.name().to_string()),
+                        proof: branch.proof,
+                    });
+                }
+            }
+        }
+        let mut ranked: Vec<FunctionBranches> = functions
+            .into_values()
+            .filter(|function| function.decided > 0 || function.extreme > 0)
+            .collect();
+        ranked.sort_by(|a, b| {
+            b.decided
+                .cmp(&a.decided)
+                .then(b.extreme.cmp(&a.extreme))
+                .then(a.entry.cmp(&b.entry))
+        });
+        ranked.truncate(10);
+        summary.functions = ranked;
+        summary.listed.sort_by(|a, b| a.address.cmp(&b.address));
+        summary
+    }
 }
 
 /// The hidden feature ratio: the share of each kind of feature that only
@@ -580,6 +821,50 @@ impl Report {
                 "  hidden rule matches    {}",
                 hidden.rule_matches.describe()
             );
+        }
+        if let Some(branches) = &self.metrics.branches {
+            let depth = &branches.depth;
+            let mut deciders = Vec::new();
+            for (count, name) in [
+                (depth.constants, "constants"),
+                (depth.known_bits, "known bits"),
+                (depth.intervals, "intervals"),
+                (depth.congruences, "congruences"),
+                (depth.smt, "the solver"),
+            ] {
+                if count > 0 {
+                    deciders.push(format!("{count} by {name}"));
+                }
+            }
+            let _ = writeln!(
+                out,
+                "  abstraction depth      {} of {} branches decided{}",
+                depth.decided(),
+                branches.branches,
+                if deciders.is_empty() {
+                    String::new()
+                } else {
+                    format!(": {}", deciders.join(", "))
+                }
+            );
+            let bias = &branches.bias;
+            let _ = writeln!(
+                out,
+                "  branch bias            of {} undecided, {} balanced, {} skewed, {} rare, {} extreme, {} not computed",
+                depth.undecided, bias.balanced, bias.skewed, bias.rare, bias.extreme, bias.unknown
+            );
+            let proofs = &branches.proofs;
+            if proofs.proofs + proofs.incomplete > 0 {
+                let _ = writeln!(
+                    out,
+                    "  proof size             {} proofs, {} conflicts, {} derived clauses, largest {} ({})",
+                    proofs.proofs + proofs.incomplete,
+                    proofs.conflicts,
+                    proofs.clauses,
+                    proofs.largest,
+                    branches.sat_solver
+                );
+            }
         }
         if !self.warnings.is_empty() {
             let _ = writeln!(out);

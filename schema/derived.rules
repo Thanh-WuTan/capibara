@@ -31,23 +31,28 @@ flows_out(A, C) :- flows_out(A, X), return_flow(_, X, R), flows_locally(R, C).
 flows(A, B) :- flows_out(A, B).
 flows(A, C) :- flows(A, X), call_flow(_, X, P), flows_locally(P, C).
 
-# A function that execution can reach from an entry point of the file.
-# Functions whose address the program takes count as entry points, since
-# indirect calls and callbacks can reach them.
+# An edge that a run can take: every edge except those that a branch that
+# always goes the other way makes infeasible.
+feasible_edge(B, C) :- edge(B, C, _), not infeasible_edge(B, C).
+
+# A function that execution can reach from an entry point of the file,
+# through calls in reachable code. Functions whose address the program
+# takes count as entry points, since indirect calls and callbacks can reach
+# them.
 reachable_function(F) :- entry(F, _), function(F).
 reachable_function(F) :- address_taken(F).
-reachable_function(G) :- reachable_function(F), calls(F, G).
+reachable_function(G) :- reachable(S), call(S, G).
 
 # A block that execution can reach from an entry point.
 reachable_block(F) :- reachable_function(F).
-reachable_block(C) :- reachable_block(B), edge(B, C, _).
+reachable_block(C) :- reachable_block(B), feasible_edge(B, C).
 
 # An instruction that execution can reach from an entry point.
 reachable(S) :- in_block(S, B), reachable_block(B).
 
 # Execution can go from block B to block C of the same function.
-block_reaches(B, C) :- edge(B, C, _).
-block_reaches(B, D) :- block_reaches(B, C), edge(C, D, _).
+block_reaches(B, C) :- feasible_edge(B, C).
+block_reaches(B, D) :- block_reaches(B, C), feasible_edge(C, D).
 
 # Execution can go from instruction A to instruction B of the same
 # function without leaving it.

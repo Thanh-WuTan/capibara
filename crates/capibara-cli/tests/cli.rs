@@ -168,7 +168,7 @@ fn analyze_writes_a_json_report() {
         String::from_utf8_lossy(&output.stderr)
     );
     let report: serde_json::Value = serde_json::from_str(&stdout(&output)).unwrap();
-    assert_eq!(report["schema_version"], "0.3.0");
+    assert_eq!(report["schema_version"], "0.4.0");
     assert_eq!(report["sample"]["format"], "pe");
     assert_eq!(report["analysis"]["packs"][0]["name"], "starter");
     let rules: Vec<&str> = report["capabilities"]
@@ -205,11 +205,18 @@ fn analyze_writes_a_json_report() {
         function["entry"].as_str().unwrap().starts_with("0x"),
         "{function}"
     );
-    // Each function has one entry key, written as a string.
+    // Each function has one entry key, written as a string, in the
+    // classical metrics and in the branch metrics.
     let text = stdout(&output);
+    let listed = |key: &str| {
+        report["metrics"][key]
+            .as_array()
+            .or_else(|| report["metrics"][key]["functions"].as_array())
+            .map_or(0, Vec::len)
+    };
     assert_eq!(
         text.matches("\"entry\":").count(),
-        report["metrics"]["functions"].as_array().unwrap().len(),
+        listed("functions") + listed("branches"),
         "{text}"
     );
     // The same input gives the same report.
@@ -237,7 +244,7 @@ fn the_example_pack_passes_lint_and_tests() {
     let pack = starter_pack();
     let output = capibara(&["pack", "lint", pack.to_str().unwrap()]);
     assert!(output.status.success(), "{}", stdout(&output));
-    assert!(stdout(&output).contains("starter 0.3.0: 8 rules, 0 warnings."));
+    assert!(stdout(&output).contains("starter 0.4.0: 8 rules, 0 warnings."));
     let output = capibara(&["pack", "test", pack.to_str().unwrap()]);
     assert!(output.status.success(), "{}", stdout(&output));
     assert!(stdout(&output).contains("2 tests passed."));
@@ -265,7 +272,7 @@ fn pack_lint_reports_errors() {
     std::fs::create_dir_all(scratch.0.join("rules")).unwrap();
     std::fs::write(
         scratch.0.join("pack.toml"),
-        "[pack]\nname = \"bad\"\nversion = \"0.1.0\"\nschema = \"^0.3\"\n",
+        "[pack]\nname = \"bad\"\nversion = \"0.1.0\"\nschema = \"^0.4\"\n",
     )
     .unwrap();
     std::fs::write(
@@ -298,9 +305,9 @@ fn installs_packs_and_uses_them() {
         "{}",
         String::from_utf8_lossy(&output.stderr)
     );
-    assert!(stdout(&output).contains("Installed starter 0.3.0"));
+    assert!(stdout(&output).contains("Installed starter 0.4.0"));
     let output = capibara(&["pack", "list", "--home", home_path]);
-    assert!(stdout(&output).starts_with("starter 0.3.0 from "));
+    assert!(stdout(&output).starts_with("starter 0.4.0 from "));
     let file = corpus("features-elf-i386");
     let output = capibara(&["analyze", "--home", home_path, file.to_str().unwrap()]);
     let text = stdout(&output);
@@ -476,7 +483,7 @@ fn signatures_identify_library_functions_in_stripped_files() {
     std::fs::create_dir_all(pack.join("rules")).unwrap();
     std::fs::write(
         pack.join("pack.toml"),
-        "[pack]\nname = \"libs\"\nversion = \"0.1.0\"\nschema = \"^0.3\"\n",
+        "[pack]\nname = \"libs\"\nversion = \"0.1.0\"\nschema = \"^0.4\"\n",
     )
     .unwrap();
     std::fs::write(
@@ -524,7 +531,7 @@ fn reports_verdicts_with_witnesses() {
     std::fs::create_dir_all(pack.join("rules")).unwrap();
     std::fs::write(
         pack.join("pack.toml"),
-        "[pack]\nname = \"probe\"\nversion = \"0.1.0\"\nschema = \"^0.3\"\n",
+        "[pack]\nname = \"probe\"\nversion = \"0.1.0\"\nschema = \"^0.4\"\n",
     )
     .unwrap();
     std::fs::write(
@@ -565,14 +572,17 @@ fn reports_verdicts_with_witnesses() {
             .any(|value| value["value"] == "0x1234abcd"),
         "{free}"
     );
-    assert_eq!(verdict("action_never")["verdict"], "possible");
+    // The solver proves that x * (x + 1) is never odd, so the branch to
+    // action_never is never taken, and constant branches make it
+    // unreachable.
+    assert_eq!(verdict("action_never")["verdict"], "unreachable");
     assert_eq!(verdict("action_dead")["verdict"], "unreachable");
     assert_eq!(
         report["analysis"]["verdicts"],
-        serde_json::json!({"confirmed": 3, "possible": 1, "unreachable": 1})
+        serde_json::json!({"confirmed": 3, "possible": 0, "unreachable": 2})
     );
 
-    // The fast profile doesn't search.
+    // The fast profile doesn't search, and doesn't decide branches.
     let report = analyze("fast");
     assert_eq!(
         report["analysis"]["verdicts"],
@@ -648,7 +658,7 @@ fn normalization_reveals_hidden_calls_and_strings() {
     std::fs::create_dir_all(pack.join("rules")).unwrap();
     std::fs::write(
         pack.join("pack.toml"),
-        "[pack]\nname = \"hidden\"\nversion = \"0.1.0\"\nschema = \"^0.3\"\n",
+        "[pack]\nname = \"hidden\"\nversion = \"0.1.0\"\nschema = \"^0.4\"\n",
     )
     .unwrap();
     std::fs::write(

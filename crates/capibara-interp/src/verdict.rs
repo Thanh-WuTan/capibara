@@ -10,7 +10,7 @@
 //! - **Possible**: everything else, with the reason that no witness
 //!   confirmed it.
 
-use std::collections::{BTreeSet, VecDeque};
+use std::collections::{BTreeSet, HashSet, VecDeque};
 
 use capibara_disasm::{CallTarget, Program};
 
@@ -19,7 +19,8 @@ use crate::search::{Context, Limits, Search, Target, Witness, find_witness};
 
 /// The functions and blocks that execution can reach from the entry
 /// points. This is the definition of reachable_function and
-/// reachable_block in the schema's derived predicates, computed directly.
+/// reachable_block in the schema's derived predicates, computed directly:
+/// calls count only in reached blocks, and infeasible edges don't count.
 #[derive(Clone, Debug, Default)]
 pub struct Reachability {
     blocks: BTreeSet<u64>,
@@ -28,7 +29,20 @@ pub struct Reachability {
 impl Reachability {
     /// Computes what `roots` reach through calls, tail calls, and edges.
     pub fn new(program: &Program, roots: &[u64]) -> Reachability {
+        Reachability::without(program, roots, &HashSet::new())
+    }
+
+    /// Computes what `roots` reach through calls and tail calls in reached
+    /// blocks and through edges, except the `infeasible` edges, given as
+    /// pairs of block addresses: the edges that the branches that always
+    /// go the other way never take.
+    pub fn without(
+        program: &Program,
+        roots: &[u64],
+        infeasible: &HashSet<(u64, u64)>,
+    ) -> Reachability {
         let mut functions = BTreeSet::new();
+        let mut blocks = BTreeSet::new();
         let mut queue: VecDeque<u64> = roots
             .iter()
             .copied()
@@ -38,26 +52,39 @@ impl Reachability {
             if !functions.insert(entry) {
                 continue;
             }
-            for call in &program.functions[&entry].calls {
+            let function = &program.functions[&entry];
+            let mut work = vec![entry];
+            let mut reached = BTreeSet::new();
+            while let Some(start) = work.pop() {
+                if !reached.insert(start) {
+                    continue;
+                }
+                if let Some(block) = function.block(start) {
+                    work.extend(
+                        block
+                            .successors
+                            .iter()
+                            .map(|edge| edge.target)
+                            .filter(|&target| !infeasible.contains(&(start, target))),
+                    );
+                }
+            }
+            // Calls in the blocks that the function reaches.
+            let instructions: HashSet<u64> = function
+                .blocks
+                .iter()
+                .filter(|block| reached.contains(&block.start))
+                .flat_map(|block| block.instructions.iter().copied())
+                .collect();
+            for call in &function.calls {
                 if let CallTarget::Function(target) = call.target
                     && program.functions.contains_key(&target)
+                    && instructions.contains(&call.address)
                 {
                     queue.push_back(target);
                 }
             }
-        }
-        let mut blocks = BTreeSet::new();
-        for &entry in &functions {
-            let function = &program.functions[&entry];
-            let mut work = vec![entry];
-            while let Some(start) = work.pop() {
-                if !blocks.insert(start) {
-                    continue;
-                }
-                if let Some(block) = function.block(start) {
-                    work.extend(block.successors.iter().map(|edge| edge.target));
-                }
-            }
+            blocks.extend(reached);
         }
         Reachability { blocks }
     }
