@@ -72,7 +72,7 @@ impl Concrete {
 
     /// Makes a value of `size` bytes from a number, truncated or extended
     /// with zeros.
-    fn from_number(number: u128, size: u32) -> Concrete {
+    pub fn from_number(number: u128, size: u32) -> Concrete {
         let bytes = number.to_le_bytes();
         let size = size as usize;
         if size <= 16 {
@@ -139,6 +139,26 @@ impl Small {
     fn into_concrete(self) -> Concrete {
         Concrete::from_number(self.value, self.size)
     }
+}
+
+/// Computes an operation on numbers of up to 16 bytes, each given with its
+/// size in bytes, exactly as the concrete domain does. Returns `None` for
+/// operations that the concrete domain doesn't model.
+pub(crate) fn evaluate(opcode: Opcode, inputs: &[(u128, u32)], size: u32) -> Option<u128> {
+    if size > MAX_CONCRETE || inputs.len() > 4 {
+        return None;
+    }
+    let mut small = [Small { value: 0, size: 0 }; 4];
+    for (slot, &(value, input_size)) in small.iter_mut().zip(inputs) {
+        if input_size > MAX_CONCRETE {
+            return None;
+        }
+        *slot = Small {
+            value: value & mask(input_size),
+            size: input_size,
+        };
+    }
+    Numbers::compute(opcode, &small[..inputs.len()], size).map(|result| result.value)
 }
 
 /// Computes with numbers.

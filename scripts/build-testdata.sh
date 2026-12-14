@@ -70,6 +70,11 @@ ln -s "${rust_lld}" "${work}/ld.lld"
 
 "${cc_gcc}" -O2 "${freestanding[@]}" -static -o "${out}/verdicts-elf-x86_64" \
   "${src}/verdicts.c"
+
+# The program for the branch metrics is built without optimization, so that
+# the compiler doesn't fold the branches that the analyses must decide.
+"${clang}" -O0 "${freestanding[@]}" -static -fno-pic \
+  -o "${out}/opaque-elf-x86_64" "${src}/opaque.c"
 "${clang}" -m32 -O2 "${freestanding[@]}" -static -fno-pic \
   -o "${out}/verdicts-elf-i386" "${src}/verdicts.c"
 

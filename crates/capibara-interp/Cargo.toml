@@ -12,9 +12,11 @@ capibara-disasm.workspace = true
 capibara-ir.workspace = true
 capibara-loader.workspace = true
 capibara-platform.workspace = true
+serde.workspace = true
 z3.workspace = true
 
 [dev-dependencies]
+capibara-sat.workspace = true
 capibara-sleigh.workspace = true
 
 [lints]
