@@ -15,6 +15,10 @@ capibara-platform.workspace = true
 serde.workspace = true
 z3.workspace = true
 
+[features]
+# Logs every SMT check to the directory that CAPIBARA_SMT_LOG names.
+smt-log = []
+
 [dev-dependencies]
 capibara-sat.workspace = true
 capibara-sleigh.workspace = true

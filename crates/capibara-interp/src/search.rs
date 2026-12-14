@@ -26,6 +26,7 @@ use z3::ast::{Ast, BV, Bool};
 use z3::{Params, SatResult, Solver};
 
 use crate::machine::{Driver, Exit, Machine, Stop};
+use crate::smt_log;
 use crate::value::{Domain, Terms};
 
 /// Limits on the work of one search.
@@ -409,7 +410,7 @@ impl SymbolicDriver {
         }
         self.solver.push();
         self.solver.assert(condition);
-        if self.solver.check() == SatResult::Sat {
+        if smt_log::check(&self.solver, "witness") == SatResult::Sat {
             return true;
         }
         let _ = self.solver.pop(1);
@@ -463,7 +464,7 @@ impl Driver<Terms> for SymbolicDriver {
         if self.require(&address.eq(BV::from_u64(0, bits))) {
             return Some(0);
         }
-        if self.solver.check() != SatResult::Sat {
+        if smt_log::check(&self.solver, "witness") != SatResult::Sat {
             return None;
         }
         let model = self.solver.get_model()?;
@@ -471,7 +472,7 @@ impl Driver<Terms> for SymbolicDriver {
         self.solver.push();
         self.solver
             .assert(address.eq(BV::from_u64(value, bits)).not());
-        let unique = self.solver.check() == SatResult::Unsat;
+        let unique = smt_log::check(&self.solver, "witness") == SatResult::Unsat;
         let _ = self.solver.pop(1);
         if unique {
             return Some(value);
@@ -484,7 +485,7 @@ impl Driver<Terms> for SymbolicDriver {
         }
         let mut checks = 0;
         self.minimize(address, ADDRESS_CHECKS, &mut checks);
-        if self.solver.check() != SatResult::Sat {
+        if smt_log::check(&self.solver, "witness") != SatResult::Sat {
             return None;
         }
         let model = self.solver.get_model()?;
@@ -558,7 +559,7 @@ pub fn find_witness(context: &Context, target: Target, limits: &Limits) -> Searc
         ) {
             Ok(true) => {
                 driver.canonicalize(CANONICAL_CHECKS);
-                if driver.solver.check() != SatResult::Sat {
+                if smt_log::check(&driver.solver, "witness") != SatResult::Sat {
                     reasons.push("the solver couldn't give a model".to_string());
                     continue;
                 }
