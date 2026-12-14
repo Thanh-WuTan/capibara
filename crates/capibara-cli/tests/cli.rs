@@ -1080,3 +1080,58 @@ fn explanations_are_the_same_from_the_cache_and_in_json() {
             .contains("result of the call at 0x4016b5")
     }));
 }
+
+#[test]
+fn serves_mcp_over_standard_input_and_output() {
+    use std::io::Write;
+    let root = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../testdata");
+    let pack = starter_pack();
+    let mut child = Command::new(env!("CARGO_BIN_EXE_capibara"))
+        .args([
+            "mcp",
+            "--no-installed",
+            "--pack",
+            pack.to_str().unwrap(),
+            "--root",
+            root.to_str().unwrap(),
+        ])
+        .env("CAPIBARA_CACHE_MB", "0")
+        .stdin(std::process::Stdio::piped())
+        .stdout(std::process::Stdio::piped())
+        .stderr(std::process::Stdio::piped())
+        .spawn()
+        .unwrap();
+    let meta = r#""_meta":{"io.modelcontextprotocol/protocolVersion":"2026-07-28","io.modelcontextprotocol/clientCapabilities":{}}"#;
+    let file = corpus("obfuscated-pe-x86_64.exe");
+    let messages = [
+        format!(r#"{{"jsonrpc":"2.0","id":1,"method":"server/discover","params":{{{meta}}}}}"#),
+        format!(
+            r#"{{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{{{meta},"name":"analyze","arguments":{{"path":{:?}}}}}}}"#,
+            file.to_str().unwrap()
+        ),
+    ];
+    let mut stdin = child.stdin.take().unwrap();
+    for message in messages {
+        writeln!(stdin, "{message}").unwrap();
+    }
+    // Closing the input ends the session after the answers.
+    drop(stdin);
+    let output = child.wait_with_output().unwrap();
+    assert!(output.status.success(), "{output:?}");
+    // Standard output has only messages, one per line.
+    let answers: Vec<serde_json::Value> = stdout(&output)
+        .lines()
+        .map(|line| serde_json::from_str(line).unwrap())
+        .collect();
+    assert_eq!(answers.len(), 2);
+    assert_eq!(answers[0]["result"]["supportedVersions"][0], "2026-07-28");
+    let report = &answers[1]["result"]["structuredContent"];
+    assert_eq!(report["schema_version"], "1.0.0");
+    assert!(
+        report["analysis"]["verdicts"]["confirmed"]
+            .as_u64()
+            .unwrap()
+            > 0
+    );
+    assert!(String::from_utf8_lossy(&output.stderr).contains("8 rules from 1 packs"));
+}

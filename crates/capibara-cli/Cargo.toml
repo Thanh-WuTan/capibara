@@ -11,9 +11,16 @@ publish.workspace = true
 name = "capibara"
 path = "src/main.rs"
 
+[features]
+default = ["mcp"]
+# The capibara mcp command, which serves the analysis over the Model
+# Context Protocol.
+mcp = ["dep:capibara-mcp"]
+
 [dependencies]
 anyhow.workspace = true
 capibara.workspace = true
+capibara-mcp = { workspace = true, optional = true }
 capibara-disasm.workspace = true
 capibara-facts.workspace = true
 capibara-ir.workspace = true
