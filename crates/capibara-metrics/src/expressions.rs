@@ -517,47 +517,6 @@ pub fn simplify(expression: &RecExpr<BitVector>, limits: &SimplifyLimits) -> Sim
 /// Rounds of simplification.
 const ROUNDS: usize = 3;
 
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    fn simplified(text: &str) -> Simplified {
-        let expression: RecExpr<BitVector> = text.parse().unwrap();
-        simplify(&expression, &SimplifyLimits::default())
-    }
-
-    #[test]
-    fn undoes_mba_encodings() {
-        // (x ^ y) + 2 * (x & y) is x + y.
-        let result = simplified("(+ 32 (^ 32 x y) (* 32 2 (& 32 x y)))");
-        assert_eq!((result.before, result.after), (4, 1));
-        // Nested: the encoded sum of an encoded sum.
-        let result = simplified(
-            "(+ 32 (| 32 (+ 32 (| 32 x y) (& 32 x y)) z) (& 32 (+ 32 (| 32 x y) (& 32 x y)) z))",
-        );
-        assert_eq!(result.after, 2, "{result:?}");
-        // (x | y) - (x & y) is x ^ y.
-        assert_eq!(simplified("(- 32 (| 32 x y) (& 32 x y))").after, 1);
-    }
-
-    #[test]
-    fn folds_constants_at_their_width() {
-        // 0xff + 1 wraps to 0 in 8 bits.
-        let result = simplified("(+ 8 255 1)");
-        assert_eq!(result.constant, Some(0));
-        // x - x + 7 is the constant 7 whatever x is.
-        let result = simplified("(+ 32 (- 32 x x) 7)");
-        assert_eq!((result.constant, result.after), (Some(7), 0));
-    }
-
-    #[test]
-    fn leaves_plain_code_alone() {
-        let result = simplified("(+ 32 (* 32 x 3) y)");
-        assert_eq!((result.before, result.after), (2, 2));
-        assert!((result.ratio() - 1.0).abs() < 1e-9);
-    }
-}
-
 /// What a simplified expression computes.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -720,4 +679,45 @@ pub fn function_expressions(
         });
     }
     results
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn simplified(text: &str) -> Simplified {
+        let expression: RecExpr<BitVector> = text.parse().unwrap();
+        simplify(&expression, &SimplifyLimits::default())
+    }
+
+    #[test]
+    fn undoes_mba_encodings() {
+        // (x ^ y) + 2 * (x & y) is x + y.
+        let result = simplified("(+ 32 (^ 32 x y) (* 32 2 (& 32 x y)))");
+        assert_eq!((result.before, result.after), (4, 1));
+        // Nested: the encoded sum of an encoded sum.
+        let result = simplified(
+            "(+ 32 (| 32 (+ 32 (| 32 x y) (& 32 x y)) z) (& 32 (+ 32 (| 32 x y) (& 32 x y)) z))",
+        );
+        assert_eq!(result.after, 2, "{result:?}");
+        // (x | y) - (x & y) is x ^ y.
+        assert_eq!(simplified("(- 32 (| 32 x y) (& 32 x y))").after, 1);
+    }
+
+    #[test]
+    fn folds_constants_at_their_width() {
+        // 0xff + 1 wraps to 0 in 8 bits.
+        let result = simplified("(+ 8 255 1)");
+        assert_eq!(result.constant, Some(0));
+        // x - x + 7 is the constant 7 whatever x is.
+        let result = simplified("(+ 32 (- 32 x x) 7)");
+        assert_eq!((result.constant, result.after), (Some(7), 0));
+    }
+
+    #[test]
+    fn leaves_plain_code_alone() {
+        let result = simplified("(+ 32 (* 32 x 3) y)");
+        assert_eq!((result.before, result.after), (2, 2));
+        assert!((result.ratio() - 1.0).abs() < 1e-9);
+    }
 }
