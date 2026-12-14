@@ -241,4 +241,4 @@ The 79 files of the benign corpus took 439 seconds with the default profile.
 - Give Linux libraries ELF headers and symbol tables in the model, for code that finds functions by walking the dynamic linker's lists.
 - Extract facts again only for the functions whose code normalization changed, which would make the loop cheaper on large files.
 - Recognize more strings that programs format from their own, such as numbers with separators.
-- Add constants to the hidden feature ratio, with the passes of M4 that recover them.
+- Add constants to the hidden feature ratio, with the passes of M4 that recover them. M4 did this; see [formal-metrics.md](formal-metrics.md#expression-simplification-1).

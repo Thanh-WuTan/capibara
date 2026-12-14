@@ -14,6 +14,7 @@ This document records Capibara's third-party code: what it is, why Capibara uses
 |---|---|---|---|
 | `lifting-bits/sleigh` | Commit `204c77c` | Apache 2.0 | CMake build for Ghidra's Sleigh library and specification compiler. |
 | Ghidra (subset) | 12.2 | Apache 2.0 | The C++ Sleigh library and the x86 processor specifications. |
+| CaDiCaL | 3.0.1, commit `c607304` | MIT | The SAT solver behind the proof size metric and the counts of the branch bias metric, by Armin Biere and others at JKU Linz, the University of Freiburg, and TU Wien. About 650 stars and 200 forks, with releases through 2026. `scripts/vendor-cadical.sh` fetches it, and the `capibara-sat` crate builds it without its configure script. |
 
 [third_party/README.md](../third_party/README.md) lists exactly what is vendored and how to update it.
 
@@ -48,9 +49,10 @@ These are the crates that Capibara's own crates name directly. Star counts are a
 | `serde`, `serde_json` | Serialization of reports and JSON output | MIT or Apache 2.0 | David Tolnay and the serde-rs project | The standard serialization crates for Rust. |
 | `thiserror`, `anyhow` | Error types | MIT or Apache 2.0 | David Tolnay | Standard error-handling crates. |
 | `z3`, `z3-sys`, `z3-src` | The Z3 SMT solver, for witness search | MIT, and MIT for Z3 itself | The prove-rs project, and Microsoft Research for Z3 | `z3` is the standard Rust binding of Z3: about 550 stars and 160 forks, with version 0.25.0 released in November 2026. Z3 is the most widely used SMT solver, with over 10,000 stars. The `vendored` feature builds Z3 from the source that the `z3-src` crate ships, with CMake, and links it statically, without network access at build time. The `z3` crate needs Z3 4.13.3 or later, and `z3-src` 504.1.0 ships Z3 5.4.1. The build also brings in the `cmake` crate, from the Rust project. |
+| `egg` | E-graphs for expression simplification | MIT | The egraphs-good project | About 1,900 stars and 4.5 million downloads; the e-graph library that research on equality saturation uses, and the one the design names. Version 0.11.0, from December 2025, without default features. It brings in `hashbrown`, `indexmap`, `log`, `num-bigint`, `num-traits`, `quanta`, `smallvec`, `symbol_table`, `symbolic_expressions`, and an `env_logger` without its default features, all under MIT or Apache 2.0. Capibara stops its runner by iterations and nodes, not time, so results repeat. |
 | `libfuzzer-sys` | Fuzz targets in `fuzz/` | MIT or Apache 2.0, and NCSA for libFuzzer | The rust-fuzz project | About 200 to 250 stars. The standard libFuzzer binding, which `cargo-fuzz` uses. Not part of the main build. |
 
-In total, the workspace depends on 86 third-party crates, counting every platform and test dependency. All of them are under MIT, Apache 2.0, Unlicense, zlib, or Unicode 3.0 terms, alone or as alternatives.
+In total, the workspace depends on 124 third-party crates, counting every platform and test dependency; `egg` brought most of the 38 that M4 added, many of them only for Windows or WebAssembly targets. All of them are under MIT, Apache 2.0, Unlicense, zlib, or Unicode 3.0 terms, alone or as alternatives.
 
 ## Libraries planned for later milestones
 
@@ -61,18 +63,26 @@ M0 reviewed the licenses of the libraries that the design document names. Each o
 | Nemo | M1 | MIT or Apache 2.0 | Rule engine candidate. |
 | Scallop | M1 | MIT | Rule engine candidate. |
 | Z3 | M2 | MIT | SMT solver. Added in M2; see above. |
-| Bitwuzla | M4 | MIT | SMT solver. Needs GMP. |
-| ApproxMC | M4 | MIT | Model counter. Needs GMP, and uses CryptoMiniSat and Arjun, which are MIT. Arjun includes code from SharpSAT-td, whose license must be checked when ApproxMC is added. |
-| CaDiCaL | M4 | MIT | SAT solver for proof size metrics. |
-| egg | M4 | MIT | E-graphs for expression simplification. |
+| Bitwuzla | Later | MIT | SMT solver. Needs GMP. M4 didn't evaluate it; see [formal-metrics.md](formal-metrics.md#bitwuzla-and-gmp). |
+| ApproxMC | Not used | MIT | Model counter. Needs GMP, and uses CryptoMiniSat and Arjun, which are MIT. M4 implements its hashing method on CaDiCaL instead. |
+| CaDiCaL | M4 | MIT | SAT solver for proof size metrics. Vendored in M4; see above. |
+| egg | M4 | MIT | E-graphs for expression simplification. Added in M4; see above. |
 | wasmtime | M6 | Apache 2.0 with the LLVM exception | WebAssembly runtime for plugins. |
 | GMP | M4 | LGPL 3.0 or later, or GPL 2.0 or later | Needed by Bitwuzla and ApproxMC. |
 
-GMP is the only library on this list that isn't permissive. Before M4, the project must choose one of these options:
+GMP is the only library on this list that isn't permissive. Before M4, the project had to choose one of these options:
 
 - Link GMP dynamically, which the LGPL allows without affecting Capibara's own license.
 - Make the analyses that need Bitwuzla or ApproxMC optional features, off by default.
 - Use only Z3 and CaDiCaL, and count models another way.
+
+M4 chose the third: Z3 decides branches, and CaDiCaL proves them and counts solutions, so nothing in the build needs GMP.
+
+## Tools used to build test files
+
+| Tool | License | Use |
+|---|---|---|
+| Tigress 3.3.3 | Proprietary, from the University of Arizona; free for assessment | Obfuscates the benchmark corpus in `testdata/tigress`. Capibara doesn't ship it, and `scripts/build-tigress.sh` needs a local installation. Its output is checked in; the license should be checked before the corpus is published. |
 
 ## Test files
 

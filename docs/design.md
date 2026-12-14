@@ -100,7 +100,7 @@ This document covers the first release: static analysis of PE and ELF files for 
 | NFR-2 | Deterministic: the same input, rules, settings, and Capibara version always produce the same output. Budgets count units of work, not wall-clock time, wherever possible. |
 | NFR-3 | Safe with hostile input: malformed or adversarial files must not crash or hang Capibara. Capibara never executes the sample natively. |
 | NFR-4 | Bounded: every analysis step has a configurable budget. When a budget runs out, Capibara returns partial results and marks them as partial. |
-| NFR-5 | Performance: under 60 seconds for a 1 MB PE or ELF file with the default profile on a current laptop. After milestone M3, which added normalization and witnesses that are the same in every run, files of about a million instructions take under 60 seconds with the default profile, so the target stays. |
+| NFR-5 | Performance: under 60 seconds for a 1 MB PE or ELF file with the default profile on a current laptop. After milestone M4, which added the formal metrics, 1 MB files take 16 to 33 seconds with capa's rules, but python3, with about a million instructions, takes 71 seconds, up from 56 after M3. |
 | NFR-6 | Platforms: Linux on x86-64 first. Windows and macOS builds by milestone M5. |
 | NFR-7 | Offline builds: the build doesn't download anything. Third-party sources are vendored at pinned versions. |
 | NFR-8 | Stable interfaces: the fact schema and the report schema follow semantic versioning. |
@@ -169,6 +169,7 @@ Capibara is a Rust workspace. Each component is a crate.
 | Crate | Responsibility |
 |---|---|
 | `capibara-sleigh` | Builds Ghidra's C++ Sleigh library and exposes it to Rust through a bridge. |
+| `capibara-sat` | Builds the CaDiCaL SAT solver and exposes it to Rust, with the statistics of its proofs. |
 | `capibara-loader` | Parses PE and ELF files, builds the memory image, and detects signs of packing. |
 | `capibara-ir` | Defines p-code operations, SSA form, and control-flow graphs. |
 | `capibara-disasm` | Recovers functions and control-flow graphs, and identifies library functions. |
@@ -183,7 +184,7 @@ Capibara is a Rust workspace. Each component is a crate.
 | `capibara-cli` | Provides the `capibara` command. |
 | `capibara-difftest` | Compares Sleigh's decoding with the `iced-x86` decoder. A development tool, not part of the `capibara` command. |
 
-Milestones M0 to M3 built every crate. The abstract mode of `capibara-interp` arrives with M4.
+Milestones M0 to M4 built every crate. M4 added `capibara-sat` and the abstract mode of `capibara-interp`.
 
 The repository has the following layout:
 
@@ -195,6 +196,7 @@ capibara/
   third_party/
     sleigh/          lifting-bits/sleigh at a pinned commit
     ghidra/          Ghidra decompiler sources at a pinned release
+    cadical/         the CaDiCaL SAT solver at a pinned release
   schema/            fact schema and report schema
   examples/          example rule packs
   testdata/          sources and built files of the test corpus
@@ -330,9 +332,9 @@ Capibara has one p-code interpreter. It is generic over the kind of value it com
 |---|---|---|
 | Concrete | Bit vectors and byte-addressed memory | Emulating API hash routines and string decryption, and replaying witnesses |
 | Symbolic | SMT terms | Finding execution witnesses, proving branches constant, and checking equivalence |
-| Abstract | Known bits, intervals, and congruences | Value analysis, jump table recovery, and the abstraction depth metric |
+| Abstract | Constants, known bits, intervals, and congruences | The abstraction depth metric, and later value analysis and jump table recovery |
 
-Because all three modes share one definition of each p-code operation, the results of static analysis and emulation can't disagree about what an instruction does. This structure follows the standard framework of abstract interpretation, where the concrete semantics is one instance of a general interpreter.
+The concrete and symbolic modes share one definition of each p-code operation, so a witness that the solver finds replays the same way with numbers. The abstract mode, which M4 built, runs over a whole function in SSA form to a fixed point rather than along paths, so each abstract domain defines the operations again; randomized tests check every operation of every domain against the concrete definition, and a test runs every function of the test programs in the emulator and checks that no run contradicts an analysis. A bit-blaster, also checked against the concrete definition, gives the same operations to the SAT solver. [formal-metrics.md](formal-metrics.md#the-abstract-interpreter) describes the abstract mode.
 
 The concrete and symbolic modes need a model of the operating system. The first release includes:
 
@@ -341,7 +343,7 @@ The concrete and symbolic modes need a model of the operating system. The first 
 - The export name lists from the platform data.
 - Stubs for a small set of API functions, such as memory allocation, string functions, `LoadLibrary`, `GetProcAddress`, and `dlsym`.
 
-The symbolic mode uses Z3 through the `z3` crate at first, which builds Z3 from source and links it statically. Milestone M4 evaluates Bitwuzla for faster bit-vector solving. M2 built the concrete and symbolic modes, and the stubs for calls that witnesses don't follow; [data-flow-and-verdicts.md](data-flow-and-verdicts.md#the-interpreter) describes them. M3 built the emulator and the operating system model for Windows and Linux; [normalization.md](normalization.md#the-emulator) describes them and lists the functions that have stubs.
+The symbolic mode uses Z3 through the `z3` crate, which builds Z3 from source and links it statically. M4 planned to evaluate Bitwuzla for faster bit-vector solving, but deferred it, since building Bitwuzla means downloading its sources, which needs approval; [formal-metrics.md](formal-metrics.md#bitwuzla-and-gmp) gives the measurements that say where a faster solver matters. M2 built the concrete and symbolic modes, and the stubs for calls that witnesses don't follow; [data-flow-and-verdicts.md](data-flow-and-verdicts.md#the-interpreter) describes them. M3 built the emulator and the operating system model for Windows and Linux; [normalization.md](normalization.md#the-emulator) describes them and lists the functions that have stubs.
 
 ### Normalization
 
@@ -355,13 +357,13 @@ The first release includes the following passes:
 | API hashing | Resolves functions that the program finds by walking export tables, usually by comparing hashes of names. | M3 |
 | Stack strings | Recovers strings that the program builds on the stack. | M3 |
 | String decryption | Recovers strings that the program decodes at run time, similar to the approach of FLARE's FLOSS tool. | M3 |
-| Constant branches | Removes branches that the abstraction depth analysis proves always go the same way. | M4 |
-| Expression simplification | Simplifies arithmetic and MBA expressions with e-graphs, using the `egg` crate. | M4 |
+| Constant branches | Marks the edges that branches proved to always go the same way never take, so that the code behind them is unreachable. | M4 |
+| Expression simplification | Simplifies arithmetic and MBA expressions with the signatures of linear MBA and with e-graphs, using the `egg` crate, and adds the constants that they compute. | M4 |
 | Control-flow unflattening | Detects dispatcher blocks and recovers the original edges by tracking the state variable with the symbolic interpreter. | Later |
 
 The four passes of M3 share one mechanism instead of four analyses. Normalization emulates the functions where hidden calls and strings are likely, in the operating system model, and reads what the program computed: the library functions that calls reach, how the program found them, and the strings that it wrote. API hashing doesn't need to recognize the hash routine, because the emulator runs the program's own code over export directories that the model provides. [normalization.md](normalization.md) describes the passes and how they choose functions.
 
-Every pass that changes control flow checks its result. It uses the symbolic interpreter to confirm, within a budget, that the rewritten region behaves the same as the original region. If the check fails or runs out of budget, the pass discards its change and records a warning. The passes of M3 don't rewrite code: they add imports and strings, and code recovery runs again when a function they find never returns.
+Every pass that changes control flow checks its result. It uses the symbolic interpreter to confirm, within a budget, that the rewritten region behaves the same as the original region. If the check fails or runs out of budget, the pass discards its change and records a warning. The passes of M3 don't rewrite code: they add imports and strings, and code recovery runs again when a function they find never returns. The passes of M4 don't rewrite code either: constant branches adds the edges that no run takes, which reachability ignores, and expression simplification adds constants. [formal-metrics.md](formal-metrics.md#the-passes) describes them.
 
 ### Fact schema
 
@@ -371,7 +373,7 @@ The schema follows semantic versioning. Adding a predicate is a minor version ch
 
 From milestone M3, every fact carries a source tag that names the stage or pass that produced it: `original` for extraction from the file, the name of a normalization pass, or `recovery` for other facts of the code recovered after normalization. Rules can restrict an atom of a schema predicate to some sources, as in `call_api(S, _, "VirtualAlloc") from api_hashing`, and the metrics use the tags to compare the program before and after normalization. Strings and import slots that normalization recovers without an address in the image have synthetic addresses, from `0xfff0000000000000`.
 
-The following table shows a first draft of the extracted predicates. Argument positions start at zero. Library names are stored in lowercase. Schema 0.3, in `schema/facts.toml`, has these predicates, with more detail than this draft, except the predicates for the formal metrics, which arrive with the milestones that compute them. M1 defined schema 0.1 without data flow, M2 added data flow, reachability, and library functions, and M3 added the sources of facts. In schema 0.3, a value points to a string when `const(Value, Address)` and `string(Address, Text, Encoding)` hold.
+The following table shows a first draft of the extracted predicates. Argument positions start at zero. Library names are stored in lowercase. Schema 0.4, in `schema/facts.toml`, has these predicates, with more detail than this draft. M1 defined schema 0.1 without data flow, M2 added data flow, reachability, and library functions, M3 added the sources of facts, and M4 added the branch metrics, infeasible edges, and mixed expressions. In schema 0.4, a value points to a string when `const(Value, Address)` and `string(Address, Text, Encoding)` hold.
 
 | Predicate | Meaning |
 |---|---|
@@ -397,8 +399,12 @@ The following table shows a first draft of the extracted predicates. Argument po
 | `reachable(Site)` | A site is reachable from an entry point. |
 | `reaches(SiteA, SiteB)` | Execution can go from one site to another, possibly across functions. |
 | `callother(Site, Name)` | An instruction without modeled semantics, such as `cpuid`. |
-| `branch_bias(Branch, Bias)` | The share of inputs that take a branch. |
+| `branch_bias(Branch, Bias)` | The share of inputs that take a branch, in millionths. |
 | `abstraction_depth(Branch, Analysis)` | The first analysis in the series that decides a branch. |
+| `decided_by(Branch, Analysis)` | An analysis that decides a branch. |
+| `proof_size(Branch, Clauses, Conflicts)` | The size of the SAT solver's proof for a branch that the solver decides. |
+| `infeasible_edge(From, To)` | An edge that a decided branch never takes. |
+| `mixed_expression(Site, Before, After)` | An expression that mixes arithmetic and bitwise operations, with its size before and after simplification. |
 
 The schema also defines derived predicates. Capibara ships their definitions, written in the rule language, as part of the schema, so anyone can read them:
 
@@ -597,13 +603,13 @@ These metrics are well known and inexpensive. Capibara reports them as a baselin
 
 #### Hidden feature ratio
 
-The share of API references, strings, constants, and rule matches that are visible only after normalization. Capibara breaks this ratio down by pass, for example: "62 percent of API references were hidden by API hashing." This metric measures how much the obfuscation hides from a pattern matcher. M3 computes it for API references, strings, and rule matches; constants follow with the passes of M4 that recover them. A rule match is hidden if the rules don't match at the same location on the facts from before normalization, and it belongs to the first pass whose facts, with those of recovery, show it, or to several passes when no single pass does.
+The share of API references, strings, constants, and rule matches that are visible only after normalization. Capibara breaks this ratio down by pass, for example: "62 percent of API references were hidden by API hashing." This metric measures how much the obfuscation hides from a pattern matcher. M3 computed it for API references, strings, and rule matches, and M4 added constants, which the expression simplification pass recovers. A rule match is hidden if the rules don't match at the same location on the facts from before normalization, and it belongs to the first pass whose facts, with those of recovery, show it, or to several passes when no single pass does.
 
 #### Branch bias
 
-For each conditional branch, Capibara first asks the SAT solver whether each side can be taken at all. If one side can't, the branch is an opaque predicate: a branch that always goes the same way but is written to look as if it doesn't.
+For each conditional branch, Capibara first asks whether each side can be taken at all, with the analyses of the abstraction depth metric. If one side can't, the branch is an opaque predicate: a branch that always goes the same way but is written to look as if it doesn't. Its bias is exactly 0 or 1.
 
-Otherwise, Capibara counts how many input values take each side, treating all values as equally likely. The inputs are the function arguments, memory reads, and call results that the branch condition depends on within its function, so the metric describes the branch locally, not the whole program. For conditions with few input bits, Capibara counts exactly. For larger conditions, it converts the condition to a Boolean formula and counts solutions approximately with ApproxMC, using a fixed random seed.
+Otherwise, Capibara counts how many input values take each side, treating all values as equally likely. The inputs are the function arguments, memory reads, and call results that the branch condition depends on within its function, so the metric describes the branch locally, not the whole program. For conditions with few input bits, Capibara counts exactly. For larger conditions, it samples the inputs with a fixed seed. When the samples see only one side, a solver checks whether the other side is possible, and CaDiCaL counts its solutions on the bit-blasted condition: one by one when there are few, with the hashing method of ApproxMC in the deep profile when there are many, and otherwise Capibara reports a bound from more samples. ApproxMC itself needs GMP, which isn't permissively licensed, so Capibara implements the method on CaDiCaL, without ApproxMC's statistical guarantees.
 
 A bias very close to 0 or 1 indicates a predicate that is false only on rare inputs. Checks that only ask whether a branch is always true miss these predicates. The metric reports the distribution of bias values for each function.
 
@@ -611,17 +617,17 @@ A bias very close to 0 or 1 indicates a predicate that is false only on rare inp
 
 For each conditional branch, Capibara runs a fixed series of analyses, ordered from least to most expensive, and records the first one that proves the branch always goes the same way. The series is constant propagation, known-bits analysis, interval analysis, congruence analysis, and finally an SMT solver. A branch that only the SMT solver can decide is harder to remove than a branch that constant propagation decides. Branches that no analysis decides within the budget are recorded as undecided.
 
-Known-bits, interval, and congruence analysis aren't strictly ordered by precision, because each can decide branches that the others can't. Capibara therefore also records the full set of analyses that decide each branch.
+Known-bits and interval analysis aren't ordered by precision, because each can decide branches that the other can't. Congruences survive machine arithmetic only when bounds show that it doesn't wrap, so Capibara's congruence analysis carries intervals and decides every branch that interval analysis decides. Capibara records the full set of analyses that decide each branch. The SMT solver works on the expression that computes the condition from the function's inputs, without loop invariants, so the abstract analyses decide some branches that it doesn't.
 
 This metric applies the definition by Dalla Preda and Giacobazzi of the strength of an opaque predicate as the precision of analysis needed to break it.
 
 #### Proof size
 
-For each branch that is proven to always go the same way, Capibara records how much work the SAT solver needed: the number of conflicts and the size of the proof that the CaDiCaL solver produces. This metric measures how hard each predicate is for solver-based tools, independent of how many branches there are. The values depend on the solver and its version, so Capibara pins the CaDiCaL version and reports it with the metric.
+For each branch that is proven to always go the same way, Capibara records how much work the SAT solver needed: the number of conflicts and the size of the proof that the CaDiCaL solver produces. This metric measures how hard each predicate is for solver-based tools, independent of how many branches there are. The values depend on the solver and its version, so Capibara pins the CaDiCaL version, 3.0.1 in M4, and reports it with the metric. Capibara bit-blasts the condition itself, so the values don't depend on another solver's preprocessing.
 
 #### Expression simplification ratio
 
-For each expression, the ratio of its size before and after simplification with e-graphs. High ratios indicate MBA obfuscation or instruction substitution. A later release adds program synthesis, following tools such as Xyntia, for expressions that rewriting can't simplify. When synthesis fails within its budget, that failure is itself a lower bound on how complex the expression is.
+For each expression that mixes arithmetic and bitwise operations, the ratio of its size before and after simplification: first by the signatures of linear MBA expressions, following SiMBA, then with e-graphs. High ratios indicate MBA obfuscation or instruction substitution, and so does a large size after simplification, when the methods can't undo an encoding. A later release adds program synthesis, following tools such as Xyntia, for expressions that rewriting can't simplify. When synthesis fails within its budget, that failure is itself a lower bound on how complex the expression is.
 
 #### Path redundancy
 
@@ -633,7 +639,7 @@ When normalization rewrites a function, for example by undoing control-flow flat
 
 #### Reporting the metrics
 
-Capibara reports each metric per function and per file, and it lists the most obfuscated functions. It groups the metrics by the analysis they model. For each group, it reports a summary level of none, low, medium, or high. The thresholds for these levels are calibrated on the benchmark corpus and documented together with the report schema.
+Capibara reports each metric per function and per file, and it lists the most obfuscated functions. It groups the metrics by the analysis they model. For each group, it reports a summary level of none, low, medium, or high. The thresholds for these levels are calibrated on the benchmark corpus and documented together with the report schema. M4 reports the metrics without levels: the corpus of M4 is too small to calibrate them.
 
 ### Output and interfaces
 
@@ -751,7 +757,7 @@ Capibara sends no telemetry and makes no network requests during analysis. The o
 
 - Budgets count units of work, such as interpreter steps, Z3 resource units, and SAT solver conflicts, instead of seconds.
 - Work that runs in parallel merges its results in a fixed order.
-- Randomized algorithms, such as ApproxMC, use a fixed seed.
+- Randomized algorithms, such as sampling and the hashing method of ApproxMC, use a fixed seed.
 - Wall-clock limits exist only as a safety net. When one stops an analysis, the report says so, because the result can then differ between machines.
 
 ### Performance
@@ -776,7 +782,7 @@ Capibara logs each stage and pass with its work count. The `--verbose` flag prin
 
 ### Licensing
 
-The project license is not decided yet. To keep every option open, Capibara depends only on code under permissive licenses, and a test enforces this for every Rust crate. Ghidra and `lifting-bits/sleigh` are licensed under Apache 2.0. Milestone M0 reviewed the licenses of the vendored projects, every Rust dependency, and the libraries planned for later milestones; [dependencies.md](dependencies.md) records the results. Bitwuzla and ApproxMC need GMP, which is licensed under the LGPL or the GPL, so M4 must decide how to use them.
+The project license is not decided yet. To keep every option open, Capibara depends only on code under permissive licenses, and a test enforces this for every Rust crate. Ghidra and `lifting-bits/sleigh` are licensed under Apache 2.0. Milestone M0 reviewed the licenses of the vendored projects, every Rust dependency, and the libraries planned for later milestones; [dependencies.md](dependencies.md) records the results. Bitwuzla and ApproxMC need GMP, which is licensed under the LGPL or the GPL. M4 decided to use neither: Z3 and CaDiCaL, which is licensed under MIT, do the solving and the counting.
 
 ## Evaluation plan
 
@@ -887,6 +893,8 @@ Exit criteria:
 
 ### M4: Formal metrics
 
+Status: complete, with the exit criterion partly met. Branch bias and what expression simplification leaves of encoded arithmetic grow with the strength of Tigress's obfuscation. Abstraction depth and proof size grow on a calibration program, but not on the Tigress corpus, whose opaque predicates all rest on global state that no analysis of one function sees. Bitwuzla wasn't evaluated, since that needs downloading it. [formal-metrics.md](formal-metrics.md) reports the results.
+
 Deliverables:
 
 - Abstract interpreter with known-bits, interval, and congruence analyses.
@@ -943,7 +951,7 @@ Exit criteria:
 
 - Should Capibara patch the vendored x86 specification for the bugs that M0 found, or only report them upstream and work around them?
 - Which project license should Capibara use?
-- How should Capibara use GMP, which Bitwuzla and ApproxMC need, given its license?
+- May the obfuscated corpus, which Tigress made, be published? Tigress's license allows its use for assessment, and the evaluation plan says to publish the corpus.
 
 ## Glossary
 

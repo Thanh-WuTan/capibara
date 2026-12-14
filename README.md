@@ -41,7 +41,18 @@ Milestone M3 added normalization, which recovers what obfuscation hides from pat
 - Sources of facts, so that rules can match before or after normalization, as in `call_api(S, _, "VirtualAlloc") from api_hashing`.
 - The hidden feature ratio: the share of API references, strings, and rule matches that only normalization shows, by pass.
 
-[docs/normalization.md](docs/normalization.md) reports what M3 built and measured. On five test programs that hide their calls and strings the way malware does, capa matches 18 rules, and Capibara with the same rules matches those and 27 more that only normalization shows. The formal obfuscation metrics arrive in M4.
+[docs/normalization.md](docs/normalization.md) reports what M3 built and measured. On five test programs that hide their calls and strings the way malware does, capa matches 18 rules, and Capibara with the same rules matches those and 27 more that only normalization shows.
+
+Milestone M4 added the obfuscation metrics that rest on formal methods:
+
+- Abstraction depth: for each conditional branch, the cheapest analysis that proves it always goes the same way, from constant propagation through known bits, intervals, and congruences to an SMT solver.
+- Branch bias: the share of a condition's inputs that take a branch, counted exactly where it can be and with CaDiCaL for rare sides, which finds predicates that are false only on rare inputs.
+- Proof size: the conflicts and derived clauses that CaDiCaL needs to prove a branch constant.
+- Expression simplification: mixed boolean-arithmetic expressions undone by their signatures and with e-graphs, and the ratio of their sizes before and after.
+- Two passes that use them: code behind opaque predicates becomes unreachable, and constants that encoded arithmetic computes become facts.
+- A corpus of programs that Tigress obfuscated at increasing strength.
+
+[docs/formal-metrics.md](docs/formal-metrics.md) reports what M4 built and measured.
 
 ## Building
 
@@ -58,7 +69,7 @@ Then run:
 cargo build --release
 ```
 
-The first build compiles the Sleigh library and the processor specifications, which takes about half a minute, and the Z3 solver, which takes about 7 minutes. The build doesn't download anything after Cargo fetches the Rust crates, one of which holds Z3's source.
+The first build compiles the Sleigh library and the processor specifications, which takes about half a minute, the CaDiCaL SAT solver, and the Z3 solver, which takes about 7 minutes. The build doesn't download anything after Cargo fetches the Rust crates, one of which holds Z3's source.
 
 ## Analyzing a file
 
@@ -103,7 +114,27 @@ metrics
   hidden rule matches    4 of 6 (66.7%): 4 api_hashing
 ```
 
-`--profile fast` skips normalization and the search for witnesses, and `--profile deep` normalizes and searches harder.
+Normalization also simplifies arithmetic that obfuscators encode. On a test program that passes `(x ^ 0x40) + 2 * (x & 0x40) - x`, which is 0x40 for every x, as the protection of new memory, the rule for memory that can be written and executed matches only after simplification:
+
+```sh
+capibara analyze --pack examples/packs/starter testdata/bin/mba-pe-x86_64.exe
+```
+
+```
+capabilities (1)
+  allocate memory that can be written and executed [confirmed]
+    starter.host.memory.allocate_rwx [instruction] C0007
+    at 0x140001049 in start (confirmed, hidden by expression_simplification)
+
+metrics
+  ...
+  hidden constants       1 of 4 (25.0%): 1 expression_simplification
+  simplification ratio   3.75 over 2 mixed expressions (14 to 3 operations), highest 7.00, 2 at least 2, 1 constants
+```
+
+The metrics also give the abstraction depth of the file's branches, their bias, and the proof sizes, and the JSON report lists the decided and extremely biased branches and the simplified expressions.
+
+`--profile fast` skips normalization, the formal metrics, and the search for witnesses, and `--profile deep` normalizes, counts, simplifies, and searches harder.
 
 To analyze shellcode, give its architecture and, if you know it, the system it runs on: `--raw x86_64 --os windows`. Normalization runs raw code in a Windows process unless `--os linux` says otherwise.
 
@@ -193,12 +224,13 @@ To compare rules that follow data flow with rules that only require calls in one
 | `crates/capibara-loader` | The PE and ELF loader. |
 | `crates/capibara-platform` | Calling conventions and other platform data. |
 | `crates/capibara-disasm` | Code recovery, SSA construction for recovered functions, and the data flow graph. |
-| `crates/capibara-interp` | The concrete and symbolic interpreter, witness search and replay, verdicts, and the emulator with its process model. |
-| `crates/capibara-normalize` | The normalization passes. |
+| `crates/capibara-interp` | The concrete and symbolic interpreter, witness search and replay, verdicts, the emulator with its process model, the abstract interpreter, slices, and the bit-blaster. |
+| `crates/capibara-sat` | The bridge to the CaDiCaL SAT solver. |
+| `crates/capibara-normalize` | The normalization passes, including constant branches and expression simplification. |
 | `crates/capibara-facts` | The fact schema, fact extraction, snapshots, and library function signatures. |
 | `crates/capibara-rules` | The rule language, rule packs, and capa import. |
 | `crates/capibara-engine` | The Datalog engine. |
-| `crates/capibara-metrics` | The classical obfuscation metrics. |
+| `crates/capibara-metrics` | The obfuscation metrics: classical, branch, and expression simplification. |
 | `crates/capibara-report` | The report and its JSON and text forms. |
 | `crates/capibara-cli` | The `capibara` command. |
 | `crates/capibara-difftest` | The differential test against iced-x86. |
@@ -206,9 +238,9 @@ To compare rules that follow data flow with rules that only require calls in one
 | `data/` | Platform data files. |
 | `examples/` | Example rule packs. |
 | `fuzz/` | Fuzz targets. |
-| `testdata/` | The sources and built files of the test corpus, and the pack that compares data flow rules with scope rules. |
-| `third_party/` | Vendored `lifting-bits/sleigh` and Ghidra sources. |
-| `scripts/` | Scripts to vendor sources, build the corpus, fuzz, generate the function prototypes, export Ghidra's analysis for comparison, compare matches with capa, and compare rule pairs. |
+| `testdata/` | The sources and built files of the test corpus, the Tigress corpus, and the pack that compares data flow rules with scope rules. |
+| `third_party/` | Vendored `lifting-bits/sleigh`, Ghidra, and CaDiCaL sources. |
+| `scripts/` | Scripts to vendor sources, build the corpus and the Tigress corpus, evaluate the metrics, fuzz, generate the function prototypes, export Ghidra's analysis for comparison, compare matches with capa, and compare rule pairs. |
 | `docs/` | The design document and other documentation. |
 
 ## License

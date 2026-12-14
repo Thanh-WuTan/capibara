@@ -180,11 +180,11 @@ A replay runs the chain with numbers from the entry point, with the witness's in
 
 Each match location gets a verdict, and each capability takes the strongest verdict of its locations:
 
-- **Unreachable**: no path from an entry point reaches the code through calls and edges.
+- **Unreachable**: no path from an entry point reaches the code through calls and edges. Since M4, edges that a branch proved to always go the other way don't count; [formal-metrics.md](formal-metrics.md#constant-branches) describes them.
 - **Confirmed**: a witness reaches the code and replays. The report includes the witness.
 - **Possible**: everything else, with the reason, such as no feasible path within the limits.
 
-The test program `verdicts.c` has code behind a particular result of a call, behind the fourth round of a loop, behind an argument, behind a condition that can't hold, and in a function that nothing calls. In 32-bit and 64-bit ELF and PE builds, the first three are confirmed, with the call returning the value that the condition needs; the fourth is possible, because no path is feasible; and the fifth is unreachable. Compilers fold some impossible conditions themselves: gcc removed a test that a square equals 2, so the program tests that the product of two consecutive numbers is odd.
+The test program `verdicts.c` has code behind a particular result of a call, behind the fourth round of a loop, behind an argument, behind a condition that can't hold, and in a function that nothing calls. In 32-bit and 64-bit ELF and PE builds, the first three are confirmed, with the call returning the value that the condition needs; the fourth is possible, because no path is feasible; and the fifth is unreachable. Since M4, the fourth is unreachable too: the SMT solver proves its condition impossible, and the constant branches pass removes the edge to it. Compilers fold some impossible conditions themselves: gcc removed a test that a square equals 2, so the program tests that the product of two consecutive numbers is odd.
 
 `capibara analyze --profile` sets the work that verdicts take. `fast` skips witness search, `default` searches within moderate limits and at most 256 times for each file, and `deep` raises the limits.
 
