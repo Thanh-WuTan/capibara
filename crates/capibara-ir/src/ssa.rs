@@ -1171,6 +1171,20 @@ impl Builder<'_> {
                 self.write(block, address, op.opcode, op.output.as_ref(), inputs);
                 if matches!(op.opcode, Opcode::Call | Opcode::CallInd) {
                     self.call_effects(block, address, clobbered);
+                } else if op.opcode == Opcode::CallOther && self.is_system_call(op) {
+                    // Sleigh describes system calls as operations without
+                    // outputs, but the kernel returns a result in a
+                    // register and may change others, as a call does.
+                    for &cell in clobbered {
+                        let old = self.current(cell);
+                        self.define(
+                            block,
+                            cell,
+                            address,
+                            Opcode::Indirect,
+                            vec![Operand::Value { id: old }],
+                        );
+                    }
                 }
                 if let Some(mut record) = record {
                     if tail {
@@ -1301,6 +1315,14 @@ impl Builder<'_> {
     }
 
     /// Defines the values that a call may change.
+    /// Returns true if an operation without semantics is a system call.
+    fn is_system_call(&self, op: &crate::PcodeOp) -> bool {
+        op.inputs
+            .first()
+            .and_then(|index| self.language.user_ops.get(index.offset as usize))
+            .is_some_and(|name| matches!(name.as_str(), "syscall" | "swi" | "sysenter"))
+    }
+
     fn call_effects(&mut self, block: usize, address: u64, clobbered: &[Cell]) {
         for &cell in clobbered {
             let old = self.current(cell);
