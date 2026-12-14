@@ -10,7 +10,8 @@ use capibara_rules::{
     run,
 };
 
-use crate::analyze::{compile_packs, gather_packs};
+use capibara::{RuleSet, gather_packs};
+
 use crate::{PackArgs, PackCommand};
 
 pub(crate) fn run_command(args: &PackArgs) -> Result<()> {
@@ -115,7 +116,11 @@ fn lint(store: &Store, directory: &Path) -> Result<()> {
 
 fn test(store: &Store, directory: &Path) -> Result<()> {
     let (pack, packs) = pack_with_dependencies(store, directory)?;
-    let compiled = compile_packs(&packs)?;
+    let rules = RuleSet::new(packs)?;
+    for warning in &rules.warnings {
+        eprintln!("{warning}");
+    }
+    let compiled = rules.compiled;
     let tests = load_tests(&pack)?;
     if tests.is_empty() {
         println!("{} has no tests.", pack.manifest.name);

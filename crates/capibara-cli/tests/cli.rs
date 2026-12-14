@@ -9,9 +9,22 @@ fn corpus(name: &str) -> PathBuf {
         .join(name)
 }
 
+/// Runs capibara with the fact cache off, so that tests don't write to the
+/// user's cache. Tests of the cache use [`capibara_cached`].
 fn capibara(args: &[&str]) -> Output {
     Command::new(env!("CARGO_BIN_EXE_capibara"))
         .args(args)
+        .env("CAPIBARA_CACHE_MB", "0")
+        .output()
+        .expect("run capibara")
+}
+
+/// Runs capibara with the fact cache in a directory.
+fn capibara_cached(cache: &std::path::Path, args: &[&str]) -> Output {
+    Command::new(env!("CARGO_BIN_EXE_capibara"))
+        .args(args)
+        .env("CAPIBARA_CACHE", cache)
+        .env_remove("CAPIBARA_CACHE_MB")
         .output()
         .expect("run capibara")
 }
@@ -845,4 +858,225 @@ fn simplification_reveals_constants_that_mba_hides() {
         report["capabilities"]
     );
     assert!(report["metrics"]["expressions"].is_null());
+}
+
+#[test]
+fn queries_answer_from_the_fact_cache() {
+    let scratch = Scratch::new("query-cache");
+    let cache = scratch.0.join("cache");
+    let pack = starter_pack();
+    let file = corpus("features-pe-i386.exe");
+    let query = |extra: &[&str]| {
+        let mut arguments = vec![
+            "query",
+            file.to_str().unwrap(),
+            r#"call_api(S, Library, "LoadLibraryA"), in_function(S, F)"#,
+            "--no-installed",
+            "--pack",
+            pack.to_str().unwrap(),
+        ];
+        arguments.extend_from_slice(extra);
+        let output = capibara_cached(&cache, &arguments);
+        assert!(output.status.success(), "{output:?}");
+        output
+    };
+    let output = query(&["--json"]);
+    let results: serde_json::Value = serde_json::from_str(&stdout(&output)).unwrap();
+    assert_eq!(
+        results["columns"],
+        serde_json::json!([
+            {"name": "S", "type": "int"},
+            {"name": "Library", "type": "string"},
+            {"name": "F", "type": "int"},
+        ])
+    );
+    assert_eq!(
+        results["rows"][0],
+        serde_json::json!(["0x4016b5", "kernel32.dll", "0x4016b0"])
+    );
+    assert_eq!(results["truncated"], false);
+    assert_eq!(results["partial"], false);
+
+    // The facts are now in the cache: change them there, and the next
+    // query sees the change.
+    let list = capibara_cached(&cache, &["cache", "list"]);
+    let listing = stdout(&list);
+    assert!(listing.contains(": 1 entry,"), "{listing}");
+    let sha256 = sha256_of(&file);
+    assert!(listing.contains(&format!("{sha256}  default")), "{listing}");
+    let entry = find_files(&cache, "cfacts");
+    assert_eq!(entry.len(), 1);
+    let mut snapshot = std::fs::read_to_string(&entry[0]).unwrap();
+    snapshot.push_str("call_api(0x99, \"kernel32.dll\", \"LoadLibraryA\").\n");
+    snapshot.push_str("in_function(0x99, 0x90).\n");
+    std::fs::write(&entry[0], snapshot).unwrap();
+    let output = query(&[]);
+    let text = stdout(&output);
+    assert_eq!(
+        text.lines().take(2).collect::<Vec<_>>(),
+        ["S\tLibrary\tF", "153\t\"kernel32.dll\"\t144"],
+        "{text}"
+    );
+    assert!(
+        String::from_utf8_lossy(&output.stderr).contains("rows"),
+        "{output:?}"
+    );
+    // Without the cache, the file is analyzed again.
+    let fresh = stdout(&query(&["--no-cache"]));
+    assert!(!fresh.contains("153\t"), "{fresh}");
+    assert_eq!(fresh.lines().count() + 1, text.lines().count());
+    // Another profile is another entry, and analyze stores its facts too.
+    query(&["--profile", "fast", "--limit", "1"]);
+    let home = Scratch::new("query-cache-home");
+    let analyze = capibara_cached(
+        &cache,
+        &[
+            "analyze",
+            "--home",
+            home.0.to_str().unwrap(),
+            "--profile",
+            "fast",
+            corpus("hello-elf-x86_64").to_str().unwrap(),
+        ],
+    );
+    assert!(analyze.status.success(), "{analyze:?}");
+    let listing = stdout(&capibara_cached(&cache, &["cache", "list"]));
+    assert!(listing.contains(": 3 entries,"), "{listing}");
+    let cleared = capibara_cached(&cache, &["cache", "clear"]);
+    assert!(
+        stdout(&cleared).starts_with("Removed 3 entries"),
+        "{cleared:?}"
+    );
+    assert!(find_files(&cache, "cfacts").is_empty());
+    // CAPIBARA_CACHE_MB=0 turns the cache off.
+    let off = capibara(&["cache", "list"]);
+    assert!(!off.status.success());
+    assert!(String::from_utf8_lossy(&off.stderr).contains("the cache is off"));
+}
+
+/// Returns the SHA-256 hash of a file, as sha256sum prints it.
+fn sha256_of(path: &std::path::Path) -> String {
+    let output = Command::new("sha256sum").arg(path).output().unwrap();
+    stdout(&output)
+        .split_whitespace()
+        .next()
+        .unwrap()
+        .to_string()
+}
+
+/// Returns the files under a directory with an extension.
+fn find_files(directory: &std::path::Path, extension: &str) -> Vec<PathBuf> {
+    let mut found = Vec::new();
+    let Ok(entries) = std::fs::read_dir(directory) else {
+        return found;
+    };
+    for entry in entries {
+        let path = entry.unwrap().path();
+        if path.is_dir() {
+            found.extend(find_files(&path, extension));
+        } else if path.extension().is_some_and(|found| found == extension) {
+            found.push(path);
+        }
+    }
+    found
+}
+
+#[test]
+fn queries_report_errors_and_answer_yes_or_no() {
+    let file = corpus("features-pe-i386.exe");
+    let output = capibara(&[
+        "query",
+        file.to_str().unwrap(),
+        "call_api(S, _, Name), insn(S, 3)",
+        "--no-installed",
+    ]);
+    assert!(!output.status.success());
+    let error = String::from_utf8_lossy(&output.stderr);
+    assert!(
+        error.contains(
+            "1 error in the query:\nquery:1:23: error: insn expects string where 3 is given"
+        ),
+        "{error}"
+    );
+    let output = capibara(&[
+        "query",
+        file.to_str().unwrap(),
+        r#"import(Library, "LoadLibraryA", _)"#,
+        "--no-installed",
+        "--profile",
+        "fast",
+    ]);
+    assert!(output.status.success(), "{output:?}");
+    assert_eq!(stdout(&output), "Library\n\"kernel32.dll\"\n");
+    let output = capibara(&[
+        "query",
+        file.to_str().unwrap(),
+        r#"import(_, "LoadLibraryA", _)"#,
+        "--no-installed",
+        "--profile",
+        "fast",
+        "--json",
+    ]);
+    let results: serde_json::Value = serde_json::from_str(&stdout(&output)).unwrap();
+    assert_eq!(results["columns"], serde_json::json!([]));
+    assert_eq!(results["rows"], serde_json::json!([[]]));
+    let output = capibara(&[
+        "query",
+        file.to_str().unwrap(),
+        r#"import(_, "NoSuchFunction", _)"#,
+        "--no-installed",
+        "--profile",
+        "fast",
+    ]);
+    assert_eq!(stdout(&output), "");
+    assert!(String::from_utf8_lossy(&output.stderr).contains("false: the query doesn't hold"));
+}
+
+#[test]
+fn explanations_are_the_same_from_the_cache_and_in_json() {
+    let scratch = Scratch::new("explain-cache");
+    let cache = scratch.0.join("cache");
+    let pack = starter_pack();
+    let file = corpus("features-pe-i386.exe");
+    let explain = |extra: &[&str]| {
+        let mut arguments = vec![
+            "explain",
+            file.to_str().unwrap(),
+            "starter.host.linking.resolve_from_loaded_library",
+            "--no-installed",
+            "--pack",
+            pack.to_str().unwrap(),
+        ];
+        arguments.extend_from_slice(extra);
+        let output = capibara_cached(&cache, &arguments);
+        assert!(output.status.success(), "{output:?}");
+        stdout(&output)
+    };
+    let first = explain(&[]);
+    assert_eq!(find_files(&cache, "cfacts").len(), 1);
+    assert_eq!(explain(&[]), first);
+    assert_eq!(explain(&["--no-cache"]), first);
+    let json: serde_json::Value = serde_json::from_str(&explain(&["--json"])).unwrap();
+    assert_eq!(
+        json["rule"],
+        "starter.host.linking.resolve_from_loaded_library"
+    );
+    assert_eq!(json["total"], 1);
+    let found = &json["matches"][0];
+    assert_eq!(found["address"], "0x4016c1");
+    assert_eq!(found["function"], "0x4016b0");
+    let derivation = found["derivation"].as_array().unwrap();
+    assert_eq!(derivation[0]["depth"], 0);
+    assert!(
+        derivation
+            .iter()
+            .any(|fact| fact["fact"] == "call_api(0x4016b5, \"kernel32.dll\", \"LoadLibraryA\")"),
+        "{derivation:?}"
+    );
+    assert!(found["values"].as_array().unwrap().iter().any(|value| {
+        value["description"]
+            .as_str()
+            .unwrap()
+            .contains("result of the call at 0x4016b5")
+    }));
 }

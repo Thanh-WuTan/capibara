@@ -1,0 +1,27 @@
+[package]
+name = "capibara"
+description = "Capibara as a library: analysis, reports, queries, explanations, and the fact cache."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[dependencies]
+anyhow.workspace = true
+capibara-disasm.workspace = true
+capibara-facts.workspace = true
+capibara-interp.workspace = true
+capibara-ir.workspace = true
+capibara-loader.workspace = true
+capibara-metrics.workspace = true
+capibara-normalize.workspace = true
+capibara-report.workspace = true
+capibara-rules.workspace = true
+capibara-sleigh.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+sha2.workspace = true
+
+[lints]
+workspace = true

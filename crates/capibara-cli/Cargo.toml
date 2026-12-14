@@ -13,14 +13,11 @@ path = "src/main.rs"
 
 [dependencies]
 anyhow.workspace = true
+capibara.workspace = true
 capibara-disasm.workspace = true
 capibara-facts.workspace = true
-capibara-interp.workspace = true
 capibara-ir.workspace = true
 capibara-loader.workspace = true
-capibara-metrics.workspace = true
-capibara-normalize.workspace = true
-capibara-report.workspace = true
 capibara-rules.workspace = true
 capibara-sleigh.workspace = true
 clap.workspace = true
