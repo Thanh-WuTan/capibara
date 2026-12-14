@@ -15,7 +15,11 @@ use capibara_metrics::{
 use serde::{Deserialize, Serialize};
 
 /// The version of the report schema.
-pub const SCHEMA_VERSION: &str = "0.4.0";
+pub const SCHEMA_VERSION: &str = "1.0.0";
+
+/// The published JSON Schema of the JSON report, which describes every
+/// field.
+pub const JSON_SCHEMA: &str = include_str!("../../../schema/report.schema.json");
 
 /// Writes an address as the report does.
 pub fn address(value: u64) -> String {
@@ -194,12 +198,34 @@ pub struct ChainStep {
     pub leaves_at: Option<String>,
 }
 
-/// A value that a witness gives an input.
+/// The value that a witness gives a register on entry.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-pub struct InputValue {
-    /// What the input is: a register name, a memory address, or the
-    /// address of the instruction that met a free value.
-    pub input: String,
+pub struct RegisterValue {
+    /// The register, as Sleigh names it, such as RCX.
+    pub register: String,
+    /// The value, in hexadecimal.
+    pub value: String,
+}
+
+/// The value that a witness gives a byte of memory.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct MemoryValue {
+    /// The address of the byte.
+    pub address: String,
+    /// The number of calls that the path skipped before it read the byte.
+    /// A skipped call may have changed memory, so a byte read after one is
+    /// a new input.
+    pub skipped_calls: u64,
+    /// The value, in hexadecimal.
+    pub value: String,
+}
+
+/// The value that a witness gives the result of a call that it doesn't
+/// follow, or of an operation without modeled semantics.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct FreeValue {
+    /// The instruction that produced the value.
+    pub site: String,
     /// The value, in hexadecimal.
     pub value: String,
 }
@@ -214,14 +240,30 @@ pub struct WitnessReport {
     /// The stack pointer on entry.
     pub stack_pointer: String,
     /// The registers on entry that the path reads.
-    pub registers: Vec<InputValue>,
+    pub registers: Vec<RegisterValue>,
     /// Memory that the path reads and that neither the file nor the path
-    /// wrote.
-    pub memory: Vec<InputValue>,
+    /// wrote, by byte.
+    pub memory: Vec<MemoryValue>,
     /// Results of calls that the witness doesn't follow, and of operations
-    /// without modeled semantics, in the order the path meets them, by the
-    /// address of the instruction.
-    pub free_values: Vec<InputValue>,
+    /// without modeled semantics, in the order the path meets them.
+    pub free_values: Vec<FreeValue>,
+}
+
+/// A fact in the derivation of a match.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct EvidenceFact {
+    /// How deep the fact is in the derivation: 0 for the match, and two
+    /// more for each level of facts that derive another.
+    pub depth: usize,
+    /// The fact, as the rule language writes it, such as
+    /// call_api(0x401020, "kernel32.dll", "VirtualAlloc"). Matches of
+    /// rules have the predicate rule: and the rule's full name.
+    pub fact: String,
+    /// The clause that derived the fact, for derived facts.
+    pub clause: Option<String>,
+    /// The normalization pass that found the fact, for facts that only
+    /// normalization shows.
+    pub source: Option<String>,
 }
 
 /// A capability that a rule found.
@@ -244,9 +286,10 @@ pub struct Capability {
     pub mbc: Vec<String>,
     /// Where the rule matched.
     pub locations: Vec<Location>,
-    /// The derivation of the first match: the rule and the facts that
-    /// produced it, one per line, indented by depth.
-    pub evidence: Vec<String>,
+    /// The derivation of the first match: the match, the clause that
+    /// derived it, and the facts that matched the clause's body, each
+    /// followed by its own derivation.
+    pub evidence: Vec<EvidenceFact>,
 }
 
 /// The metrics of a function, with its address as a string.

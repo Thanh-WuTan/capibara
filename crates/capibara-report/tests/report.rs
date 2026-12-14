@@ -4,8 +4,8 @@ use capibara_metrics::{
     Bias, BiasMethod, BranchMetrics, Decider, FileMetrics, Outcome, ProofSize, SectionEntropy,
 };
 use capibara_report::{
-    Analysis, BranchSummary, Capability, HiddenCount, HiddenFeatures, Location, Metrics,
-    NormalizationReport, PackInfo, PackingSign, RecoveredImport, RecoveredString, Report,
+    Analysis, BranchSummary, Capability, EvidenceFact, HiddenCount, HiddenFeatures, Location,
+    Metrics, NormalizationReport, PackInfo, PackingSign, RecoveredImport, RecoveredString, Report,
     SCHEMA_VERSION, Sample, VerdictCounts,
 };
 
@@ -88,7 +88,12 @@ fn report() -> Report {
                     hidden_by: (index == 1).then(|| "api_hashing".into()),
                 })
                 .collect(),
-            evidence: vec!["rule:core.host.process.create(0x1000)".into()],
+            evidence: vec![EvidenceFact {
+                depth: 0,
+                fact: "rule:core.host.process.create(0x1000)".into(),
+                clause: Some("core.host.process.create clause 1".into()),
+                source: None,
+            }],
         }],
         metrics: Metrics {
             file: FileMetrics {

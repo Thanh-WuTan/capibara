@@ -1,0 +1,75 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Capibara query results",
+  "description": "The results of an ad hoc query in the rule language, as capibara query --json and the query tool of capibara mcp write them, version 1. Each row has a value for each column. Integers are hexadecimal strings with a 0x prefix, because JSON numbers lose precision above 2^53, and strings are strings, so the type of a column says how to read its values. A query without variables has no columns, and one empty row when it holds. A later minor version may add fields, so readers should ignore fields that they don't know.",
+  "type": "object",
+  "properties": {
+    "columns": {
+      "type": "array",
+      "description": "The variables of the query, in the order they first appear.",
+      "items": {
+        "$ref": "#/$defs/column"
+      }
+    },
+    "rows": {
+      "type": "array",
+      "description": "The distinct rows, sorted, at most the limit that the caller gave.",
+      "items": {
+        "type": "array",
+        "items": {
+          "type": "string"
+        }
+      }
+    },
+    "total": {
+      "type": "integer",
+      "minimum": 0,
+      "description": "The number of rows before the limit."
+    },
+    "truncated": {
+      "type": "boolean",
+      "description": "True if the limit left rows out."
+    },
+    "partial": {
+      "type": "boolean",
+      "description": "True if evaluation ran out of budget, so rows may be missing."
+    },
+    "steps": {
+      "type": "integer",
+      "minimum": 0,
+      "description": "The join steps that evaluation took."
+    }
+  },
+  "required": [
+    "columns",
+    "rows",
+    "total",
+    "truncated",
+    "partial",
+    "steps"
+  ],
+  "$defs": {
+    "column": {
+      "type": "object",
+      "description": "A column of the results.",
+      "properties": {
+        "name": {
+          "type": "string",
+          "description": "The variable."
+        },
+        "type": {
+          "type": "string",
+          "enum": [
+            "int",
+            "string"
+          ],
+          "description": "int for integers, written as hexadecimal strings, and string for strings."
+        }
+      },
+      "required": [
+        "name",
+        "type"
+      ]
+    }
+  }
+}

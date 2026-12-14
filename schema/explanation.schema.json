@@ -1,0 +1,153 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Capibara explanation",
+  "description": "The explanation of a rule's matches, as capibara explain --json and the explain tool of capibara mcp write them, version 1: for each match, its derivation, with the sources of the facts and what the values of the data flow graph are. A later minor version may add fields, so readers should ignore fields that they don't know.",
+  "type": "object",
+  "properties": {
+    "rule": {
+      "type": "string",
+      "description": "The rule's full name, with the pack name."
+    },
+    "name": {
+      "type": [
+        "string",
+        "null"
+      ],
+      "description": "What the rule detects, from its metadata."
+    },
+    "scope": {
+      "type": "string",
+      "enum": [
+        "file",
+        "function",
+        "block",
+        "instruction"
+      ],
+      "description": "The scope of the rule."
+    },
+    "partial": {
+      "type": "boolean",
+      "description": "True if evaluation ran out of budget, so matches may be missing."
+    },
+    "total": {
+      "type": "integer",
+      "minimum": 0,
+      "description": "The number of matches before the limit."
+    },
+    "truncated": {
+      "type": "boolean",
+      "description": "True if the limit left matches out."
+    },
+    "matches": {
+      "type": "array",
+      "description": "The matches, by address.",
+      "items": {
+        "$ref": "#/$defs/match"
+      }
+    }
+  },
+  "required": [
+    "rule",
+    "name",
+    "scope",
+    "partial",
+    "total",
+    "truncated",
+    "matches"
+  ],
+  "$defs": {
+    "match": {
+      "type": "object",
+      "description": "The explanation of one match.",
+      "properties": {
+        "address": {
+          "type": "string",
+          "pattern": "^0x[0-9a-f]+$",
+          "description": "Where the rule matched, or 0x0 for file rules."
+        },
+        "function": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "pattern": "^0x[0-9a-f]+$",
+          "description": "The function that holds the location, if it isn't the location itself."
+        },
+        "derivation": {
+          "type": "array",
+          "description": "The derivation: the match, the clause that derived it, and the facts that matched the clause's body, each followed by its own derivation.",
+          "items": {
+            "$ref": "#/$defs/fact"
+          }
+        },
+        "values": {
+          "type": "array",
+          "description": "What the values of the data flow graph that the derivation names are.",
+          "items": {
+            "$ref": "#/$defs/value"
+          }
+        }
+      },
+      "required": [
+        "address",
+        "function",
+        "derivation",
+        "values"
+      ]
+    },
+    "fact": {
+      "type": "object",
+      "description": "A fact in a derivation.",
+      "properties": {
+        "depth": {
+          "type": "integer",
+          "minimum": 0,
+          "description": "How deep the fact is in the derivation: 0 for the match, and two more for each level of facts that derive another."
+        },
+        "fact": {
+          "type": "string",
+          "description": "The fact, as the rule language writes it. Matches of rules have the predicate rule: and the rule's full name."
+        },
+        "source": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "The normalization pass that found the fact, for facts that only normalization shows, and null otherwise."
+        },
+        "clause": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "The clause that derived the fact, for derived facts, and null for facts of the fact schema."
+        }
+      },
+      "required": [
+        "depth",
+        "fact",
+        "source",
+        "clause"
+      ]
+    },
+    "value": {
+      "type": "object",
+      "description": "A value of the data flow graph.",
+      "properties": {
+        "value": {
+          "type": "string",
+          "pattern": "^0x[0-9a-f]+$",
+          "description": "The value's number, in hexadecimal with a 0x prefix."
+        },
+        "description": {
+          "type": "string",
+          "description": "What the value is, from the facts about it, such as the result of the call at 0x401020."
+        }
+      },
+      "required": [
+        "value",
+        "description"
+      ]
+    }
+  }
+}

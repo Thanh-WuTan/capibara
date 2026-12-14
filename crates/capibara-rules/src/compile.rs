@@ -378,6 +378,52 @@ const DERIVED: &str = include_str!(concat!(
     "/../../schema/derived.rules"
 ));
 
+/// A derived predicate of the fact schema, which every rule and query can
+/// use.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct DerivedPredicate {
+    /// The name.
+    pub name: String,
+    /// The variables of the head of its first clause, which its
+    /// description names.
+    pub arguments: Vec<String>,
+    /// What a fact of the predicate means, from the comment before its
+    /// first clause.
+    pub description: String,
+}
+
+/// Returns the derived predicates of the fact schema, in the order they
+/// are defined.
+pub fn derived_predicates() -> Vec<DerivedPredicate> {
+    let parsed = parse(DERIVED).expect("the derived predicates parse");
+    let mut predicates: Vec<DerivedPredicate> = Vec::new();
+    // The comment before a clause, as the lines of text before its first
+    // line.
+    let lines: Vec<&str> = DERIVED.lines().collect();
+    for clause in &parsed.clauses {
+        let name = &clause.head.predicate;
+        if predicates.iter().any(|known| known.name == *name) {
+            continue;
+        }
+        let mut comment: Vec<&str> = Vec::new();
+        let mut line = clause.head.position.line - 1;
+        while line > 0 {
+            match lines[line - 1].trim().strip_prefix('#') {
+                Some(text) => comment.push(text.trim()),
+                None => break,
+            }
+            line -= 1;
+        }
+        comment.reverse();
+        predicates.push(DerivedPredicate {
+            name: name.clone(),
+            arguments: clause.head.terms.iter().map(Term::to_string).collect(),
+            description: comment.join(" "),
+        });
+    }
+    predicates
+}
+
 /// A clause to compile, with where it is and what it belongs to.
 struct Unit<'a> {
     clause: &'a Clause,
