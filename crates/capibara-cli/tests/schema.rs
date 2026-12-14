@@ -232,6 +232,7 @@ fn analyze(file: &str, extra: &[&str]) -> Value {
 
 #[test]
 fn reports_follow_the_published_schema() {
+    capibara_testdata::require!();
     let schema = report_schema();
     let root = root();
     let starter = root.join("examples/packs/starter");
@@ -297,6 +298,7 @@ fn reports_follow_the_published_schema() {
 
 #[test]
 fn the_schema_version_matches_the_reports() {
+    capibara_testdata::require!();
     let schema = report_schema();
     let pattern = schema["properties"]["schema_version"]["pattern"]
         .as_str()
@@ -373,6 +375,7 @@ fn the_schema_command_prints_the_published_schemas() {
 
 #[test]
 fn the_validator_finds_errors() {
+    capibara_testdata::require!();
     let schema = report_schema();
     let starter = root().join("examples/packs/starter");
     let report = analyze(
@@ -428,6 +431,7 @@ fn the_validator_finds_errors() {
 
 #[test]
 fn an_external_script_reads_the_report_by_the_schema() {
+    capibara_testdata::require!();
     // The script needs only Python's standard library. Without Python, there
     // is nothing to test.
     if Command::new("python3").arg("--version").output().is_err() {
@@ -490,6 +494,7 @@ fn run_json(arguments: &[&str]) -> Value {
 
 #[test]
 fn queries_and_explanations_follow_their_schemas() {
+    capibara_testdata::require!();
     let root = root();
     let file = root.join("testdata/bin/features-pe-i386.exe");
     let starter = root.join("examples/packs/starter");

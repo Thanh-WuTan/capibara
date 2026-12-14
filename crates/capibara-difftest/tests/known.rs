@@ -13,6 +13,7 @@ fn sleigh(id: &str) -> Sleigh {
 /// the decoders differ, so they must agree on every instruction.
 #[test]
 fn decoders_agree_on_the_corpus() {
+    capibara_testdata::require!();
     let dir = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../testdata/bin");
     let mut x86 = sleigh(Language::X86);
     let mut x86_64 = sleigh(Language::X86_64);

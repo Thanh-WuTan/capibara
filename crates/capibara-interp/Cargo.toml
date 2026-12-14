@@ -23,6 +23,7 @@ smt-log = []
 [dev-dependencies]
 capibara-sat.workspace = true
 capibara-sleigh.workspace = true
+capibara-testdata.workspace = true
 
 [lints]
 workspace = true

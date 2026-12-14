@@ -45,6 +45,7 @@ const CORPUS: &[&str] = &[
 
 #[test]
 fn lifts_from_the_entry_point() {
+    capibara_testdata::require!();
     let file = corpus("features-pe-x86_64.exe");
     let output = capibara(&["lift", "--count", "3", file.to_str().unwrap()]);
     assert!(output.status.success());
@@ -57,6 +58,7 @@ fn lifts_from_the_entry_point() {
 
 #[test]
 fn lifts_every_corpus_file_without_errors() {
+    capibara_testdata::require!();
     for name in CORPUS {
         let file = corpus(name);
         let output = capibara(&["lift", "--all", "--json", file.to_str().unwrap()]);
@@ -81,6 +83,7 @@ fn lifts_every_corpus_file_without_errors() {
 
 #[test]
 fn json_instructions_have_text_and_pcode() {
+    capibara_testdata::require!();
     let file = corpus("features-elf-i386");
     let output = capibara(&["lift", "--json", "--count", "1", file.to_str().unwrap()]);
     let text = stdout(&output);
@@ -123,6 +126,7 @@ fn lifts_raw_code_and_skips_invalid_bytes() {
 
 #[test]
 fn reports_failures() {
+    capibara_testdata::require!();
     let missing = capibara(&["lift", "/no/such/file"]);
     assert!(!missing.status.success());
     assert!(String::from_utf8_lossy(&missing.stderr).contains("can't read"));
@@ -162,6 +166,7 @@ impl Drop for Scratch {
 
 #[test]
 fn analyze_writes_a_json_report() {
+    capibara_testdata::require!();
     let file = corpus("features-pe-x86_64.exe");
     let home = Scratch::new("analyze-home");
     let pack = starter_pack();
@@ -238,6 +243,7 @@ fn analyze_writes_a_json_report() {
 
 #[test]
 fn analyze_warns_without_packs() {
+    capibara_testdata::require!();
     let home = Scratch::new("empty-home");
     let file = corpus("hello-elf-x86_64");
     let output = capibara(&[
@@ -265,6 +271,7 @@ fn the_example_pack_passes_lint_and_tests() {
 
 #[test]
 fn the_example_snapshots_are_current() {
+    capibara_testdata::require!();
     // If this fails after a change to fact extraction, make the snapshots
     // again, as examples/packs/starter/README.md describes.
     for (sample, snapshot) in [
@@ -304,6 +311,7 @@ fn pack_lint_reports_errors() {
 
 #[test]
 fn installs_packs_and_uses_them() {
+    capibara_testdata::require!();
     let home = Scratch::new("install-home");
     let home_path = home.0.to_str().unwrap();
     let output = capibara(&[
@@ -369,6 +377,7 @@ fn pack_test_reports_failures() {
 
 #[test]
 fn imports_capa_rules_into_a_pack() {
+    capibara_testdata::require!();
     let scratch = Scratch::new("capa-import");
     let rules = scratch.0.join("capa-rules");
     std::fs::create_dir_all(rules.join("host-interaction")).unwrap();
@@ -449,6 +458,7 @@ fn imports_capa_rules_into_a_pack() {
 
 #[test]
 fn explains_matches_with_their_data_flow() {
+    capibara_testdata::require!();
     let pack = starter_pack();
     let file = corpus("features-pe-i386.exe");
     let output = capibara(&[
@@ -490,6 +500,7 @@ fn explains_matches_with_their_data_flow() {
 
 #[test]
 fn signatures_identify_library_functions_in_stripped_files() {
+    capibara_testdata::require!();
     let scratch = Scratch::new("signatures");
     let pack = scratch.0.join("libs");
     std::fs::create_dir_all(pack.join("signatures")).unwrap();
@@ -539,6 +550,7 @@ fn signatures_identify_library_functions_in_stripped_files() {
 
 #[test]
 fn reports_verdicts_with_witnesses() {
+    capibara_testdata::require!();
     let scratch = Scratch::new("verdicts");
     let pack = scratch.0.join("probe");
     std::fs::create_dir_all(pack.join("rules")).unwrap();
@@ -605,6 +617,7 @@ fn reports_verdicts_with_witnesses() {
 
 #[test]
 fn rules_with_data_flow_match_only_related_calls() {
+    capibara_testdata::require!();
     let pack = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../testdata/packs/dataflow");
     for name in [
         "dataflow-pe-x86_64.exe",
@@ -666,6 +679,7 @@ fn rules_with_data_flow_match_only_related_calls() {
 
 #[test]
 fn normalization_reveals_hidden_calls_and_strings() {
+    capibara_testdata::require!();
     let scratch = Scratch::new("normalization");
     let pack = scratch.0.join("hidden");
     std::fs::create_dir_all(pack.join("rules")).unwrap();
@@ -760,6 +774,7 @@ rule run_key {
 
 #[test]
 fn snapshots_record_the_sources_of_facts() {
+    capibara_testdata::require!();
     let file = corpus("obfuscated-pe-i386.exe");
     let normalized = stdout(&capibara(&["extract", file.to_str().unwrap()]));
     assert!(
@@ -779,6 +794,7 @@ fn snapshots_record_the_sources_of_facts() {
 
 #[test]
 fn raw_code_runs_in_the_process_of_its_system() {
+    capibara_testdata::require!();
     let file = corpus("shellcode-x86_64.bin");
     let output = capibara(&[
         "extract",
@@ -805,6 +821,7 @@ fn raw_code_runs_in_the_process_of_its_system() {
 
 #[test]
 fn simplification_reveals_constants_that_mba_hides() {
+    capibara_testdata::require!();
     let file = corpus("mba-pe-x86_64.exe");
     let pack = starter_pack();
     let analyze = |profile: &str| {
@@ -862,6 +879,7 @@ fn simplification_reveals_constants_that_mba_hides() {
 
 #[test]
 fn queries_answer_from_the_fact_cache() {
+    capibara_testdata::require!();
     let scratch = Scratch::new("query-cache");
     let cache = scratch.0.join("cache");
     let pack = starter_pack();
@@ -983,6 +1001,7 @@ fn find_files(directory: &std::path::Path, extension: &str) -> Vec<PathBuf> {
 
 #[test]
 fn queries_report_errors_and_answer_yes_or_no() {
+    capibara_testdata::require!();
     let file = corpus("features-pe-i386.exe");
     let output = capibara(&[
         "query",
@@ -1034,6 +1053,7 @@ fn queries_report_errors_and_answer_yes_or_no() {
 
 #[test]
 fn explanations_are_the_same_from_the_cache_and_in_json() {
+    capibara_testdata::require!();
     let scratch = Scratch::new("explain-cache");
     let cache = scratch.0.join("cache");
     let pack = starter_pack();
@@ -1084,6 +1104,7 @@ fn explanations_are_the_same_from_the_cache_and_in_json() {
 #[cfg(feature = "mcp")]
 #[test]
 fn serves_mcp_over_standard_input_and_output() {
+    capibara_testdata::require!();
     use std::io::Write;
     let root = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../testdata");
     let pack = starter_pack();

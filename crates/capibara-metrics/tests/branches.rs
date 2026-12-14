@@ -75,6 +75,7 @@ impl Loaded {
 
 #[test]
 fn abstraction_depth_follows_the_series() {
+    capibara_testdata::require!();
     let loaded = opaque();
     let _ = &loaded.image;
     let cases = [
@@ -119,6 +120,7 @@ fn abstraction_depth_follows_the_series() {
 
 #[test]
 fn proofs_measure_the_solver_work() {
+    capibara_testdata::require!();
     let loaded = opaque();
     let product = loaded.decided("depth_smt_product").proof.unwrap();
     let squares = loaded.decided("depth_smt_squares").proof.unwrap();
@@ -136,6 +138,7 @@ fn proofs_measure_the_solver_work() {
 
 #[test]
 fn bias_counts_the_inputs_on_each_side() {
+    capibara_testdata::require!();
     let loaded = opaque();
     // The branch tests one bit, so the two values are enumerated.
     let half = loaded.only("bias_half");
@@ -178,6 +181,7 @@ fn bias_counts_the_inputs_on_each_side() {
 
 #[test]
 fn metrics_repeat_exactly() {
+    capibara_testdata::require!();
     let again = loaded("opaque-elf-x86_64").metrics;
     assert_eq!(again, opaque().metrics);
 }

@@ -1,4 +1,10 @@
 /target
+
+# Test programs, which the repository doesn't contain. scripts/build-testdata.sh
+# builds testdata/bin, and tests that need it skip when it is missing.
+# testdata/local holds other files for local experiments.
+/testdata/bin/
+/testdata/local/
 /fuzz/target
 /fuzz/corpus
 /fuzz/artifacts

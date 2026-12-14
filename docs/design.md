@@ -202,7 +202,8 @@ capibara/
   schema/            fact schema, report schema, and the schemas of query
                      results and explanations
   examples/          example rule packs and scripts
-  testdata/          sources and built files of the test corpus
+  testdata/          sources of the test programs, which aren't in the
+                     repository once built
   fuzz/              fuzz targets
   scripts/           scripts to vendor sources, build the corpus, fuzz, generate
                      platform data, export Ghidra's analysis, and compare with capa
@@ -782,6 +783,7 @@ Capibara logs each stage and pass with its work count. The `--verbose` flag prin
 - Differential tests of Sleigh against `iced-x86`, which fail on any disagreement without a written explanation.
 - Fuzzing of the loader, the Sleigh bridge, and the rule parser. Every input that once failed becomes a regression test.
 - Golden report tests on a fixed corpus, to catch unintended changes in output.
+- Test programs built from Capibara's own sources, which the repository doesn't contain. Tests that need them skip when they are missing, so continuous integration runs only the tests that don't need them, and the pack tests run on fact snapshots instead.
 - Tests that run every pack's tests against the current schema.
 - A test that fails if a dependency's license isn't on the allowlist.
 
@@ -794,7 +796,7 @@ Capibara is licensed under the Apache License 2.0, the license of capa, its rule
 Capibara is evaluated against capa on three questions.
 
 1. **Capability detection on unobfuscated code.** Measure precision and recall on the capa test files, using the imported capa rules plus Capibara's own rules.
-2. **Capability detection on obfuscated code.** Build programs with known capabilities, obfuscate them at increasing strength with Tigress, Obfuscator-LLVM, and Loki, and measure how much recall each tool keeps.
+2. **Capability detection on obfuscated code.** Build programs with known capabilities, obfuscate them at increasing strength, and measure how much recall each tool keeps. The obfuscators must have licenses that allow publishing the results; M4 used Tigress on one machine and kept its outputs out of the repository.
 3. **Metric validity.** Check that each metric increases as obfuscation strength increases. Check that the metrics predict how long a symbolic execution attack takes to undo the obfuscation, following the method of Banescu, Collberg, and Pretschner.
 
 The obfuscated corpus and its ground truth are published so that others can compare their tools against it.
@@ -958,7 +960,7 @@ Exit criteria:
 ## Open questions
 
 - Should Capibara patch the vendored x86 specification for the bugs that M0 found, or only report them upstream and work around them?
-- May the obfuscated corpus, which Tigress made, be published? Tigress's license allows its use for assessment, and the evaluation plan says to publish the corpus.
+- Which obfuscators can build a corpus that may be published, as the evaluation plan says? Tigress's license differs from Capibara's, so M4's corpus isn't in the repository.
 
 ## Glossary
 

@@ -203,6 +203,7 @@ fn finds_loops_and_their_phis() {
 
 #[test]
 fn builds_valid_ssa_for_every_corpus_function() {
+    capibara_testdata::require!();
     for name in [
         "features-elf-x86_64",
         "features-elf-i386",
@@ -249,6 +250,7 @@ fn builds_valid_ssa_for_every_corpus_function() {
 
 #[test]
 fn calls_remove_the_arguments_that_prototypes_say() {
+    capibara_testdata::require!();
     let path =
         PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../testdata/bin/features-pe-i386.exe");
     let image = load(&std::fs::read(path).unwrap()).unwrap();
@@ -421,6 +423,7 @@ fn calls_change_only_slots_whose_address_escapes() {
 
 #[test]
 fn calls_to_unknown_functions_get_changes_from_the_code_around_them() {
+    capibara_testdata::require!();
     let path =
         PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../testdata/bin/dataflow-pe-i386.exe");
     let image = load(&std::fs::read(path).unwrap()).unwrap();

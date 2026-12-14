@@ -69,6 +69,7 @@ fn hashes_see_changes_to_the_code() {
 
 #[test]
 fn identifies_functions_of_a_stripped_copy() {
+    capibara_testdata::require!();
     let named = corpus("unwind-elf-x86_64");
     let named_program = recovered(&named);
     let made = make_signatures(&named, &named_program, "unwind", DEFAULT_MIN_SIZE);
@@ -110,6 +111,7 @@ fn identifies_functions_of_a_stripped_copy() {
 
 #[test]
 fn elf_symbols_of_c_library_functions_are_library_code() {
+    capibara_testdata::require!();
     // The test program defines memcpy and memset itself, as freestanding
     // programs must.
     let image = corpus("features-elf-x86_64");

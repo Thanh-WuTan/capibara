@@ -96,6 +96,7 @@ fn check_common(image: &Image) {
 
 #[test]
 fn loads_elf_x86_64() {
+    capibara_testdata::require!();
     let image = load_file("features-elf-x86_64");
     assert_eq!(image.format, Format::Elf);
     assert_eq!(image.arch, Arch::X86_64);
@@ -117,6 +118,7 @@ fn loads_elf_x86_64() {
 
 #[test]
 fn loads_elf_i386() {
+    capibara_testdata::require!();
     let image = load_file("features-elf-i386");
     assert_eq!((image.format, image.arch), (Format::Elf, Arch::X86));
     check_common(&image);
@@ -124,6 +126,7 @@ fn loads_elf_i386() {
 
 #[test]
 fn loads_elf_without_section_headers() {
+    capibara_testdata::require!();
     let stripped = load_file("features-elf-x86_64-nosections");
     let full = load_file("features-elf-x86_64");
     check_common(&stripped);
@@ -152,6 +155,7 @@ fn loads_elf_without_section_headers() {
 
 #[test]
 fn loads_position_independent_elf() {
+    capibara_testdata::require!();
     let image = load_file("hello-elf-x86_64");
     check_common(&image);
     assert_eq!(image.base, 0);
@@ -167,6 +171,7 @@ fn loads_position_independent_elf() {
 
 #[test]
 fn loads_pe_x86_64() {
+    capibara_testdata::require!();
     let image = load_file("features-pe-x86_64.exe");
     assert_eq!((image.format, image.arch), (Format::Pe, Arch::X86_64));
     check_common(&image);
@@ -184,6 +189,7 @@ fn loads_pe_x86_64() {
 
 #[test]
 fn loads_pe_i386() {
+    capibara_testdata::require!();
     let image = load_file("features-pe-i386.exe");
     assert_eq!((image.format, image.arch), (Format::Pe, Arch::X86));
     check_common(&image);
@@ -192,6 +198,7 @@ fn loads_pe_i386() {
 
 #[test]
 fn truncated_files_never_panic() {
+    capibara_testdata::require!();
     for name in CORPUS {
         let data = corpus_file(name);
         for length in (0..data.len()).step_by(7) {
@@ -206,6 +213,7 @@ fn truncated_files_never_panic() {
 
 #[test]
 fn damaged_elf_section_table_falls_back_to_segments() {
+    capibara_testdata::require!();
     let mut data = corpus_file("features-elf-x86_64");
     // Point e_shoff past the end of the file.
     data[0x28..0x30].copy_from_slice(&u64::MAX.to_le_bytes());
@@ -221,6 +229,7 @@ fn damaged_elf_section_table_falls_back_to_segments() {
 
 #[test]
 fn rejects_unsupported_machines() {
+    capibara_testdata::require!();
     let mut data = corpus_file("features-elf-x86_64");
     // e_machine = EM_AARCH64.
     data[0x12..0x14].copy_from_slice(&183u16.to_le_bytes());
@@ -249,6 +258,7 @@ fn fuzz_regressions_load_safely() {
 
 #[test]
 fn every_corpus_file_is_consistent() {
+    capibara_testdata::require!();
     for name in CORPUS {
         let image = load_file(name);
         assert_eq!(image.sha256.len(), 64, "{name}");
@@ -286,6 +296,7 @@ fn every_corpus_file_is_consistent() {
 
 #[test]
 fn reads_elf_symbols_and_unwind_data() {
+    capibara_testdata::require!();
     for name in ["features-elf-x86_64", "features-elf-x86_64-O0"] {
         let image = load_file(name);
         assert_eq!(image.os, Os::Unknown, "freestanding files name no system");
@@ -311,6 +322,7 @@ fn reads_elf_symbols_and_unwind_data() {
 
 #[test]
 fn reads_dynamic_imports_with_their_libraries() {
+    capibara_testdata::require!();
     let image = load_file("hello-elf-x86_64");
     assert_eq!(image.os, Os::Linux);
     assert_eq!(image.libraries, vec!["libc.so.6".to_string()]);
@@ -339,6 +351,7 @@ fn reads_dynamic_imports_with_their_libraries() {
 
 #[test]
 fn reads_elf_shared_libraries() {
+    capibara_testdata::require!();
     for name in [
         "library-elf-x86_64.so",
         "library-elf-i386.so",
@@ -400,6 +413,7 @@ fn reads_elf_shared_libraries() {
 
 #[test]
 fn reads_pe_imports() {
+    capibara_testdata::require!();
     for name in ["features-pe-i386.exe", "features-pe-x86_64.exe"] {
         let image = load_file(name);
         assert_eq!(image.os, Os::Windows);
@@ -434,6 +448,7 @@ fn reads_pe_imports() {
 
 #[test]
 fn reads_pe_libraries() {
+    capibara_testdata::require!();
     for name in ["library-pe-i386.dll", "library-pe-x86_64.dll"] {
         let image = load_file(name);
         assert_eq!(image.libraries, ["kernel32.dll", "user32.dll"], "{name}");
@@ -537,6 +552,7 @@ fn signs(image: &Image) -> Vec<(PackingSignKind, String)> {
 
 #[test]
 fn detects_packer_section_names_and_writable_code() {
+    capibara_testdata::require!();
     let mut data = corpus_file("features-pe-i386.exe");
     let header = pe_section_header(&data, b".text");
     data[header..header + 8].copy_from_slice(b"UPX1\0\0\0\0");
@@ -550,6 +566,7 @@ fn detects_packer_section_names_and_writable_code() {
 
 #[test]
 fn detects_high_entropy_code() {
+    capibara_testdata::require!();
     let mut data = corpus_file("features-pe-x86_64.exe");
     let header = pe_section_header(&data, b".text");
     let offset = u32::from_le_bytes(data[header + 20..header + 24].try_into().unwrap()) as usize;
@@ -566,6 +583,7 @@ fn detects_high_entropy_code() {
 
 #[test]
 fn detects_entry_points_outside_the_main_code() {
+    capibara_testdata::require!();
     let mut data = corpus_file("features-pe-x86_64.exe");
     let nt = u32::from_le_bytes(data[0x3c..0x40].try_into().unwrap()) as usize;
     let rdata = pe_section_header(&data, b".rdata");
@@ -578,6 +596,7 @@ fn detects_entry_points_outside_the_main_code() {
 
 #[test]
 fn detects_dotnet_assemblies() {
+    capibara_testdata::require!();
     let mut data = corpus_file("features-pe-x86_64.exe");
     let nt = u32::from_le_bytes(data[0x3c..0x40].try_into().unwrap()) as usize;
     // Data directory 14 of a PE32+ optional header, pointed at .rdata.
@@ -599,6 +618,7 @@ fn ordinal_imports_print_with_a_hash() {
 
 #[test]
 fn reads_landing_pads_and_cold_parts() {
+    capibara_testdata::require!();
     let image = load_file("unwind-elf-x86_64");
     for name in ["main", "_Z5parsePKc"] {
         let entry = symbol(&image, name);

@@ -104,6 +104,7 @@ fn check(name: &str) -> (usize, Vec<String>) {
 
 #[test]
 fn runs_never_contradict_the_analyses() {
+    capibara_testdata::require!();
     let directory = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../testdata/bin");
     let mut names: Vec<String> = std::fs::read_dir(directory)
         .unwrap()

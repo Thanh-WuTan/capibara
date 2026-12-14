@@ -84,7 +84,7 @@ M4 chose the third: Z3 decides branches, and CaDiCaL proves them and counts solu
 
 | Tool | License | Use |
 |---|---|---|
-| Tigress 3.3.3 | Proprietary, from the University of Arizona; free for assessment | Obfuscates the benchmark corpus in `testdata/tigress`. Capibara doesn't ship it, and `scripts/build-tigress.sh` needs a local installation. Its output is checked in; the license should be checked before the corpus is published. |
+| Tigress 3.3.3 | Proprietary, from the University of Arizona; free for assessment | M4 used it on one machine to obfuscate the programs of its evaluation. Because its license differs from Capibara's, neither the repository nor its Git history holds the obfuscated programs or the scripts and source that built and measured them. |
 
 ## Tools used by examples
 
@@ -94,6 +94,6 @@ M4 chose the third: Z3 decides branches, and CaDiCaL proves them and counts solu
 
 ## Test files
 
-- The files in `testdata/bin` are built from Capibara's own sources by `scripts/build-testdata.sh`. The Windows import libraries are generated from short lists of `kernel32.dll` and `user32.dll` function names.
+- The test programs in `testdata/bin` are built from Capibara's own sources by `scripts/build-testdata.sh`. The repository doesn't contain them, and tests that need them skip when they are missing. The Windows import libraries are generated from short lists of `kernel32.dll` and `user32.dll` function names.
 - `hello-elf-x86_64` is linked dynamically against the GNU C Library and contains its startup code. The C library's license allows linking that code into any program.
 - M0 also measured the differential tests on the Python 3.13.1 embeddable packages for Windows. Those files were used locally and aren't part of the repository.

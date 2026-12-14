@@ -2,9 +2,12 @@
 #
 # Builds the test corpus in testdata/bin from the sources in testdata/src.
 #
-# The built files are checked in, so that tests and continuous integration
-# don't need these compilers. Rebuild them only when a source changes, and
-# expect tests that depend on exact instruction counts to need updates.
+# The built files aren't in the repository. Tests assert exact addresses in
+# them, which other compiler versions change, so tests that need them skip
+# when they are missing, as in continuous integration, and keep the files
+# that the tests were written for once you have them. Rebuild them only when
+# a source changes, and expect tests that depend on exact instruction counts
+# to need updates.
 #
 # Needs gcc, g++, clang, llvm-dlltool, llvm-objcopy, python3, and rust-lld, which
 # ships with the Rust toolchain. Override the tool paths with the CC_GCC,

@@ -63,6 +63,7 @@ fn pairs(items: &[(&str, &str)]) -> BTreeSet<(String, String)> {
 
 #[test]
 fn finds_functions_that_the_program_hides() {
+    capibara_testdata::require!();
     for name in ["obfuscated-pe-x86_64.exe", "obfuscated-pe-i386.exe"] {
         let normalized = normalized(name);
         let facts = &normalized.facts;
@@ -112,6 +113,7 @@ fn finds_functions_that_the_program_hides() {
 
 #[test]
 fn calls_to_hidden_functions_have_arguments() {
+    capibara_testdata::require!();
     for name in ["obfuscated-pe-x86_64.exe", "obfuscated-pe-i386.exe"] {
         let normalized = normalized(name);
         let facts = &normalized.facts;
@@ -136,6 +138,7 @@ fn calls_to_hidden_functions_have_arguments() {
 
 #[test]
 fn finds_strings_that_the_program_hides() {
+    capibara_testdata::require!();
     for name in ["obfuscated-pe-x86_64.exe", "obfuscated-pe-i386.exe"] {
         let normalized = normalized(name);
         let facts = &normalized.facts;
@@ -189,6 +192,7 @@ fn finds_strings_that_the_program_hides() {
 
 #[test]
 fn keeps_the_facts_from_before_normalization() {
+    capibara_testdata::require!();
     let normalized = normalized("obfuscated-pe-x86_64.exe");
     let facts = &normalized.facts;
     let original = facts.from_sources(&[ORIGINAL]);
@@ -205,6 +209,7 @@ fn keeps_the_facts_from_before_normalization() {
 
 #[test]
 fn finds_functions_that_linux_programs_look_up_by_name() {
+    capibara_testdata::require!();
     let normalized = normalized("obfuscated-elf-x86_64");
     let facts = &normalized.facts;
     let image = &normalized.image;

@@ -87,6 +87,7 @@ fn decisions(loaded: &Loaded, name: &str) -> (Vec<Vec<Analysis>>, usize) {
 
 #[test]
 fn analyses_decide_the_branches_they_should() {
+    capibara_testdata::require!();
     let loaded = loaded("opaque-elf-x86_64");
     use Analysis::*;
     let cases: &[(&str, &[Analysis], usize)] = &[
@@ -131,6 +132,7 @@ fn analyses_decide_the_branches_they_should() {
 
 #[test]
 fn branches_behind_decided_branches_are_unreachable() {
+    capibara_testdata::require!();
     let loaded = loaded("opaque-elf-x86_64");
     let results = outcomes(&loaded, "depth_known_bits_dead");
     assert_eq!(results.len(), 2, "{results:?}");

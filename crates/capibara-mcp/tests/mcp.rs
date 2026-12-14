@@ -80,6 +80,7 @@ fn answer(messages: &[Value], id: u64) -> &Value {
 
 #[test]
 fn serves_modern_clients() {
+    capibara_testdata::require!();
     let pe = file("features-pe-i386.exe");
     let messages = exchange(
         &[
@@ -211,6 +212,7 @@ fn serves_modern_clients() {
 
 #[test]
 fn serves_legacy_clients() {
+    capibara_testdata::require!();
     let pe = file("features-pe-i386.exe");
     let legacy = |id: u64, method: &str, params: Value| json!({"jsonrpc": "2.0", "id": id, "method": method, "params": params});
     let messages = exchange(
@@ -292,6 +294,7 @@ fn serves_legacy_clients() {
 
 #[test]
 fn reports_errors() {
+    capibara_testdata::require!();
     let pe = file("features-pe-i386.exe");
     let mut old = request(2, "tools/list", json!({}));
     old["params"]["_meta"]["io.modelcontextprotocol/protocolVersion"] = json!("2030-01-01");
@@ -391,6 +394,7 @@ fn cancelled_requests_get_no_answer() {
 
 #[test]
 fn long_calls_report_progress() {
+    capibara_testdata::require!();
     let obfuscated = file("obfuscated-pe-x86_64.exe");
     let mut analyze = call(1, "analyze", json!({"path": obfuscated}));
     analyze["params"]["_meta"]["progressToken"] = json!("tick");

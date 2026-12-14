@@ -23,6 +23,7 @@ z3.workspace = true
 [dev-dependencies]
 capibara-interp.workspace = true
 capibara-sleigh.workspace = true
+capibara-testdata.workspace = true
 
 [lints]
 workspace = true

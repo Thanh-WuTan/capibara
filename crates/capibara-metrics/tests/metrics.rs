@@ -77,6 +77,7 @@ fn counts_decoder_disagreements() {
 
 #[test]
 fn measures_the_corpus() {
+    capibara_testdata::require!();
     for name in ["features-pe-x86_64.exe", "features-elf-i386"] {
         let path = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
             .join("../../testdata/bin")

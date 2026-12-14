@@ -92,6 +92,7 @@ impl Analyzed {
 
 #[test]
 fn results_and_constants_reach_api_arguments() {
+    capibara_testdata::require!();
     for name in ["features-pe-i386.exe", "features-pe-x86_64.exe"] {
         let analyzed = analyze(name);
         let load = analyzed.call_to("LoadLibraryA");
@@ -129,6 +130,7 @@ fn results_and_constants_reach_api_arguments() {
 
 #[test]
 fn arguments_flow_to_parameters_and_returns_to_results() {
+    capibara_testdata::require!();
     // The PE files have no symbols to find the function by.
     for name in [
         "features-elf-x86_64",
@@ -197,6 +199,7 @@ fn arguments_flow_to_parameters_and_returns_to_results() {
 
 #[test]
 fn the_graph_is_the_same_every_time() {
+    capibara_testdata::require!();
     let first = analyze("features-pe-i386.exe").flow;
     let second = analyze("features-pe-i386.exe").flow;
     assert_eq!(first, second);

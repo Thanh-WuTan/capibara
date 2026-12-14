@@ -50,7 +50,7 @@ Milestone M4 added the obfuscation metrics that rest on formal methods:
 - Proof size: the conflicts and derived clauses that CaDiCaL needs to prove a branch constant.
 - Expression simplification: mixed boolean-arithmetic expressions undone by their signatures and with e-graphs, and the ratio of their sizes before and after.
 - Two passes that use them: code behind opaque predicates becomes unreachable, and constants that encoded arithmetic computes become facts.
-- A corpus of programs that Tigress obfuscated at increasing strength.
+- An evaluation on programs that Tigress obfuscated at increasing strength.
 
 [docs/formal-metrics.md](docs/formal-metrics.md) reports what M4 built and measured.
 
@@ -82,6 +82,8 @@ cargo build --release
 The first build compiles the Sleigh library and the processor specifications, which takes about half a minute, the CaDiCaL SAT solver, and the Z3 solver, which takes about 7 minutes. The build doesn't download anything after Cargo fetches the Rust crates, one of which holds Z3's source.
 
 ## Analyzing a file
+
+The examples use the test programs in `testdata/bin`. The repository doesn't contain them; `scripts/build-testdata.sh` builds them from the sources in `testdata/src`.
 
 `capibara analyze` finds the capabilities of a file with the rules of the installed rule packs and of `--pack` directories, and measures its obfuscation:
 
@@ -242,7 +244,7 @@ Other options:
 cargo test --workspace
 ```
 
-The tests include the differential test on the test corpus and on generated instructions. To compare more code with iced-x86:
+The tests include the differential test on the test programs and on generated instructions. Tests that need the test programs in `testdata/bin` skip when they are missing, as in continuous integration, because the repository doesn't contain them; set `CAPIBARA_REQUIRE_TESTDATA=1` to make them fail instead. The tests assert exact addresses in the programs, so programs that other compiler versions build may fail them. To compare more code with iced-x86:
 
 ```sh
 cargo run --release -p capibara-difftest -- --check --random 100000 /usr/bin/ls
@@ -285,9 +287,9 @@ To compare rules that follow data flow with rules that only require calls in one
 | `data/` | Platform data files. |
 | `examples/` | Example rule packs, and a script that reads reports by their schema. |
 | `fuzz/` | Fuzz targets. |
-| `testdata/` | The sources and built files of the test corpus, the Tigress corpus, and the pack that compares data flow rules with scope rules. |
+| `testdata/` | The sources of the test programs, and the pack that compares data flow rules with scope rules. The built programs aren't in the repository. |
 | `third_party/` | Vendored `lifting-bits/sleigh`, Ghidra, and CaDiCaL sources. |
-| `scripts/` | Scripts to vendor sources, build the corpus and the Tigress corpus, evaluate the metrics, compare SMT solvers, fuzz, generate the function prototypes, export Ghidra's analysis for comparison, compare matches with capa, and compare rule pairs. |
+| `scripts/` | Scripts to vendor sources, build the test programs, compare SMT solvers, fuzz, generate the function prototypes, export Ghidra's analysis for comparison, compare matches with capa, and compare rule pairs. |
 | `docs/` | The design document and other documentation. |
 
 ## License

@@ -168,7 +168,7 @@ The report schema 0.4 adds the branch metrics, with the counts by depth and bias
 
 `testdata/src/opaque.c` is the calibration program: each of its functions has one branch that a known analysis is the first to decide, or a known share of inputs on each side. It is built without optimization, because a compiler would fold most of these branches.
 
-`scripts/build-tigress.sh` obfuscates a small benign program, `testdata/src/tigress/program.c`, with Tigress 3.3.3, and GCC 15 compiles each result at -O2. The program hashes and encodes data, connects to a host, and writes a file. The recipes are:
+M4 obfuscated a small benign program with Tigress 3.3.3, and GCC 15 compiled each result at -O2. Because Tigress's license differs from Capibara's, the repository no longer holds the obfuscated programs, the program's source, or the scripts that built and evaluated them; this report keeps the results as M4 measured them. The program hashes and encodes data, connects to a host, and writes a file. The recipes are:
 
 | Recipe | Transforms |
 |---|---|
@@ -203,7 +203,7 @@ The biases are exact where they can be: `x & 1` takes 1/2 of its inputs, `(x & 0
 
 ### Tigress corpus
 
-`scripts/evaluate-metrics.py` analyzes every file with capa's 957 translated rules and the default profile, and prints the mean of each recipe's files. Extreme bias counts undecided branches whose rarer side has less than 1 in 4,096 of the inputs; operations are those of mixed expressions.
+A script analyzed every file with capa's 957 translated rules and the default profile, and prints the mean of each recipe's files. Extreme bias counts undecided branches whose rarer side has less than 1 in 4,096 of the inputs; operations are those of mixed expressions.
 
 | Recipe | Files | Branches | Decided | Extreme bias | Mixed expressions | Operations before | Operations after | Ratio | Highest ratio | Flattening | Rules matched | Seconds |
 |---|---|---|---|---|---|---|---|---|---|---|---|---|
@@ -329,6 +329,6 @@ Capibara keeps Z3 for now. Bitwuzla is faster on every kind of check that Capiba
 - Decide branches that rest on global state with an analysis of the whole program, such as the invariants of the opaque data structures that main builds.
 - Simplify nonlinear MBA expressions, such as GAMBA does, and synthesize expressions that rewriting can't simplify.
 - Calibrate the summary levels of none, low, medium, and high for each group of metrics, which the design asks for, on a larger corpus.
-- Build the corpus with Tigress 4.1, and with Obfuscator-LLVM and Loki, as the evaluation plan says.
+- Build a corpus with obfuscators whose licenses allow publishing the corpus and keeping it in the repository.
 - Use the abstract interpreter for jump tables and for the stack pointer, as the design planned.
 - Bring python3's default analysis back under 60 seconds, for example by giving library functions smaller budgets.
