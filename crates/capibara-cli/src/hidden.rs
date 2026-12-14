@@ -47,8 +47,8 @@ fn match_set(compiled: &Compiled, result: &Run) -> BTreeSet<(usize, u64)> {
 }
 
 /// Returns the functions that facts from normalization concern: those
-/// that hold an instruction that such a fact names, and those that such a
-/// fact names.
+/// that hold an instruction that such a fact names, those that such a
+/// fact names, and those of the data flow values that such a fact names.
 fn touched_functions(facts: &Facts) -> BTreeSet<u64> {
     let mut numbers: BTreeSet<u64> = BTreeSet::new();
     for predicate in facts.predicates() {
@@ -66,6 +66,16 @@ fn touched_functions(facts: &Facts) -> BTreeSet<u64> {
     for terms in facts.relation("in_function") {
         if let (Some(site), Some(function)) = (terms[0].as_int(), terms[1].as_int())
             && numbers.contains(&site)
+        {
+            touched.insert(function);
+        }
+    }
+    // A fact about a data flow value, such as a constant that
+    // simplification found, concerns the value's function.
+    for terms in facts.relation("value") {
+        if let (Some(value), Some(function)) = (terms[0].as_int(), terms[1].as_int())
+            && function != 0
+            && numbers.contains(&value)
         {
             touched.insert(function);
         }
@@ -94,6 +104,13 @@ pub(crate) fn hidden_features(
         (
             (terms[0].as_int(), terms[1].as_str().map(str::to_string)),
             facts.source_of("string", terms).unwrap_or(ORIGINAL),
+        )
+    }));
+
+    let constants = count(facts.relation("const").map(|terms| {
+        (
+            (terms[0].as_int(), terms[1].as_int()),
+            facts.source_of("const", terms).unwrap_or(ORIGINAL),
         )
     }));
 
@@ -202,6 +219,7 @@ pub(crate) fn hidden_features(
             api_references,
             strings,
             rule_matches,
+            constants,
         },
         matches,
     })

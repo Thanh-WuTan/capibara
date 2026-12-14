@@ -114,10 +114,12 @@ fn report() -> Report {
                 api_references: HiddenCount::new(4, ["api_hashing"]),
                 strings: HiddenCount::new(2, ["stack_strings"]),
                 rule_matches: HiddenCount::new(5, ["api_hashing"]),
+                constants: HiddenCount::new(3, ["expression_simplification"]),
             }),
             branches: Some(BranchSummary::new(&branches(), "CaDiCaL 3.0.1", |entry| {
                 (entry == 0x1000).then(|| "main".to_string())
             })),
+            expressions: None,
         },
         warnings: vec!["a warning".into()],
     }

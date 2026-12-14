@@ -372,3 +372,13 @@ description = "The share of the inputs of the branch condition, all equally like
 name = "proof_size"
 arguments = ["branch: int", "clauses: int", "conflicts: int"]
 description = "For a branch that the smt analysis decides, the clauses that CaDiCaL derives to prove the same fact on the bit-blasted condition, and the conflicts of its search."
+
+# Expressions that mix arithmetic and bitwise operations, as obfuscators
+# make them. Capibara simplifies the expressions of branch conditions,
+# call arguments, stored values, and returned values with e-graphs and the
+# signatures of linear MBA expressions.
+
+[[predicate]]
+name = "mixed_expression"
+arguments = ["site: int", "before: int", "after: int"]
+description = "An expression that mixes arithmetic and bitwise operations computes a value that the instruction at the site uses: a branch condition, call argument, stored value, or returned value. Before and after are its operations before and after simplification. A ratio of before to after far above 1 marks arithmetic that an obfuscator encoded."

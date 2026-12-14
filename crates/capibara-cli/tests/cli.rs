@@ -206,7 +206,7 @@ fn analyze_writes_a_json_report() {
         "{function}"
     );
     // Each function has one entry key, written as a string, in the
-    // classical metrics and in the branch metrics.
+    // classical, branch, and expression metrics.
     let text = stdout(&output);
     let listed = |key: &str| {
         report["metrics"][key]
@@ -216,7 +216,7 @@ fn analyze_writes_a_json_report() {
     };
     assert_eq!(
         text.matches("\"entry\":").count(),
-        listed("functions") + listed("branches"),
+        listed("functions") + listed("branches") + listed("expressions"),
         "{text}"
     );
     // The same input gives the same report.
@@ -788,4 +788,61 @@ fn raw_code_runs_in_the_process_of_its_system() {
     // The system applies only to raw files.
     let output = capibara(&["extract", "--os", "windows", file.to_str().unwrap()]);
     assert!(!output.status.success());
+}
+
+#[test]
+fn simplification_reveals_constants_that_mba_hides() {
+    let file = corpus("mba-pe-x86_64.exe");
+    let pack = starter_pack();
+    let analyze = |profile: &str| {
+        let output = capibara(&[
+            "analyze",
+            file.to_str().unwrap(),
+            "--no-installed",
+            "--json",
+            "--profile",
+            profile,
+            "--pack",
+            pack.to_str().unwrap(),
+        ]);
+        assert!(output.status.success(), "{output:?}");
+        serde_json::from_str::<serde_json::Value>(&stdout(&output)).unwrap()
+    };
+    let report = analyze("default");
+    // (x ^ 0x40) + 2 * (x & 0x40) - x is 0x40, so the call allocates
+    // memory that can be written and executed.
+    let allocate = report["capabilities"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|capability| capability["rule"] == "starter.host.memory.allocate_rwx")
+        .expect("the rule matches after simplification");
+    let location = &allocate["locations"][0];
+    assert_eq!(location["hidden_by"], "expression_simplification");
+    assert_eq!(location["verdict"], "confirmed");
+    let hidden = &report["metrics"]["hidden_features"];
+    assert_eq!(hidden["constants"]["hidden"], 1);
+    assert_eq!(hidden["rule_matches"]["hidden"], 1);
+    let expressions = &report["metrics"]["expressions"];
+    assert_eq!(expressions["constants"], 1);
+    let argument = expressions["listed"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|expression| expression["sink"] == "argument 3")
+        .unwrap();
+    assert_eq!(argument["constant"], "0x40");
+    // mix computes x + 2y in an encoded form.
+    assert!(
+        expressions["max_ratio"].as_f64().unwrap() >= 2.0,
+        "{expressions}"
+    );
+    // The fast profile doesn't simplify, so the rule doesn't match.
+    let report = analyze("fast");
+    assert!(
+        report["capabilities"].as_array().unwrap().is_empty(),
+        "{}",
+        report["capabilities"]
+    );
+    assert!(report["metrics"]["expressions"].is_null());
 }
