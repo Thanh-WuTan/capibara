@@ -44,6 +44,8 @@ use capibara_interp::{
 use capibara_ir::{LanguageInfo, Ssa};
 use capibara_loader::Image;
 use capibara_sat::{Answer, Solver};
+
+use crate::expressions::{ExpressionMetrics, SimplifyLimits, function_expressions};
 use serde::{Deserialize, Serialize};
 use z3::ast::BV;
 use z3::{Params, SatResult};
@@ -114,8 +116,9 @@ pub enum BiasMethod {
     Counted,
     /// By counting the solutions of the rare side with hashing.
     Estimated,
-    /// The rare side is possible, but too rare to count within the budget;
-    /// the bias is an upper bound for it.
+    /// The rare side is possible, but too rare to count within the budget,
+    /// and no sample took it: the share is an upper bound, below which the
+    /// true share is with 95 percent confidence.
     Bounded,
 }
 
@@ -219,6 +222,9 @@ pub struct BranchLimits {
     pub branches_per_function: usize,
     /// Uniform samples for the bias.
     pub samples: u32,
+    /// More samples for a rare side that the solver can't count, to bound
+    /// its share.
+    pub more_samples: u32,
     /// Slices with at most this many input bits are enumerated exactly.
     pub exact_bits: u64,
     /// The resource limit of each Z3 check, in Z3's deterministic units.
@@ -257,6 +263,7 @@ impl Default for BranchLimits {
             slice: SliceLimits::default(),
             branches_per_function: 256,
             samples: 1024,
+            more_samples: 65_536,
             exact_bits: 16,
             solver_resources: 100_000,
             conflicts: 20_000,
@@ -276,13 +283,54 @@ pub fn branch_metrics(
     language: &LanguageInfo,
     limits: &BranchLimits,
 ) -> Vec<BranchMetrics> {
+    formal_metrics(
+        image,
+        program,
+        language,
+        &FormalLimits {
+            branches: *limits,
+            expressions: None,
+        },
+    )
+    .branches
+}
+
+/// Limits of the metrics that model analyses.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct FormalLimits {
+    /// Limits of the branch metrics.
+    pub branches: BranchLimits,
+    /// Limits of expression simplification, or `None` to skip it.
+    pub expressions: Option<SimplifyLimits>,
+}
+
+/// The branch and expression metrics of a program.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Formal {
+    /// The metrics of each conditional branch, in the order of functions
+    /// and branches.
+    pub branches: Vec<BranchMetrics>,
+    /// The simplified expressions, in the order of functions.
+    pub expressions: Vec<ExpressionMetrics>,
+}
+
+/// Computes the branch metrics and simplifies expressions, building each
+/// function's SSA form once. Functions are analyzed in parallel, and the
+/// result doesn't depend on the number of threads.
+pub fn formal_metrics(
+    image: &Image,
+    program: &Program,
+    language: &LanguageInfo,
+    limits: &FormalLimits,
+) -> Formal {
     let functions: Vec<&Function> = program.functions.values().collect();
     let model = program.call_model(image, language);
     let threads = std::thread::available_parallelism()
         .map_or(1, |count| count.get())
         .min(functions.len().max(1));
     let next = AtomicUsize::new(0);
-    let results: Mutex<Vec<(usize, Vec<BranchMetrics>)>> = Mutex::new(Vec::new());
+    type Results = Vec<(usize, Vec<BranchMetrics>, Vec<ExpressionMetrics>)>;
+    let results: Mutex<Results> = Mutex::new(Vec::new());
     std::thread::scope(|scope| {
         for _ in 0..threads {
             scope.spawn(|| {
@@ -293,18 +341,27 @@ pub fn branch_metrics(
                         break;
                     };
                     let ssa = program.ssa(function, language, &model);
-                    local.push((index, function_branches(image, function, &ssa, limits)));
+                    let branches = function_branches(image, function, &ssa, &limits.branches);
+                    let expressions = match &limits.expressions {
+                        Some(simplify) => {
+                            function_expressions(image, language, function.entry, &ssa, simplify)
+                        }
+                        None => Vec::new(),
+                    };
+                    local.push((index, branches, expressions));
                 }
                 results.lock().expect("no thread panicked").extend(local);
             });
         }
     });
     let mut results = results.into_inner().expect("no thread panicked");
-    results.sort_by_key(|(index, _)| *index);
-    results
-        .into_iter()
-        .flat_map(|(_, metrics)| metrics)
-        .collect()
+    results.sort_by_key(|(index, _, _)| *index);
+    let mut formal = Formal::default();
+    for (_, branches, expressions) in results {
+        formal.branches.extend(branches);
+        formal.expressions.extend(expressions);
+    }
+    formal
 }
 
 /// Computes the metrics of the branches of one function.
@@ -479,10 +536,24 @@ fn slice_metrics(
         Some(Count::Estimated(log2)) => Some(((log2 - bits as f64).exp2(), BiasMethod::Estimated)),
         None => None,
     };
-    let (share, method) =
-        share.unwrap_or((1.0 / f64::from(limits.samples.max(1)), BiasMethod::Bounded));
+    let (share, method) = match share {
+        Some(found) => found,
+        None => {
+            // Too many solutions to count: sample more. With no hit in n
+            // samples, the share is below 3 / n with 95 percent confidence.
+            let more = more_samples(&slice, limits.more_samples, branch.address);
+            match more {
+                Some((hits, total)) if hits > 0 => {
+                    (hits as f64 / total as f64, BiasMethod::Sampled)
+                }
+                Some((_, total)) => (3.0 / total as f64, BiasMethod::Bounded),
+                None => (3.0 / f64::from(limits.samples.max(1)), BiasMethod::Bounded),
+            }
+        }
+    };
+    let rare_hits = |taken: f64| if rare { taken } else { 1.0 - taken };
     metrics.bias = Some(Bias {
-        taken: if rare { share } else { 1.0 - share },
+        taken: rare_hits(share),
         method,
     });
 }
@@ -568,6 +639,27 @@ fn sample(slice: &Slice, demanded: &[u128], limits: &BranchLimits, seed: u64) ->
         total: u64::from(limits.samples),
         exact: false,
     })
+}
+
+/// Samples a small slice `count` times and returns how many samples took
+/// the side that fewer samples take, and the number of samples.
+fn more_samples(slice: &Slice, count: u32, seed: u64) -> Option<(u64, u64)> {
+    if !slice.is_small() || count == 0 {
+        return None;
+    }
+    let inputs = slice.inputs().len();
+    let mut scratch = Vec::with_capacity(slice.nodes.len());
+    let mut values = vec![0u64; inputs];
+    let mut random = Random::new(seed ^ 0x5eed);
+    let mut taken = 0u64;
+    for _ in 0..count {
+        for value in values.iter_mut() {
+            *value = random.next();
+        }
+        taken += slice.sample(&values, &mut scratch)? & 1;
+    }
+    let total = u64::from(count);
+    Some((taken.min(total - taken), total))
 }
 
 /// Samples of slices with wide values, which the concrete domain
