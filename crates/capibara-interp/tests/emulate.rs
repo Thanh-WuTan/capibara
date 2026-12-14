@@ -65,6 +65,7 @@ fn calls(emulation: &Emulation) -> Vec<(String, FoundBy)> {
 
 #[test]
 fn resolves_functions_by_hashes_of_export_names() {
+    capibara_testdata::require!();
     for name in ["obfuscated-pe-x86_64.exe", "obfuscated-pe-i386.exe"] {
         let mut loaded = loaded(name);
         let emulation = emulate(&mut loaded, "allocate_executable");
@@ -85,6 +86,7 @@ fn resolves_functions_by_hashes_of_export_names() {
 
 #[test]
 fn resolves_functions_by_names_built_at_run_time() {
+    capibara_testdata::require!();
     for name in ["obfuscated-pe-x86_64.exe", "obfuscated-pe-i386.exe"] {
         let mut loaded = loaded(name);
         let emulation = emulate(&mut loaded, "find_create_mutex");
@@ -133,6 +135,7 @@ fn resolves_functions_by_names_built_at_run_time() {
 
 #[test]
 fn finds_strings_built_on_the_stack() {
+    capibara_testdata::require!();
     for name in ["obfuscated-pe-x86_64.exe", "obfuscated-pe-i386.exe"] {
         let mut loaded = loaded(name);
         let emulation = emulate(&mut loaded, "in_virtual_machine");
@@ -154,6 +157,7 @@ fn finds_strings_built_on_the_stack() {
 
 #[test]
 fn the_entry_point_runs_to_the_end() {
+    capibara_testdata::require!();
     for name in ["obfuscated-pe-x86_64.exe", "obfuscated-pe-i386.exe"] {
         let mut loaded = loaded(name);
         let emulation = emulate(&mut loaded, "start");
@@ -186,6 +190,7 @@ fn the_entry_point_runs_to_the_end() {
 
 #[test]
 fn shellcode_finds_functions_in_the_windows_model() {
+    capibara_testdata::require!();
     for (name, arch) in [
         ("shellcode-x86_64.bin", capibara_loader::Arch::X86_64),
         ("shellcode-i386.bin", capibara_loader::Arch::X86),

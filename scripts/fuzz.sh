@@ -31,9 +31,10 @@ cargo +nightly build --release --target "${host}" --bin "${target}"
 corpus="corpus/${target}"
 artifacts="artifacts/${target}"
 mkdir -p "${corpus}" "${artifacts}"
-# Seed an empty corpus with the test files. For the lift target, their
-# first bytes act as the control bytes and the rest as code.
-if [[ -z "$(ls -A "${corpus}")" ]]; then
+# Seed an empty corpus with the test programs, if they are present. For the
+# lift target, their first bytes act as the control bytes and the rest as
+# code. Without them, libFuzzer starts from an empty input.
+if [[ -z "$(ls -A "${corpus}")" && -d "${root}/testdata/bin" ]]; then
   cp "${root}"/testdata/bin/* "${corpus}/"
 fi
 

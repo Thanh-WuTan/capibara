@@ -26,6 +26,7 @@ capibara-report = { path = "crates/capibara-report" }
 capibara-rules = { path = "crates/capibara-rules" }
 capibara-sat = { path = "crates/capibara-sat" }
 capibara-sleigh = { path = "crates/capibara-sleigh" }
+capibara-testdata = { path = "crates/capibara-testdata" }
 
 anyhow = "1.0.100"
 clap = { version = "4.6", features = ["derive"] }

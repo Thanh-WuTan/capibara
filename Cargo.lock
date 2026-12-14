@@ -139,6 +139,7 @@ dependencies = [
  "capibara-mcp",
  "capibara-rules",
  "capibara-sleigh",
+ "capibara-testdata",
  "clap",
  "regex",
  "serde",
@@ -153,6 +154,7 @@ dependencies = [
  "capibara-ir",
  "capibara-loader",
  "capibara-sleigh",
+ "capibara-testdata",
  "clap",
  "iced-x86",
  "serde",
@@ -168,6 +170,7 @@ dependencies = [
  "capibara-loader",
  "capibara-platform",
  "capibara-sleigh",
+ "capibara-testdata",
  "roxmltree",
  "serde",
 ]
@@ -189,6 +192,7 @@ dependencies = [
  "capibara-loader",
  "capibara-platform",
  "capibara-sleigh",
+ "capibara-testdata",
  "iced-x86",
  "serde",
  "thiserror 2.0.21",
@@ -205,6 +209,7 @@ dependencies = [
  "capibara-platform",
  "capibara-sat",
  "capibara-sleigh",
+ "capibara-testdata",
  "serde",
  "z3",
 ]
@@ -222,6 +227,7 @@ dependencies = [
 name = "capibara-loader"
 version = "0.1.0"
 dependencies = [
+ "capibara-testdata",
  "gimli",
  "object",
  "serde",
@@ -238,6 +244,7 @@ dependencies = [
  "capibara-facts",
  "capibara-loader",
  "capibara-rules",
+ "capibara-testdata",
  "serde_json",
 ]
 
@@ -252,6 +259,7 @@ dependencies = [
  "capibara-platform",
  "capibara-sat",
  "capibara-sleigh",
+ "capibara-testdata",
  "egg",
  "iced-x86",
  "serde",
@@ -270,6 +278,7 @@ dependencies = [
  "capibara-metrics",
  "capibara-platform",
  "capibara-sleigh",
+ "capibara-testdata",
 ]
 
 [[package]]
@@ -327,6 +336,10 @@ dependencies = [
  "roxmltree",
  "thiserror 2.0.21",
 ]
+
+[[package]]
+name = "capibara-testdata"
+version = "0.1.0"
 
 [[package]]
 name = "cc"

@@ -19,6 +19,7 @@ capibara-platform.workspace = true
 
 [dev-dependencies]
 capibara-sleigh.workspace = true
+capibara-testdata.workspace = true
 
 [lints]
 workspace = true

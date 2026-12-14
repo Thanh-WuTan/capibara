@@ -61,6 +61,7 @@ fn call_to(loaded: &Loaded, name: &str) -> Target {
 
 #[test]
 fn confirms_calls_that_the_entry_point_reaches() {
+    capibara_testdata::require!();
     for name in ["features-pe-i386.exe", "features-pe-x86_64.exe"] {
         let loaded = loaded(name);
         let context = Context::new(
@@ -117,6 +118,7 @@ fn function_named(loaded: &Loaded, name: &str) -> Target {
 
 #[test]
 fn verdicts_follow_the_conditions_on_the_code() {
+    capibara_testdata::require!();
     for name in [
         "verdicts-elf-x86_64",
         "verdicts-elf-i386",
@@ -219,6 +221,7 @@ impl capibara_interp::Driver<capibara_interp::Numbers> for Recording {
 
 #[test]
 fn skipped_calls_free_writable_data() {
+    capibara_testdata::require!();
     use capibara_interp::{Domain, Machine, Numbers};
     let loaded = loaded("verdicts-elf-x86_64");
     let data = loaded

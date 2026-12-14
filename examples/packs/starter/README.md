@@ -11,7 +11,7 @@ capibara pack lint examples/packs/starter
 capibara pack test examples/packs/starter
 ```
 
-Analyze a file with the pack:
+Analyze a file with the pack. The test programs in `testdata/bin` aren't in the repository; `scripts/build-testdata.sh` builds them. The pack's tests need only the snapshots, which are.
 
 ```sh
 capibara analyze --pack examples/packs/starter testdata/bin/features-pe-x86_64.exe

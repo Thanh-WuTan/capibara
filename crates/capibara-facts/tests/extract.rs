@@ -49,6 +49,7 @@ fn sites_with(facts: &Facts, predicate: &str, index: usize, value: &Term) -> Vec
 
 #[test]
 fn extracts_windows_features() {
+    capibara_testdata::require!();
     for name in ["features-pe-i386.exe", "features-pe-x86_64.exe"] {
         let facts = facts_of(name);
         assert_eq!(strings(&facts, "os", 0), BTreeSet::from(["windows".into()]));
@@ -91,6 +92,7 @@ fn extracts_windows_features() {
 
 #[test]
 fn extracts_linux_system_calls() {
+    capibara_testdata::require!();
     for name in ["features-elf-x86_64", "features-elf-i386"] {
         let facts = facts_of(name);
         assert_eq!(
@@ -136,6 +138,7 @@ fn check_common(facts: &Facts, name: &str) {
 
 #[test]
 fn every_fact_fits_the_schema_and_snapshots_round_trip() {
+    capibara_testdata::require!();
     for name in [
         "hello-elf-x86_64",
         "library-pe-x86_64.dll",
@@ -166,6 +169,7 @@ fn every_fact_fits_the_schema_and_snapshots_round_trip() {
 
 #[test]
 fn extracts_exports_and_library_structure() {
+    capibara_testdata::require!();
     let facts = facts_of("library-pe-x86_64.dll");
     let exports = strings(&facts, "export", 0);
     assert!(

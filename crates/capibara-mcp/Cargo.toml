@@ -20,3 +20,4 @@ workspace = true
 
 [dev-dependencies]
 capibara-rules.workspace = true
+capibara-testdata.workspace = true

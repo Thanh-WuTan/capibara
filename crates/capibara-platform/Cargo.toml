@@ -13,8 +13,8 @@ capibara-loader.workspace = true
 roxmltree.workspace = true
 
 [dev-dependencies]
-capibara-sleigh.workspace = true
 capibara-ir.workspace = true
+capibara-sleigh.workspace = true
 
 [lints]
 workspace = true

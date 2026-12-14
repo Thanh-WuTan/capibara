@@ -240,6 +240,7 @@ fn resolves_calls_through_registers_loaded_with_constants() {
 
 #[test]
 fn stops_when_the_budget_runs_out() {
+    capibara_testdata::require!();
     let image = corpus("features-elf-x86_64");
     let options = Options {
         max_instructions: 10,
@@ -252,6 +253,7 @@ fn stops_when_the_budget_runs_out() {
 
 #[test]
 fn finds_every_function_in_the_elf_corpus() {
+    capibara_testdata::require!();
     for name in [
         "features-elf-x86_64",
         "features-elf-x86_64-O0",
@@ -293,6 +295,7 @@ fn finds_every_function_in_the_elf_corpus() {
 
 #[test]
 fn resolves_the_switch_in_every_build() {
+    capibara_testdata::require!();
     // The compilers that build the corpus turn the switch in `dispatch`
     // into a jump table, except GCC without optimization.
     for name in [
@@ -321,6 +324,7 @@ fn resolves_the_switch_in_every_build() {
 
 #[test]
 fn resolves_calls_to_windows_imports() {
+    capibara_testdata::require!();
     for name in ["features-pe-x86_64.exe", "features-pe-i386.exe"] {
         let image = corpus(name);
         let program = recover_image(&image);
@@ -356,6 +360,7 @@ fn resolves_calls_to_windows_imports() {
 
 #[test]
 fn resolves_plt_stubs_to_imports() {
+    capibara_testdata::require!();
     for (name, function) in [
         ("hello-elf-x86_64", "main"),
         ("library-elf-x86_64.so", "call_external"),
@@ -383,6 +388,7 @@ fn resolves_plt_stubs_to_imports() {
 
 #[test]
 fn library_entry_points_become_functions() {
+    capibara_testdata::require!();
     for name in ["library-pe-x86_64.dll", "library-pe-i386.dll"] {
         let image = corpus(name);
         let program = recover_image(&image);
@@ -413,6 +419,7 @@ fn library_entry_points_become_functions() {
 
 #[test]
 fn merges_cold_parts_and_follows_landing_pads() {
+    capibara_testdata::require!();
     let full = corpus("unwind-elf-x86_64");
     let stripped = corpus("unwind-elf-x86_64-stripped");
     let program = recover_image(&stripped);
@@ -448,6 +455,7 @@ fn merges_cold_parts_and_follows_landing_pads() {
 
 #[test]
 fn finds_functions_without_symbols() {
+    capibara_testdata::require!();
     // Without symbols or unwind data, functions come from calls, from jumps
     // to code that starts with endbr64, and from addresses that the code
     // passes around. Only the two unreferenced functions are missing.

@@ -40,10 +40,12 @@ jobs:
         run: cargo clippy --workspace --all-targets --locked --offline -- -D warnings
       - name: Test
         run: cargo test --workspace --locked --offline
+      # The test programs aren't in the repository, so the comparison uses a
+      # program of the runner's system.
       - name: Compare with iced-x86
         run: >
           cargo run --release --locked --offline -p capibara-difftest --
-          --check --random 100000 testdata/bin/*
+          --check --random 100000 /usr/bin/ls
 
   fuzz:
     name: Fuzz
