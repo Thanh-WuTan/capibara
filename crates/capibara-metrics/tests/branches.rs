@@ -94,6 +94,16 @@ fn abstraction_depth_follows_the_series() {
             matches!(branch.outcome, Outcome::Taken | Outcome::NotTaken),
             "{name}: {branch:#?}"
         );
+        // The bias is what the analysis proved, even where the slice,
+        // without loop invariants, takes both sides.
+        let bias = branch.bias.expect("decided branches have a bias");
+        let proved = if branch.outcome == Outcome::Taken {
+            1.0
+        } else {
+            0.0
+        };
+        assert_eq!(bias.taken, proved, "{name}: {branch:#?}");
+        assert_eq!(bias.method, BiasMethod::Exact, "{name}");
     }
     // The solver sees the arithmetic facts but not loop invariants.
     let constants = loaded.decided("depth_constants");

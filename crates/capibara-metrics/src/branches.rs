@@ -20,14 +20,15 @@
 //! branch that no analysis decides has none.
 //!
 //! The bias of a branch is the share of the slice's inputs, all equally
-//! likely, for which the condition holds. Slices with few input bits are
-//! enumerated exactly. Others are sampled with a fixed seed. When the
-//! samples never take one side, the solver checks whether that side is
-//! possible at all, and if it is, CaDiCaL counts its solutions on a
-//! bit-blasted circuit: exactly when there are few, and otherwise with the
-//! hashing method of ApproxMC, which divides the solutions into random
-//! cells with exclusive-or constraints and scales up the count of one
-//! cell.
+//! likely, for which the condition holds; a decided branch has a bias of
+//! exactly 0 or 1, and one that never runs has none. Slices with few
+//! input bits are enumerated exactly. Others are sampled with a fixed
+//! seed. When the samples never take one side, the solver checks whether
+//! that side is possible at all, and if it is, CaDiCaL counts its
+//! solutions on a bit-blasted circuit: exactly when there are few, and
+//! otherwise with the hashing method of ApproxMC, which divides the
+//! solutions into random cells with exclusive-or constraints and scales up
+//! the count of one cell.
 //!
 //! For each branch that the solver decides, CaDiCaL proves the same fact on
 //! the bit-blasted circuit, and the proof size is the number of conflicts
@@ -174,7 +175,8 @@ pub struct BranchMetrics {
     /// The total size of the slice's inputs in bits, if Capibara built
     /// the slice.
     pub input_bits: Option<u64>,
-    /// The bias, if Capibara computed it.
+    /// The bias, if Capibara computed it: exactly 0 or 1 for a decided
+    /// branch, and none for one that never runs.
     pub bias: Option<Bias>,
     /// The proof size, for branches that the SMT solver decides.
     pub proof: Option<ProofSize>,
@@ -518,7 +520,30 @@ pub fn function_branches(
             slice_metrics(image, ssa, branch, limits, result);
         }
     }
+    for branch in &mut metrics {
+        settle_bias(branch);
+    }
     metrics
+}
+
+/// Makes the bias of a decided branch what the analysis proved. The
+/// slice's inputs range over every value, even where the function bounds
+/// them, so a branch that an analysis decides from a loop bound can still
+/// take both sides on the slice. A branch that never runs takes no side.
+fn settle_bias(branch: &mut BranchMetrics) {
+    let taken = match branch.outcome {
+        Outcome::Taken => 1.0,
+        Outcome::NotTaken => 0.0,
+        Outcome::Unreachable => {
+            branch.bias = None;
+            return;
+        }
+        Outcome::Unknown => return,
+    };
+    branch.bias = Some(Bias {
+        taken,
+        method: BiasMethod::Exact,
+    });
 }
 
 /// Adds what the branch's slice shows: the SMT decision, the bias, and the
