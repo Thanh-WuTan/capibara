@@ -823,6 +823,24 @@ fn answers_queries_over_facts() {
 }
 
 #[test]
+fn queries_can_restrict_atoms_to_sources() {
+    let mut facts = sample();
+    facts
+        .insert_from(
+            "api_hashing",
+            "call_api",
+            vec![Term::Int(0x202), "kernel32.dll".into(), "WinExec".into()],
+        )
+        .unwrap();
+    let (compiled, diagnostics) = compile_query(&[], "call_api(S, _, Name) from api_hashing");
+    let Some(compiled) = compiled else {
+        panic!("{diagnostics:#?}")
+    };
+    let results = run_query(&compiled, &facts, DEFAULT_BUDGET).unwrap();
+    assert_eq!(results.rows, [vec![Term::Int(0x202), "WinExec".into()]]);
+}
+
+#[test]
 fn queries_see_helpers_that_one_pack_defines() {
     let other = "leaf(F) :- function(F).\n";
     let packs = [
