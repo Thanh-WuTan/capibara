@@ -1,9 +1,9 @@
 //! Runs compiled rules over facts.
 
 use capibara_engine::{Derivation, EvalError, Outcome, RelationId, Value, evaluate};
-use capibara_facts::{Facts, Term};
+use capibara_facts::{Facts, Term, Type};
 
-use crate::compile::Compiled;
+use crate::compile::{Compiled, CompiledQuery};
 
 /// A match of a rule.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -106,6 +106,63 @@ pub fn run_on_sources(
         }));
     }
     Ok(Run { matches, outcome })
+}
+
+/// The results of an ad hoc query.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct QueryResults {
+    /// The variables of the query, which name the columns.
+    pub columns: Vec<String>,
+    /// The type of each column: from the predicates that bind it, or from
+    /// its values, or int if neither says.
+    pub types: Vec<Type>,
+    /// The distinct rows of values of the variables, sorted. A query
+    /// without variables that holds has one empty row.
+    pub rows: Vec<Vec<Term>>,
+    /// The join steps that evaluation took.
+    pub steps: u64,
+    /// True if evaluation ran out of budget, so rows may be missing.
+    pub partial: bool,
+}
+
+/// Runs an ad hoc query over facts, within a budget of join steps.
+pub fn run_query(
+    query: &CompiledQuery,
+    facts: &Facts,
+    budget: u64,
+) -> Result<QueryResults, EvalError> {
+    let run = run(&query.compiled, facts, budget)?;
+    let database = &run.outcome.database;
+    let mut rows: Vec<Vec<Term>> = database
+        .relation(query.relation.0 as usize)
+        .rows()
+        .map(|row| {
+            row.iter()
+                .map(|value| match value {
+                    Value::Int(number) => Term::Int(*number),
+                    Value::Sym(_) => Term::str(database.text(value).unwrap_or("")),
+                })
+                .collect()
+        })
+        .collect();
+    rows.sort();
+    rows.dedup();
+    let types = query
+        .types
+        .iter()
+        .enumerate()
+        .map(|(column, kind)| {
+            kind.or_else(|| rows.first().map(|row| row[column].kind()))
+                .unwrap_or(Type::Int)
+        })
+        .collect();
+    Ok(QueryResults {
+        columns: query.columns.clone(),
+        types,
+        rows,
+        steps: run.outcome.steps,
+        partial: run.outcome.partial,
+    })
 }
 
 /// A fact in the explanation of a match.

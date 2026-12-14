@@ -8,6 +8,7 @@ use capibara_facts::{Type, schema};
 
 use crate::syntax::{
     Atom, Clause, Comparison, Literal, MetaValue, Position, RuleDef, RuleFile, Term, parse,
+    parse_query,
 };
 
 /// How serious a problem in a rule is.
@@ -148,10 +149,13 @@ impl Compiled {
     /// Returns the relations that the given rules, by index, depend on,
     /// with the rules' own relations.
     fn needed(&self, rules: &[usize]) -> HashSet<RelationId> {
-        let mut needed: HashSet<RelationId> = rules
-            .iter()
-            .map(|&index| self.rules[index].relation)
-            .collect();
+        self.needed_by(rules.iter().map(|&index| self.rules[index].relation))
+    }
+
+    /// Returns the relations that the given relations depend on, with the
+    /// relations themselves.
+    fn needed_by(&self, relations: impl IntoIterator<Item = RelationId>) -> HashSet<RelationId> {
+        let mut needed: HashSet<RelationId> = relations.into_iter().collect();
         loop {
             let before = needed.len();
             let mut dependencies = Vec::new();
@@ -230,6 +234,100 @@ impl Compiled {
     }
 }
 
+/// An ad hoc query, compiled with the rules of packs.
+#[derive(Clone, Debug)]
+pub struct CompiledQuery {
+    /// The program, which evaluates only what the query needs.
+    pub compiled: Compiled,
+    /// The variables of the query, in the order they first appear, which
+    /// name the columns of its results.
+    pub columns: Vec<String>,
+    /// The type of each column, where the predicates that bind it say.
+    pub types: Vec<Option<Type>>,
+    /// The relation that holds the results.
+    pub relation: RelationId,
+}
+
+/// The name of the query in diagnostics.
+pub const QUERY_FILE: &str = "query";
+
+/// Checks and compiles an ad hoc query: the literals of a clause body, in
+/// the rule language. The query can use the predicates of the fact schema,
+/// the derived predicates, the built-in tests, the matches of the packs'
+/// rules through `capability`, and the helper predicates of the packs that
+/// no other pack also defines. Returns the compiled query if there are no
+/// errors, and every diagnostic, those of the packs included.
+pub fn compile_query(
+    packs: &[PackSource],
+    query: &str,
+) -> (Option<CompiledQuery>, Vec<Diagnostic>) {
+    let body = match parse_query(query) {
+        Ok(body) => body,
+        Err(syntax) => {
+            return (
+                None,
+                vec![Diagnostic {
+                    severity: Severity::Error,
+                    file: QUERY_FILE.into(),
+                    position: syntax.position,
+                    message: syntax.message,
+                }],
+            );
+        }
+    };
+    let columns = query_columns(&body);
+    let clause = Clause {
+        head: Atom {
+            predicate: "query".into(),
+            terms: columns.iter().cloned().map(Term::Variable).collect(),
+            sources: Vec::new(),
+            position: body.first().map(Literal::position).unwrap_or_default(),
+        },
+        body,
+    };
+    let (compiled, diagnostics) = compile_with(packs, Some(&clause));
+    let compiled = compiled.map(|(compiled, relation)| {
+        let (relation, types) = relation.expect("a query has a relation");
+        let needed = compiled.needed_by([relation]);
+        let mut narrowed = compiled;
+        narrowed
+            .program
+            .rules
+            .retain(|rule| needed.contains(&rule.head));
+        CompiledQuery {
+            compiled: narrowed,
+            columns,
+            types,
+            relation,
+        }
+    });
+    (compiled, diagnostics)
+}
+
+/// Returns the variables of a query that bind values, in the order they
+/// first appear: those outside negations and counts.
+fn query_columns(body: &[Literal]) -> Vec<String> {
+    let mut columns: Vec<String> = Vec::new();
+    let mut add = |term: &Term| {
+        if let Term::Variable(name) = term
+            && !columns.contains(name)
+        {
+            columns.push(name.clone());
+        }
+    };
+    for literal in body {
+        match literal {
+            Literal::Positive(atom) => atom.terms.iter().for_each(&mut add),
+            Literal::Compare { left, right, .. } => {
+                add(left);
+                add(right);
+            }
+            Literal::Negative(_) | Literal::Count { .. } => {}
+        }
+    }
+    columns
+}
+
 /// The built-in string tests and their arities.
 const BUILTINS: &[(&str, usize)] = &[
     ("prefix", 2),
@@ -290,11 +388,29 @@ struct Unit<'a> {
     /// The relation that the head derives.
     head: RelationId,
     label: String,
+    /// True for the clause of an ad hoc query.
+    query: bool,
 }
+
+/// The key of the relation of an ad hoc query, which no pack can define.
+const QUERY_KEY: &str = "::query";
 
 /// Checks and compiles the rules of a set of packs. Returns the compiled
 /// rules if there are no errors, and every diagnostic.
 pub fn compile(packs: &[PackSource]) -> (Option<Compiled>, Vec<Diagnostic>) {
+    let (compiled, diagnostics) = compile_with(packs, None);
+    (compiled.map(|(compiled, _)| compiled), diagnostics)
+}
+
+/// The relation of an ad hoc query and the types of its arguments.
+type QueryRelation = (RelationId, Vec<Option<Type>>);
+
+/// Checks and compiles the rules of a set of packs and, if given, the
+/// clause of an ad hoc query, whose relation it also returns.
+fn compile_with(
+    packs: &[PackSource],
+    query: Option<&Clause>,
+) -> (Option<(Compiled, Option<QueryRelation>)>, Vec<Diagnostic>) {
     let mut diagnostics = Vec::new();
     let error = |file: &str, position: Position, message: String| Diagnostic {
         severity: Severity::Error,
@@ -551,6 +667,7 @@ pub fn compile(packs: &[PackSource]) -> (Option<Compiled>, Vec<Diagnostic>) {
             rule: None,
             head,
             label: format!("{} clause {number}", clause.head.predicate),
+            query: false,
         });
     }
     for (pack, file, contents) in &parsed {
@@ -563,6 +680,7 @@ pub fn compile(packs: &[PackSource]) -> (Option<Compiled>, Vec<Diagnostic>) {
                     rule: None,
                     head: entry.relation,
                     label: format!("{pack}::{}", clause.head.predicate),
+                    query: false,
                 });
             }
         }
@@ -600,9 +718,32 @@ pub fn compile(packs: &[PackSource]) -> (Option<Compiled>, Vec<Diagnostic>) {
                 rule: Some(index),
                 head: rule.relation,
                 label: format!("{} clause {}", rule.name, position + 1),
+                query: false,
             });
         }
     }
+
+    let query_relation = query.map(|clause| {
+        let head = declare(
+            &mut relations,
+            &mut predicates,
+            QUERY_KEY.into(),
+            clause.head.terms.len(),
+            Kind::Helper,
+            vec![None; clause.head.terms.len()],
+            false,
+        );
+        units.push(Unit {
+            clause,
+            file: QUERY_FILE,
+            pack: "",
+            rule: None,
+            head,
+            label: "query".into(),
+            query: true,
+        });
+        head
+    });
 
     // Infer the argument types of derived and helper predicates from the
     // clauses that define them, until nothing changes.
@@ -693,7 +834,11 @@ pub fn compile(packs: &[PackSource]) -> (Option<Compiled>, Vec<Diagnostic>) {
     // them when no rule uses them would waste the budget and the memory.
     // The clauses are still checked above, including for cycles through
     // negation.
-    let mut needed: HashSet<RelationId> = rules.iter().map(|rule| rule.relation).collect();
+    let mut needed: HashSet<RelationId> = rules
+        .iter()
+        .map(|rule| rule.relation)
+        .chain(query_relation)
+        .collect();
     loop {
         let before = needed.len();
         let mut dependencies = Vec::new();
@@ -733,18 +878,21 @@ pub fn compile(packs: &[PackSource]) -> (Option<Compiled>, Vec<Diagnostic>) {
         return (None, diagnostics);
     }
     (
-        Some(Compiled {
-            program,
-            database,
-            rules,
-            inputs,
-            restricted_inputs,
-            derived: predicates
-                .iter()
-                .filter(|(_, entry)| entry.kind == Kind::Derived)
-                .map(|(name, _)| name.clone())
-                .collect(),
-        }),
+        Some((
+            Compiled {
+                program,
+                database,
+                rules,
+                inputs,
+                restricted_inputs,
+                derived: predicates
+                    .iter()
+                    .filter(|(_, entry)| entry.kind == Kind::Derived)
+                    .map(|(name, _)| name.clone())
+                    .collect(),
+            },
+            query_relation.map(|relation| (relation, predicates[QUERY_KEY].types.clone())),
+        )),
         diagnostics,
     )
 }
@@ -869,15 +1017,31 @@ impl Resolver<'_> {
             return Ok((Target::Builtin(builtin), 0));
         }
         let helper = format!("{}::{name}", unit.pack);
-        let entry = self
-            .predicates
-            .get(&helper)
-            .or_else(|| {
-                self.predicates
-                    .get(name)
-                    .filter(|entry| entry.kind != Kind::Helper)
-            })
-            .ok_or_else(|| format!("unknown predicate {name}"))?;
+        let entry = match self.predicates.get(&helper).or_else(|| {
+            self.predicates
+                .get(name)
+                .filter(|entry| entry.kind != Kind::Helper)
+        }) {
+            Some(entry) => entry,
+            // A query sees the helpers of every pack, when only one pack
+            // defines the name.
+            None if unit.query => {
+                let suffix = format!("::{name}");
+                let mut found = self.predicates.iter().filter(|(key, entry)| {
+                    entry.kind == Kind::Helper && key.ends_with(&suffix) && *key != QUERY_KEY
+                });
+                match (found.next(), found.next()) {
+                    (Some((_, entry)), None) => entry,
+                    (Some(_), Some(_)) => {
+                        return Err(format!(
+                            "{name} is a helper predicate of more than one pack"
+                        ));
+                    }
+                    _ => return Err(format!("unknown predicate {name}")),
+                }
+            }
+            None => return Err(format!("unknown predicate {name}")),
+        };
         if entry.types.len() != atom.terms.len() {
             return Err(format!(
                 "{name} takes {} arguments, not {}",

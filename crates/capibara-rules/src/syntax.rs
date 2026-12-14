@@ -449,6 +449,27 @@ pub fn parse(text: &str) -> Result<RuleFile, SyntaxError> {
     Ok(file)
 }
 
+/// Parses an ad hoc query: the literals of a clause body, separated by
+/// commas, with an optional period at the end.
+pub fn parse_query(text: &str) -> Result<Vec<Literal>, SyntaxError> {
+    let tokens = tokenize(text)?;
+    let mut parser = Parser { tokens, index: 0 };
+    if parser.peek() == &Token::End {
+        return parser.error("the query is empty");
+    }
+    let literals = parser.literals()?;
+    if parser.peek() == &Token::Dot {
+        parser.next();
+    }
+    if parser.peek() != &Token::End {
+        return parser.error(format!(
+            "expected , or the end of the query, found {}",
+            describe(parser.peek())
+        ));
+    }
+    Ok(literals)
+}
+
 struct Parser {
     tokens: Vec<(Token, Position)>,
     index: usize,
