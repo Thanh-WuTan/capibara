@@ -130,18 +130,29 @@ impl FactCache {
 
     /// Returns the default directory of the cache: `CAPIBARA_CACHE` if it
     /// is set, and otherwise the system's directory for caches.
+    ///
+    /// Empty variables count as unset, and so does a relative
+    /// `XDG_CACHE_HOME`, as the XDG specification says. Without a home
+    /// directory, the cache is in the system's temporary directory.
     pub fn default_root() -> PathBuf {
-        if let Some(root) = std::env::var_os("CAPIBARA_CACHE") {
-            return PathBuf::from(root);
+        let variable = |name: &str| {
+            std::env::var_os(name)
+                .filter(|value| !value.is_empty())
+                .map(PathBuf::from)
+        };
+        if let Some(root) = variable("CAPIBARA_CACHE") {
+            return root;
         }
         if cfg!(windows) {
-            if let Some(local) = std::env::var_os("LOCALAPPDATA") {
-                return PathBuf::from(local).join("capibara").join("cache");
+            if let Some(local) = variable("LOCALAPPDATA") {
+                return local.join("capibara").join("cache");
             }
-        } else if let Some(cache) = std::env::var_os("XDG_CACHE_HOME") {
-            return PathBuf::from(cache).join("capibara");
+        } else if let Some(cache) = variable("XDG_CACHE_HOME").filter(|path| path.is_absolute()) {
+            return cache.join("capibara");
         }
-        let home = std::env::var_os("HOME").map_or_else(|| PathBuf::from("."), PathBuf::from);
+        let Some(home) = variable("HOME") else {
+            return std::env::temp_dir().join("capibara-cache");
+        };
         if cfg!(target_os = "macos") {
             home.join("Library/Caches/capibara")
         } else {
@@ -198,23 +209,28 @@ impl FactCache {
         self.root.join("facts")
     }
 
-    /// Returns the file of the entry for a key.
-    fn path(&self, key: &FactKey) -> PathBuf {
+    /// Returns the file of the entry for a key, or None if the key's hash
+    /// isn't 64 hexadecimal digits, which a path must never be built from.
+    fn path(&self, key: &FactKey) -> Option<PathBuf> {
+        if !is_sha256(&key.sha256) {
+            return None;
+        }
         let mut hasher = Sha256::new();
         for (name, value) in &self.metadata(key).entries {
             hasher.update(format!("{name}: {value}\n"));
         }
         let digest = hex(&hasher.finalize());
-        let prefix = key.sha256.get(..2).unwrap_or("00");
-        self.facts_directory()
-            .join(prefix)
-            .join(format!("{}-{}.cfacts", key.sha256, &digest[..16]))
+        Some(self.facts_directory().join(&key.sha256[..2]).join(format!(
+            "{}-{}.cfacts",
+            key.sha256,
+            &digest[..16]
+        )))
     }
 
     /// Returns the facts for a key, if the cache has them. An entry that
     /// can't be read is removed.
     pub fn load(&self, key: &FactKey) -> Option<Facts> {
-        let path = self.path(key);
+        let path = self.path(key)?;
         let file = fs::File::open(&path).ok()?;
         let (facts, metadata) = match read_snapshot(&mut BufReader::new(&file)) {
             Ok(read) => read,
@@ -238,7 +254,12 @@ impl FactCache {
     /// recently while the cache holds more than its limit. Returns false if
     /// the facts alone are larger than the limit, and so weren't stored.
     pub fn store(&self, key: &FactKey, facts: &Facts) -> io::Result<bool> {
-        let path = self.path(key);
+        let path = self.path(key).ok_or_else(|| {
+            io::Error::new(
+                io::ErrorKind::InvalidInput,
+                "the file's hash isn't 64 hexadecimal digits",
+            )
+        })?;
         let directory = path.parent().expect("entries are in a directory");
         fs::create_dir_all(directory)?;
         let nanos = SystemTime::now()
@@ -280,12 +301,17 @@ impl FactCache {
         };
         let prefix = format!("{}-", key.sha256);
         for entry in fs::read_dir(directory)? {
-            let path = entry?.path();
+            let entry = entry?;
+            let path = entry.path();
             let name = path
                 .file_name()
                 .and_then(|name| name.to_str())
                 .unwrap_or("");
-            if path == keep || !name.starts_with(&prefix) || !name.ends_with(".cfacts") {
+            if path == keep
+                || !name.starts_with(&prefix)
+                || !name.ends_with(".cfacts")
+                || !entry.file_type()?.is_file()
+            {
                 continue;
             }
             let Ok(metadata) = read_header(&path) else {
@@ -337,21 +363,45 @@ impl FactCache {
         Ok(())
     }
 
-    /// Returns the files in the entries' directories.
-    fn files(&self) -> io::Result<Vec<PathBuf>> {
-        let mut files = Vec::new();
-        let directories = match fs::read_dir(self.facts_directory()) {
-            Ok(directories) => directories,
-            Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(files),
+    /// Returns the directories of the entries: those in the cache's
+    /// directory whose names are two hexadecimal digits, without following
+    /// symbolic links.
+    fn directories(&self) -> io::Result<Vec<PathBuf>> {
+        let mut directories = Vec::new();
+        let listing = match fs::read_dir(self.facts_directory()) {
+            Ok(listing) => listing,
+            Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(directories),
             Err(error) => return Err(error),
         };
-        for directory in directories {
-            let directory = directory?.path();
-            if !directory.is_dir() {
-                continue;
+        for entry in listing {
+            let entry = entry?;
+            let name = entry.file_name();
+            let name = name.to_str().unwrap_or("");
+            if entry.file_type()?.is_dir()
+                && name.len() == 2
+                && name.bytes().all(|byte| byte.is_ascii_hexdigit())
+            {
+                directories.push(entry.path());
             }
-            for file in fs::read_dir(&directory)? {
-                files.push(file?.path());
+        }
+        directories.sort();
+        Ok(directories)
+    }
+
+    /// Returns the files that the cache wrote: entries and temporary files,
+    /// as regular files in the entries' directories, without following
+    /// symbolic links.
+    fn files(&self) -> io::Result<Vec<PathBuf>> {
+        let mut files = Vec::new();
+        for directory in self.directories()? {
+            for entry in fs::read_dir(&directory)? {
+                let entry = entry?;
+                let name = entry.file_name();
+                let name = name.to_str().unwrap_or("");
+                let ours = name.ends_with(".cfacts") || name.contains(".tmp-");
+                if ours && entry.file_type()?.is_file() {
+                    files.push(entry.path());
+                }
             }
         }
         files.sort();
@@ -380,16 +430,33 @@ impl FactCache {
 
     /// Removes every entry. Returns the number of entries and the bytes
     /// that they held.
+    ///
+    /// Only the files that the cache wrote go, and then the directories
+    /// that they leave empty: other files in the cache's directory stay.
     pub fn clear(&self) -> io::Result<(usize, u64)> {
         let entries = self.entries()?;
         let bytes = entries.iter().map(|entry| entry.bytes).sum();
-        match fs::remove_dir_all(self.facts_directory()) {
-            Ok(()) => {}
-            Err(error) if error.kind() == io::ErrorKind::NotFound => {}
-            Err(error) => return Err(error),
+        for path in self.files()? {
+            match fs::remove_file(&path) {
+                Ok(()) => {}
+                Err(error) if error.kind() == io::ErrorKind::NotFound => {}
+                Err(error) => return Err(error),
+            }
         }
+        for directory in self.directories()? {
+            let _ = fs::remove_dir(directory);
+        }
+        let _ = fs::remove_dir(self.facts_directory());
         Ok((entries.len(), bytes))
     }
+}
+
+/// Returns true if text is a SHA-256 hash in lowercase hexadecimal.
+fn is_sha256(text: &str) -> bool {
+    text.len() == 64
+        && text
+            .bytes()
+            .all(|byte| byte.is_ascii_digit() || (b'a'..=b'f').contains(&byte))
 }
 
 /// Reads the metadata of a snapshot without its facts.
@@ -590,7 +657,7 @@ mod tests {
         let set_used = |key: &FactKey, seconds: u64| {
             let file = fs::File::options()
                 .write(true)
-                .open(cache.path(key))
+                .open(cache.path(key).unwrap())
                 .unwrap();
             file.set_modified(SystemTime::now() - Duration::from_secs(seconds))
                 .unwrap();
@@ -606,5 +673,46 @@ mod tests {
         let tiny = FactCache::new(scratch.0.join("tiny"), "test".into(), 10);
         assert!(!tiny.store(&keys[0], &facts(50)).unwrap());
         assert!(tiny.entries().unwrap().is_empty());
+    }
+
+    #[test]
+    fn clear_removes_only_the_files_of_the_cache() {
+        let scratch = Scratch::new("clear");
+        let cache = FactCache::new(scratch.0.clone(), "test".into(), 1 << 20);
+        cache.store(&key(1, Profile::Default), &facts(2)).unwrap();
+        // Files that the cache didn't write stay, in its directory and in
+        // the directories of its entries.
+        let entry = cache.entries().unwrap()[0].path.clone();
+        let directory = entry.parent().unwrap().to_path_buf();
+        fs::write(directory.join("notes.txt"), "mine").unwrap();
+        fs::create_dir_all(scratch.0.join("facts/other")).unwrap();
+        fs::write(scratch.0.join("facts/other/data.cfacts"), "mine").unwrap();
+        #[cfg(unix)]
+        {
+            // A link to a directory outside the cache isn't followed.
+            let outside = scratch.0.join("outside");
+            fs::create_dir_all(&outside).unwrap();
+            fs::write(outside.join("kept.cfacts"), "mine").unwrap();
+            std::os::unix::fs::symlink(&outside, scratch.0.join("facts/ab")).unwrap();
+        }
+        assert_eq!(cache.clear().unwrap().0, 1);
+        assert!(!entry.exists());
+        assert!(directory.join("notes.txt").exists());
+        assert!(scratch.0.join("facts/other/data.cfacts").exists());
+        #[cfg(unix)]
+        assert!(scratch.0.join("outside/kept.cfacts").exists());
+    }
+
+    #[test]
+    fn keys_must_hold_a_hash() {
+        let scratch = Scratch::new("keys-hash");
+        let cache = FactCache::new(scratch.0.clone(), "test".into(), 1 << 20);
+        let bad = FactKey {
+            sha256: "../../escape".into(),
+            ..key(1, Profile::Default)
+        };
+        assert!(cache.store(&bad, &facts(1)).is_err());
+        assert!(cache.load(&bad).is_none());
+        assert!(!scratch.0.exists() || cache.entries().unwrap().is_empty());
     }
 }
