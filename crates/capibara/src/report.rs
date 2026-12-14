@@ -5,17 +5,19 @@ use std::collections::{BTreeMap, HashSet};
 
 use anyhow::Result;
 use capibara_facts::schema;
+use capibara_facts::{Facts, ORIGINAL, Term};
 use capibara_interp::{
     Context as SearchContext, Limits, Reachability, Target, Verdict, Witness, decide,
 };
 use capibara_loader::{Arch, EntryKind, Format};
 use capibara_metrics::sat_solver;
 use capibara_report::{
-    Analysis, BranchSummary, Capability, ChainStep, ExpressionSummary, FunctionReport, InputValue,
-    Location, Metrics, NormalizationReport, PackInfo, PackingSign, RecoveredImport,
-    RecoveredString, Report, Sample, VerdictCounts, WitnessReport, address,
+    Analysis, BranchSummary, Capability, ChainStep, EvidenceFact, ExpressionSummary, FreeValue,
+    FunctionReport, Location, MemoryValue, Metrics, NormalizationReport, PackInfo, PackingSign,
+    RecoveredImport, RecoveredString, RegisterValue, Report, Sample, VerdictCounts, WitnessReport,
+    address,
 };
-use capibara_rules::{Scope, explain, run};
+use capibara_rules::{Compiled, Match, Run, Scope, explain_tree, run};
 
 use crate::pipeline::{Analyzed, Profile};
 use crate::rules::RuleSet;
@@ -162,32 +164,48 @@ fn witness_report(witness: &Witness) -> WitnessReport {
         registers: witness
             .registers
             .iter()
-            .map(|(name, bytes)| InputValue {
-                input: name.clone(),
+            .map(|(name, bytes)| RegisterValue {
+                register: name.clone(),
                 value: hex_bytes(bytes),
             })
             .collect(),
         memory: witness
             .memory
             .iter()
-            .map(|(&(epoch, at), &byte)| InputValue {
-                input: if epoch == 0 {
-                    address(at)
-                } else {
-                    format!("{} after {epoch} skipped calls", address(at))
-                },
+            .map(|(&(epoch, at), &byte)| MemoryValue {
+                address: address(at),
+                skipped_calls: u64::from(epoch),
                 value: hex_bytes(&[byte]),
             })
             .collect(),
         free_values: witness
             .free_values
             .iter()
-            .map(|free| InputValue {
-                input: address(free.site),
+            .map(|free| FreeValue {
+                site: address(free.site),
                 value: hex_bytes(&free.bytes),
             })
             .collect(),
     }
+}
+
+/// Returns the derivation of a match as evidence.
+fn evidence(compiled: &Compiled, result: &Run, found: &Match, facts: &Facts) -> Vec<EvidenceFact> {
+    explain_tree(compiled, result, found)
+        .into_iter()
+        .map(|fact| {
+            let terms: Vec<String> = fact.terms.iter().map(Term::to_string).collect();
+            EvidenceFact {
+                depth: fact.depth,
+                fact: format!("{}({})", fact.predicate, terms.join(", ")),
+                source: facts
+                    .source_of(&fact.predicate, &fact.terms)
+                    .filter(|&source| source != ORIGINAL)
+                    .map(str::to_string),
+                clause: fact.clause,
+            }
+        })
+        .collect()
 }
 
 fn format_name(format: Format) -> &'static str {
@@ -302,7 +320,7 @@ pub fn build_report(
                 attack: rule.meta_strings("attack"),
                 mbc: rule.meta_strings("mbc"),
                 locations: Vec::new(),
-                evidence: explain(compiled, &result, found),
+                evidence: evidence(compiled, &result, found, facts),
             });
         let function = match rule.scope {
             Scope::File => None,

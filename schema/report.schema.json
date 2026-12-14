@@ -1,0 +1,1533 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Capibara report",
+  "description": "The JSON report that capibara analyze --json writes, version 1. Addresses and other large numbers are hexadecimal strings with a 0x prefix, because JSON numbers lose precision above 2^53. Every field is always present, with null for values that don't apply. The report follows semantic versioning: a later minor version may add fields, and values to lists of known values that this schema describes, so readers should ignore fields that they don't know. A major version may remove fields or change their meaning.",
+  "type": "object",
+  "properties": {
+    "schema_version": {
+      "type": "string",
+      "description": "The version of the report schema, such as 1.0.0. Readers should check that the major version is 1.",
+      "pattern": "^1\\.[0-9]+\\.[0-9]+$"
+    },
+    "tool_version": {
+      "type": "string",
+      "description": "The version of Capibara."
+    },
+    "sample": {
+      "$ref": "#/$defs/sample"
+    },
+    "analysis": {
+      "$ref": "#/$defs/analysis"
+    },
+    "capabilities": {
+      "type": "array",
+      "description": "The capabilities, by rule name.",
+      "items": {
+        "$ref": "#/$defs/capability"
+      }
+    },
+    "metrics": {
+      "$ref": "#/$defs/metrics"
+    },
+    "warnings": {
+      "type": "array",
+      "description": "Partial results, damage that the loader worked around, and other problems, in the order found.",
+      "items": {
+        "type": "string"
+      }
+    }
+  },
+  "required": [
+    "schema_version",
+    "tool_version",
+    "sample",
+    "analysis",
+    "capabilities",
+    "metrics",
+    "warnings"
+  ],
+  "$defs": {
+    "address": {
+      "type": "string",
+      "pattern": "^0x[0-9a-f]+$",
+      "description": "An address, in lowercase hexadecimal with a 0x prefix."
+    },
+    "hex": {
+      "type": "string",
+      "pattern": "^0x[0-9a-f]+$",
+      "description": "A number, in lowercase hexadecimal with a 0x prefix."
+    },
+    "pass": {
+      "type": "string",
+      "description": "A normalization pass, by the name of the source of its facts in the fact schema: runtime_imports, api_hashing, stack_strings, string_decryption, constant_branches, expression_simplification, or recovery. Later minor versions may add passes."
+    },
+    "analysis_name": {
+      "type": "string",
+      "description": "An analysis of abstraction depth, from the cheapest: constants, known_bits, intervals, congruences, or smt."
+    },
+    "verdict": {
+      "type": "string",
+      "enum": [
+        "confirmed",
+        "possible",
+        "unreachable"
+      ],
+      "description": "confirmed: a witness that Capibara replayed with concrete values reaches the location. possible: the location may run, but no witness was found within the limits. unreachable: no entry point reaches the location."
+    },
+    "packing_sign": {
+      "type": "object",
+      "description": "A sign that the file is packed.",
+      "properties": {
+        "kind": {
+          "type": "string",
+          "description": "The kind of sign: high_entropy_code, writable_code, empty_code, entry_outside_main_code, few_imports, only_loader_imports, packer_section_name, or packer_signature. Later minor versions may add kinds."
+        },
+        "detail": {
+          "type": "string",
+          "description": "The section or packer that the sign concerns, or an empty string."
+        }
+      },
+      "required": [
+        "kind",
+        "detail"
+      ]
+    },
+    "sample": {
+      "type": "object",
+      "description": "The analyzed file.",
+      "properties": {
+        "sha256": {
+          "type": "string",
+          "description": "The SHA-256 hash of the file, in lowercase hexadecimal.",
+          "pattern": "^[0-9a-f]{64}$"
+        },
+        "size": {
+          "type": "integer",
+          "minimum": 0,
+          "description": "The size of the file in bytes."
+        },
+        "format": {
+          "type": "string",
+          "description": "The file format: pe, elf, or raw. Later minor versions may add formats."
+        },
+        "arch": {
+          "type": "string",
+          "description": "The architecture: x86 or x86_64. Later minor versions may add architectures."
+        },
+        "base_address": {
+          "$ref": "#/$defs/address",
+          "description": "The address at which Capibara loaded the file, which every address in the report assumes: the preferred base of PE files, and zero for position-independent ELF files."
+        },
+        "os": {
+          "type": "string",
+          "description": "The operating system that the file targets: windows, linux, android, freebsd, hurd, or unknown. Later minor versions may add systems."
+        },
+        "packing_signs": {
+          "type": "array",
+          "description": "Signs that the file is packed. When there are any, results cover only the code visible without unpacking.",
+          "items": {
+            "$ref": "#/$defs/packing_sign"
+          }
+        },
+        "dotnet": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "For .NET assemblies, il_only or mixed_mode, and null for other files."
+        }
+      },
+      "required": [
+        "sha256",
+        "size",
+        "format",
+        "arch",
+        "base_address",
+        "os",
+        "packing_signs",
+        "dotnet"
+      ]
+    },
+    "pack": {
+      "type": "object",
+      "description": "A rule pack that the analysis used.",
+      "properties": {
+        "name": {
+          "type": "string",
+          "description": "The pack name."
+        },
+        "version": {
+          "type": "string",
+          "description": "The pack version."
+        }
+      },
+      "required": [
+        "name",
+        "version"
+      ]
+    },
+    "verdict_counts": {
+      "type": "object",
+      "description": "The number of match locations with each verdict.",
+      "properties": {
+        "confirmed": {
+          "type": "integer",
+          "minimum": 0,
+          "description": "Locations with a witness that replayed."
+        },
+        "possible": {
+          "type": "integer",
+          "minimum": 0,
+          "description": "Locations that may run."
+        },
+        "unreachable": {
+          "type": "integer",
+          "minimum": 0,
+          "description": "Locations that no entry point reaches."
+        }
+      },
+      "required": [
+        "confirmed",
+        "possible",
+        "unreachable"
+      ]
+    },
+    "recovered_import": {
+      "type": "object",
+      "description": "A function that the program finds at run time.",
+      "properties": {
+        "pass": {
+          "$ref": "#/$defs/pass",
+          "description": "The normalization pass that found it: runtime_imports, api_hashing, or recovery for a copy of an imported function's address."
+        },
+        "library": {
+          "type": "string",
+          "description": "The library, in lowercase."
+        },
+        "name": {
+          "type": "string",
+          "description": "The function."
+        },
+        "slot": {
+          "description": "The global variable that holds the function's address, if the program stores it in one.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/address"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "required": [
+        "pass",
+        "library",
+        "name",
+        "slot"
+      ]
+    },
+    "recovered_string": {
+      "type": "object",
+      "description": "A string that the program builds or decodes at run time.",
+      "properties": {
+        "pass": {
+          "$ref": "#/$defs/pass",
+          "description": "The normalization pass that found it: stack_strings or string_decryption."
+        },
+        "text": {
+          "type": "string",
+          "description": "The text."
+        },
+        "encoding": {
+          "type": "string",
+          "description": "The encoding: ascii or utf16."
+        },
+        "site": {
+          "$ref": "#/$defs/address",
+          "description": "The instruction that the string belongs to."
+        }
+      },
+      "required": [
+        "pass",
+        "text",
+        "encoding",
+        "site"
+      ]
+    },
+    "normalization": {
+      "type": "object",
+      "description": "What normalization did.",
+      "properties": {
+        "rounds": {
+          "type": "integer",
+          "minimum": 0,
+          "description": "The rounds of emulation and code recovery."
+        },
+        "functions_emulated": {
+          "type": "integer",
+          "minimum": 0,
+          "description": "The functions emulated."
+        },
+        "instructions_emulated": {
+          "type": "integer",
+          "minimum": 0,
+          "description": "The instructions emulated."
+        },
+        "partial": {
+          "type": "boolean",
+          "description": "True if normalization stopped at a limit before it was done."
+        },
+        "imports": {
+          "type": "array",
+          "description": "The functions that the program finds at run time.",
+          "items": {
+            "$ref": "#/$defs/recovered_import"
+          }
+        },
+        "strings": {
+          "type": "array",
+          "description": "The strings that the program builds or decodes at run time, at most 1,000.",
+          "items": {
+            "$ref": "#/$defs/recovered_string"
+          }
+        },
+        "strings_total": {
+          "type": "integer",
+          "minimum": 0,
+          "description": "The number of strings recovered, including any beyond the list."
+        }
+      },
+      "required": [
+        "rounds",
+        "functions_emulated",
+        "instructions_emulated",
+        "partial",
+        "imports",
+        "strings",
+        "strings_total"
+      ]
+    },
+    "analysis": {
+      "type": "object",
+      "description": "How the analysis ran.",
+      "properties": {
+        "fact_schema": {
+          "type": "string",
+          "description": "The version of the fact schema that the facts follow."
+        },
+        "functions": {
+          "type": "integer",
+          "minimum": 0,
+          "description": "The number of functions recovered."
+        },
+        "instructions": {
+          "type": "integer",
+          "minimum": 0,
+          "description": "The number of instructions in them."
+        },
+        "decoded": {
+          "type": "integer",
+          "minimum": 0,
+          "description": "The number of instructions decoded, including ones outside any function."
+        },
+        "recovery_rounds": {
+          "type": "integer",
+          "minimum": 0,
+          "description": "The rounds of code recovery."
+        },
+        "recovery_partial": {
+          "type": "boolean",
+          "description": "True if code recovery ran out of budget, so results cover only the code it found."
+        },
+        "facts": {
+          "type": "integer",
+          "minimum": 0,
+          "description": "The number of facts extracted, including those that normalization adds."
+        },
+        "packs": {
+          "type": "array",
+          "description": "The rule packs, in the order they were loaded.",
+          "items": {
+            "$ref": "#/$defs/pack"
+          }
+        },
+        "rules": {
+          "type": "integer",
+          "minimum": 0,
+          "description": "The number of rules."
+        },
+        "rule_steps": {
+          "type": "integer",
+          "minimum": 0,
+          "description": "The join steps that rule evaluation took."
+        },
+        "rule_budget": {
+          "type": "integer",
+          "minimum": 0,
+          "description": "The budget of join steps."
+        },
+        "rules_partial": {
+          "type": "boolean",
+          "description": "True if rule evaluation ran out of budget, so some rules may be missing matches."
+        },
+        "profile": {
+          "type": "string",
+          "description": "The analysis profile: fast, default, or deep."
+        },
+        "verdicts": {
+          "$ref": "#/$defs/verdict_counts"
+        },
+        "normalization": {
+          "description": "What normalization did, or null if the profile doesn't normalize.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/normalization"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "required": [
+        "fact_schema",
+        "functions",
+        "instructions",
+        "decoded",
+        "recovery_rounds",
+        "recovery_partial",
+        "facts",
+        "packs",
+        "rules",
+        "rule_steps",
+        "rule_budget",
+        "rules_partial",
+        "profile",
+        "verdicts",
+        "normalization"
+      ]
+    },
+    "chain_step": {
+      "type": "object",
+      "description": "A step of a witness's call chain.",
+      "properties": {
+        "function": {
+          "$ref": "#/$defs/address",
+          "description": "The function's entry."
+        },
+        "leaves_at": {
+          "description": "The call or jump that leaves the function for the next one, or null for the function of the match.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/address"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "required": [
+        "function",
+        "leaves_at"
+      ]
+    },
+    "register_value": {
+      "type": "object",
+      "description": "The value that a witness gives a register on entry.",
+      "properties": {
+        "register": {
+          "type": "string",
+          "description": "The register, as Sleigh names it, such as RCX."
+        },
+        "value": {
+          "$ref": "#/$defs/hex",
+          "description": "The value."
+        }
+      },
+      "required": [
+        "register",
+        "value"
+      ]
+    },
+    "memory_value": {
+      "type": "object",
+      "description": "The value that a witness gives a byte of memory.",
+      "properties": {
+        "address": {
+          "$ref": "#/$defs/address",
+          "description": "The address of the byte."
+        },
+        "skipped_calls": {
+          "type": "integer",
+          "minimum": 0,
+          "description": "The number of calls that the path skipped before it read the byte. A skipped call may have changed memory, so a byte read after one is a new input."
+        },
+        "value": {
+          "$ref": "#/$defs/hex",
+          "description": "The value."
+        }
+      },
+      "required": [
+        "address",
+        "skipped_calls",
+        "value"
+      ]
+    },
+    "free_value": {
+      "type": "object",
+      "description": "The value that a witness gives the result of a call that it doesn't follow, or of an operation without modeled semantics.",
+      "properties": {
+        "site": {
+          "$ref": "#/$defs/address",
+          "description": "The instruction that produced the value."
+        },
+        "value": {
+          "$ref": "#/$defs/hex",
+          "description": "The value."
+        }
+      },
+      "required": [
+        "site",
+        "value"
+      ]
+    },
+    "witness": {
+      "type": "object",
+      "description": "An execution witness: a chain of calls from an entry point, and the inputs that drive execution to the match. Capibara replayed it with concrete values before reporting it.",
+      "properties": {
+        "chain": {
+          "type": "array",
+          "description": "The calls from the entry point to the function of the match.",
+          "items": {
+            "$ref": "#/$defs/chain_step"
+          }
+        },
+        "stack_pointer": {
+          "$ref": "#/$defs/address",
+          "description": "The stack pointer on entry."
+        },
+        "registers": {
+          "type": "array",
+          "description": "The registers on entry that the path reads.",
+          "items": {
+            "$ref": "#/$defs/register_value"
+          }
+        },
+        "memory": {
+          "type": "array",
+          "description": "Memory that the path reads and that neither the file nor the path wrote, by byte.",
+          "items": {
+            "$ref": "#/$defs/memory_value"
+          }
+        },
+        "free_values": {
+          "type": "array",
+          "description": "Results of calls that the witness doesn't follow, and of operations without modeled semantics, in the order the path meets them.",
+          "items": {
+            "$ref": "#/$defs/free_value"
+          }
+        }
+      },
+      "required": [
+        "chain",
+        "stack_pointer",
+        "registers",
+        "memory",
+        "free_values"
+      ]
+    },
+    "location": {
+      "type": "object",
+      "description": "A place where a rule matched.",
+      "properties": {
+        "address": {
+          "$ref": "#/$defs/address",
+          "description": "The address of the function, block, or instruction, or of the file's base for file rules."
+        },
+        "function": {
+          "description": "The entry of the function that holds the location, or null for file rules.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/address"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "function_name": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "A name of that function, from a symbol, an export, or a signature."
+        },
+        "library": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "The library, when the function is library code that Capibara identified, such as zlib."
+        },
+        "verdict": {
+          "$ref": "#/$defs/verdict"
+        },
+        "reason": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Why a possible match isn't confirmed, or null."
+        },
+        "witness": {
+          "description": "For a confirmed match, the witness that reaches it, and null otherwise.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/witness"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "hidden_by": {
+          "description": "For a match that the facts from before normalization don't show, the normalization pass whose facts it needs, or several when no single pass suffices. Null for other matches.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/pass"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "required": [
+        "address",
+        "function",
+        "function_name",
+        "library",
+        "verdict",
+        "reason",
+        "witness",
+        "hidden_by"
+      ]
+    },
+    "evidence_fact": {
+      "type": "object",
+      "description": "A fact in the derivation of a match.",
+      "properties": {
+        "depth": {
+          "type": "integer",
+          "minimum": 0,
+          "description": "How deep the fact is in the derivation: 0 for the match, and two more for each level of facts that derive another."
+        },
+        "fact": {
+          "type": "string",
+          "description": "The fact, as the rule language writes it, such as call_api(0x401020, \"kernel32.dll\", \"VirtualAlloc\"). Matches of rules have the predicate rule: and the rule's full name."
+        },
+        "clause": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "The clause that derived the fact, for derived facts, and null for facts of the fact schema."
+        },
+        "source": {
+          "description": "The normalization pass that found the fact, for facts that only normalization shows, and null otherwise.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/pass"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "required": [
+        "depth",
+        "fact",
+        "clause",
+        "source"
+      ]
+    },
+    "capability": {
+      "type": "object",
+      "description": "A capability that a rule found.",
+      "properties": {
+        "rule": {
+          "type": "string",
+          "description": "The rule's full name, with the pack name."
+        },
+        "name": {
+          "type": "string",
+          "description": "What the rule detects, from its metadata."
+        },
+        "pack": {
+          "type": "string",
+          "description": "The pack."
+        },
+        "scope": {
+          "type": "string",
+          "enum": [
+            "file",
+            "function",
+            "block",
+            "instruction"
+          ],
+          "description": "The scope of the rule: what its matches are."
+        },
+        "verdict": {
+          "$ref": "#/$defs/verdict",
+          "description": "The strongest verdict of the locations: confirmed if any location is, then possible, then unreachable."
+        },
+        "attack": {
+          "type": "array",
+          "description": "MITRE ATT&CK identifiers from the rule's metadata.",
+          "items": {
+            "type": "string"
+          }
+        },
+        "mbc": {
+          "type": "array",
+          "description": "Malware Behavior Catalog identifiers from the rule's metadata.",
+          "items": {
+            "type": "string"
+          }
+        },
+        "locations": {
+          "type": "array",
+          "description": "Where the rule matched, by address.",
+          "items": {
+            "$ref": "#/$defs/location"
+          }
+        },
+        "evidence": {
+          "type": "array",
+          "description": "The derivation of the first match: the match, the clause that derived it, and the facts that matched the clause's body, each followed by its own derivation.",
+          "items": {
+            "$ref": "#/$defs/evidence_fact"
+          }
+        }
+      },
+      "required": [
+        "rule",
+        "name",
+        "pack",
+        "scope",
+        "verdict",
+        "attack",
+        "mbc",
+        "locations",
+        "evidence"
+      ]
+    },
+    "section_entropy": {
+      "type": "object",
+      "description": "The entropy of a section.",
+      "properties": {
+        "name": {
+          "type": "string",
+          "description": "The section name."
+        },
+        "entropy": {
+          "type": "number",
+          "description": "The Shannon entropy of the section's bytes in the file, in bits per byte.",
+          "minimum": 0,
+          "maximum": 8
+        },
+        "executable": {
+          "type": "boolean",
+          "description": "True if the section is executable."
+        }
+      },
+      "required": [
+        "name",
+        "entropy",
+        "executable"
+      ]
+    },
+    "file_metrics": {
+      "type": "object",
+      "description": "The classical metrics of the file, before normalization.",
+      "properties": {
+        "sections": {
+          "type": "array",
+          "description": "The entropy of each section.",
+          "items": {
+            "$ref": "#/$defs/section_entropy"
+          }
+        },
+        "functions": {
+          "type": "integer",
+          "minimum": 0,
+          "description": "The number of functions."
+        },
+        "instructions": {
+          "type": "integer",
+          "minimum": 0,
+          "description": "The number of instructions."
+        },
+        "calls": {
+          "type": "integer",
+          "minimum": 0,
+          "description": "The number of calls, direct and indirect."
+        },
+        "indirect_call_share": {
+          "type": "number",
+          "description": "The share of calls through a computed address.",
+          "minimum": 0,
+          "maximum": 1
+        },
+        "unresolved_jump_share": {
+          "type": "number",
+          "description": "The share of indirect jumps whose targets code recovery couldn't find.",
+          "minimum": 0,
+          "maximum": 1
+        },
+        "imports": {
+          "type": "integer",
+          "minimum": 0,
+          "description": "The number of imports."
+        },
+        "imports_per_kib": {
+          "type": "number",
+          "description": "Imports per KiB of code.",
+          "minimum": 0
+        },
+        "overlapping_instructions": {
+          "type": "integer",
+          "minimum": 0,
+          "description": "The number of instructions that start inside another instruction."
+        },
+        "decoder_disagreements": {
+          "type": "integer",
+          "minimum": 0,
+          "description": "The number of instructions that Sleigh decodes but iced-x86 decodes differently or not at all: encodings that compilers don't emit and that obfuscators use against disassemblers."
+        },
+        "max_cyclomatic_complexity": {
+          "type": "integer",
+          "minimum": 0,
+          "description": "The highest cyclomatic complexity of a function."
+        },
+        "max_flattening": {
+          "type": "number",
+          "description": "The highest flattening score of a function with at least eight blocks.",
+          "minimum": 0,
+          "maximum": 1
+        }
+      },
+      "required": [
+        "sections",
+        "functions",
+        "instructions",
+        "calls",
+        "indirect_call_share",
+        "unresolved_jump_share",
+        "imports",
+        "imports_per_kib",
+        "overlapping_instructions",
+        "decoder_disagreements",
+        "max_cyclomatic_complexity",
+        "max_flattening"
+      ]
+    },
+    "function_metrics": {
+      "type": "object",
+      "description": "The classical metrics of a function.",
+      "properties": {
+        "entry": {
+          "$ref": "#/$defs/address",
+          "description": "The entry address."
+        },
+        "name": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "A name, if the function has one."
+        },
+        "blocks": {
+          "type": "integer",
+          "minimum": 0,
+          "description": "The basic blocks that the entry reaches."
+        },
+        "instructions": {
+          "type": "integer",
+          "minimum": 0,
+          "description": "The instructions in the function."
+        },
+        "cyclomatic_complexity": {
+          "type": "integer",
+          "minimum": 0,
+          "description": "One more than the number of decisions."
+        },
+        "loops": {
+          "type": "integer",
+          "minimum": 0,
+          "description": "The natural loops."
+        },
+        "indirect_jumps": {
+          "type": "integer",
+          "minimum": 0,
+          "description": "The indirect jumps, resolved or not."
+        },
+        "unresolved_jumps": {
+          "type": "integer",
+          "minimum": 0,
+          "description": "The indirect jumps that code recovery couldn't resolve."
+        },
+        "indirect_calls": {
+          "type": "integer",
+          "minimum": 0,
+          "description": "The indirect calls."
+        },
+        "flattening": {
+          "type": "number",
+          "description": "The share of loop blocks that jump back to the loop header, from 0 to 1. A dispatcher loop from control-flow flattening scores close to 1.",
+          "minimum": 0,
+          "maximum": 1
+        }
+      },
+      "required": [
+        "entry",
+        "name",
+        "blocks",
+        "instructions",
+        "cyclomatic_complexity",
+        "loops",
+        "indirect_jumps",
+        "unresolved_jumps",
+        "indirect_calls",
+        "flattening"
+      ]
+    },
+    "hidden_count": {
+      "type": "object",
+      "description": "How many features of a kind there are, and how many of them only normalization shows.",
+      "properties": {
+        "total": {
+          "type": "integer",
+          "minimum": 0,
+          "description": "All features of the kind, before and after normalization."
+        },
+        "hidden": {
+          "type": "integer",
+          "minimum": 0,
+          "description": "The features that only normalization shows."
+        },
+        "ratio": {
+          "type": "number",
+          "description": "hidden divided by total, or 0 when there are none.",
+          "minimum": 0,
+          "maximum": 1
+        },
+        "by_pass": {
+          "type": "object",
+          "description": "The hidden features by the normalization pass that shows them, or several when no single pass does.",
+          "additionalProperties": {
+            "type": "integer",
+            "minimum": 0
+          }
+        }
+      },
+      "required": [
+        "total",
+        "hidden",
+        "ratio",
+        "by_pass"
+      ]
+    },
+    "hidden_features": {
+      "type": "object",
+      "description": "How much of what a pattern matcher would see only normalization shows: the hidden feature ratio.",
+      "properties": {
+        "api_references": {
+          "$ref": "#/$defs/hidden_count",
+          "description": "Calls to API functions, by site and function."
+        },
+        "strings": {
+          "$ref": "#/$defs/hidden_count",
+          "description": "Strings, by address and text."
+        },
+        "rule_matches": {
+          "$ref": "#/$defs/hidden_count",
+          "description": "Match locations of rules that reports list."
+        },
+        "constants": {
+          "$ref": "#/$defs/hidden_count",
+          "description": "Constants, by value and number."
+        }
+      },
+      "required": [
+        "api_references",
+        "strings",
+        "rule_matches",
+        "constants"
+      ]
+    },
+    "depth_counts": {
+      "type": "object",
+      "description": "Conditional branches by abstraction depth: the first analysis that decides them.",
+      "properties": {
+        "constants": {
+          "type": "integer",
+          "minimum": 0,
+          "description": "Decided first by constant propagation."
+        },
+        "known_bits": {
+          "type": "integer",
+          "minimum": 0,
+          "description": "Decided first by known bits."
+        },
+        "intervals": {
+          "type": "integer",
+          "minimum": 0,
+          "description": "Decided first by intervals."
+        },
+        "congruences": {
+          "type": "integer",
+          "minimum": 0,
+          "description": "Decided first by congruences."
+        },
+        "smt": {
+          "type": "integer",
+          "minimum": 0,
+          "description": "Decided only by the SMT solver."
+        },
+        "undecided": {
+          "type": "integer",
+          "minimum": 0,
+          "description": "Decided by no analysis within the budget."
+        }
+      },
+      "required": [
+        "constants",
+        "known_bits",
+        "intervals",
+        "congruences",
+        "smt",
+        "undecided"
+      ]
+    },
+    "bias_counts": {
+      "type": "object",
+      "description": "Undecided branches by the share of inputs on their rarer side.",
+      "properties": {
+        "balanced": {
+          "type": "integer",
+          "minimum": 0,
+          "description": "At least a quarter."
+        },
+        "skewed": {
+          "type": "integer",
+          "minimum": 0,
+          "description": "From 1 percent to a quarter."
+        },
+        "rare": {
+          "type": "integer",
+          "minimum": 0,
+          "description": "From one in 4,096 to 1 percent."
+        },
+        "extreme": {
+          "type": "integer",
+          "minimum": 0,
+          "description": "Less than one in 4,096."
+        },
+        "unknown": {
+          "type": "integer",
+          "minimum": 0,
+          "description": "Without a computed bias."
+        }
+      },
+      "required": [
+        "balanced",
+        "skewed",
+        "rare",
+        "extreme",
+        "unknown"
+      ]
+    },
+    "proof_counts": {
+      "type": "object",
+      "description": "The proofs of the branches that the SMT solver decides, as the SAT solver produced them.",
+      "properties": {
+        "proofs": {
+          "type": "integer",
+          "minimum": 0,
+          "description": "The proofs that finished."
+        },
+        "incomplete": {
+          "type": "integer",
+          "minimum": 0,
+          "description": "The proofs that reached the conflict limit."
+        },
+        "conflicts": {
+          "type": "integer",
+          "minimum": 0,
+          "description": "The conflicts of all proofs."
+        },
+        "clauses": {
+          "type": "integer",
+          "minimum": 0,
+          "description": "The clauses that all proofs derive."
+        },
+        "largest": {
+          "type": "integer",
+          "minimum": 0,
+          "description": "The clauses of the largest proof."
+        }
+      },
+      "required": [
+        "proofs",
+        "incomplete",
+        "conflicts",
+        "clauses",
+        "largest"
+      ]
+    },
+    "function_branches": {
+      "type": "object",
+      "description": "The branch metrics of a function.",
+      "properties": {
+        "entry": {
+          "$ref": "#/$defs/address",
+          "description": "The entry address."
+        },
+        "name": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "A name, if the function has one."
+        },
+        "branches": {
+          "type": "integer",
+          "minimum": 0,
+          "description": "The conditional branches."
+        },
+        "decided": {
+          "type": "integer",
+          "minimum": 0,
+          "description": "The branches that some analysis decides."
+        },
+        "deepest": {
+          "description": "The deepest abstraction depth of its branches, or null if no analysis decides any.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/analysis_name"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "extreme": {
+          "type": "integer",
+          "minimum": 0,
+          "description": "The undecided branches with extreme bias."
+        },
+        "proof_clauses": {
+          "type": "integer",
+          "minimum": 0,
+          "description": "The clauses of the proofs of its branches."
+        }
+      },
+      "required": [
+        "entry",
+        "name",
+        "branches",
+        "decided",
+        "deepest",
+        "extreme",
+        "proof_clauses"
+      ]
+    },
+    "proof_size": {
+      "type": "object",
+      "description": "How much work the SAT solver needed to prove that a branch always goes the same way.",
+      "properties": {
+        "conflicts": {
+          "type": "integer",
+          "minimum": 0,
+          "description": "The conflicts of the search."
+        },
+        "clauses": {
+          "type": "integer",
+          "minimum": 0,
+          "description": "The clauses that the proof derives."
+        },
+        "literals": {
+          "type": "integer",
+          "minimum": 0,
+          "description": "The literals in those clauses."
+        },
+        "variables": {
+          "type": "integer",
+          "minimum": 0,
+          "description": "The variables of the bit-blasted formula."
+        },
+        "formula_clauses": {
+          "type": "integer",
+          "minimum": 0,
+          "description": "The clauses of the bit-blasted formula."
+        },
+        "complete": {
+          "type": "boolean",
+          "description": "False if the solver stopped at its conflict limit, so that the counts are lower bounds."
+        }
+      },
+      "required": [
+        "conflicts",
+        "clauses",
+        "literals",
+        "variables",
+        "formula_clauses",
+        "complete"
+      ]
+    },
+    "branch": {
+      "type": "object",
+      "description": "The metrics of one conditional branch.",
+      "properties": {
+        "address": {
+          "$ref": "#/$defs/address",
+          "description": "The address of the conditional jump."
+        },
+        "function": {
+          "$ref": "#/$defs/address",
+          "description": "The function that contains it."
+        },
+        "decided_by": {
+          "type": "array",
+          "description": "The analyses that decide it, cheapest first.",
+          "items": {
+            "$ref": "#/$defs/analysis_name"
+          }
+        },
+        "outcome": {
+          "type": "string",
+          "description": "What the first deciding analysis proves: taken, not_taken, or unreachable, or unknown when no analysis decides the branch."
+        },
+        "input_bits": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "minimum": 0,
+          "description": "The input bits of its condition that can change the outcome, if known."
+        },
+        "bias": {
+          "type": [
+            "number",
+            "null"
+          ],
+          "minimum": 0,
+          "maximum": 1,
+          "description": "The share of inputs that take the branch, all inputs equally likely. A decided branch has 0 or 1, and one that never runs has null."
+        },
+        "bias_method": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "How the bias was computed: exact, sampled, counted, estimated, or bounded, which gives an upper bound on the rarer side with 95 percent confidence."
+        },
+        "proof": {
+          "description": "The size of the SAT solver's proof, for branches that the SMT solver decides.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/proof_size"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "required": [
+        "address",
+        "function",
+        "decided_by",
+        "outcome",
+        "input_bits",
+        "bias",
+        "bias_method",
+        "proof"
+      ]
+    },
+    "branch_summary": {
+      "type": "object",
+      "description": "The metrics of the conditional branches: abstraction depth, branch bias, and proof size.",
+      "properties": {
+        "branches": {
+          "type": "integer",
+          "minimum": 0,
+          "description": "The conditional branches."
+        },
+        "depth": {
+          "$ref": "#/$defs/depth_counts"
+        },
+        "bias": {
+          "$ref": "#/$defs/bias_counts"
+        },
+        "proofs": {
+          "$ref": "#/$defs/proof_counts"
+        },
+        "sat_solver": {
+          "type": "string",
+          "description": "The SAT solver whose proofs the proof sizes count, with its version, such as CaDiCaL 3.0.1."
+        },
+        "functions": {
+          "type": "array",
+          "description": "The functions with the most decided branches, then the most extremely biased ones, at most ten.",
+          "items": {
+            "$ref": "#/$defs/function_branches"
+          }
+        },
+        "listed": {
+          "type": "array",
+          "description": "The branches that some analysis decides and the extremely biased ones, in address order, at most 1,000.",
+          "items": {
+            "$ref": "#/$defs/branch"
+          }
+        },
+        "listed_total": {
+          "type": "integer",
+          "minimum": 0,
+          "description": "The number of such branches, listed or not."
+        }
+      },
+      "required": [
+        "branches",
+        "depth",
+        "bias",
+        "proofs",
+        "sat_solver",
+        "functions",
+        "listed",
+        "listed_total"
+      ]
+    },
+    "function_expressions": {
+      "type": "object",
+      "description": "The simplification of the expressions of a function.",
+      "properties": {
+        "entry": {
+          "$ref": "#/$defs/address",
+          "description": "The entry address."
+        },
+        "name": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "A name, if the function has one."
+        },
+        "expressions": {
+          "type": "integer",
+          "minimum": 0,
+          "description": "The mixed expressions simplified."
+        },
+        "max_ratio": {
+          "type": "number",
+          "description": "The highest ratio.",
+          "minimum": 0
+        }
+      },
+      "required": [
+        "entry",
+        "name",
+        "expressions",
+        "max_ratio"
+      ]
+    },
+    "expression": {
+      "type": "object",
+      "description": "One simplified expression.",
+      "properties": {
+        "site": {
+          "$ref": "#/$defs/address",
+          "description": "The instruction that uses the value."
+        },
+        "function": {
+          "$ref": "#/$defs/address",
+          "description": "The function."
+        },
+        "sink": {
+          "type": "string",
+          "description": "What the value is: condition, argument N for the argument with index N, store, or return.",
+          "pattern": "^(condition|argument [0-9]+|store|return)$"
+        },
+        "before": {
+          "type": "integer",
+          "minimum": 0,
+          "description": "The operations before simplification."
+        },
+        "after": {
+          "type": "integer",
+          "minimum": 0,
+          "description": "The operations after."
+        },
+        "ratio": {
+          "type": "number",
+          "description": "The ratio of operations before to after, counting one more on each side.",
+          "minimum": 0
+        },
+        "constant": {
+          "description": "The constant that the expression always equals, if it does.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/hex"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "simplified": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "The simplified expression, in prefix notation, if it is smaller."
+        }
+      },
+      "required": [
+        "site",
+        "function",
+        "sink",
+        "before",
+        "after",
+        "ratio",
+        "constant",
+        "simplified"
+      ]
+    },
+    "expression_summary": {
+      "type": "object",
+      "description": "How much simplification shrinks the expressions that mix arithmetic and bitwise operations: the expression simplification ratio.",
+      "properties": {
+        "expressions": {
+          "type": "integer",
+          "minimum": 0,
+          "description": "The mixed expressions simplified."
+        },
+        "operations_before": {
+          "type": "integer",
+          "minimum": 0,
+          "description": "Their operations before simplification."
+        },
+        "operations_after": {
+          "type": "integer",
+          "minimum": 0,
+          "description": "Their operations after simplification."
+        },
+        "ratio": {
+          "type": "number",
+          "description": "The ratio of the totals, counting one more on each side.",
+          "minimum": 0
+        },
+        "max_ratio": {
+          "type": "number",
+          "description": "The highest ratio of one expression.",
+          "minimum": 0
+        },
+        "at_least_two": {
+          "type": "integer",
+          "minimum": 0,
+          "description": "The expressions with a ratio of at least 2."
+        },
+        "constants": {
+          "type": "integer",
+          "minimum": 0,
+          "description": "The call arguments that simplify to constants."
+        },
+        "functions": {
+          "type": "array",
+          "description": "The functions with the highest ratios, at most ten.",
+          "items": {
+            "$ref": "#/$defs/function_expressions"
+          }
+        },
+        "listed": {
+          "type": "array",
+          "description": "The expressions with a ratio of at least 1.5, highest first, at most 200.",
+          "items": {
+            "$ref": "#/$defs/expression"
+          }
+        }
+      },
+      "required": [
+        "expressions",
+        "operations_before",
+        "operations_after",
+        "ratio",
+        "max_ratio",
+        "at_least_two",
+        "constants",
+        "functions",
+        "listed"
+      ]
+    },
+    "metrics": {
+      "type": "object",
+      "description": "The obfuscation metrics.",
+      "properties": {
+        "file": {
+          "$ref": "#/$defs/file_metrics"
+        },
+        "functions": {
+          "type": "array",
+          "description": "The functions with the highest flattening scores, then the highest cyclomatic complexity, at most ten.",
+          "items": {
+            "$ref": "#/$defs/function_metrics"
+          }
+        },
+        "hidden_features": {
+          "description": "The hidden feature ratio, or null if the profile doesn't normalize.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/hidden_features"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "branches": {
+          "description": "The metrics of conditional branches, or null if the profile doesn't compute them.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/branch_summary"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "expressions": {
+          "description": "The expression simplification ratio, or null if the profile doesn't compute it.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/expression_summary"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "required": [
+        "file",
+        "functions",
+        "hidden_features",
+        "branches",
+        "expressions"
+      ]
+    }
+  }
+}

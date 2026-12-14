@@ -10,8 +10,8 @@ mod syntax;
 
 pub use capa::{CapaFile, Imported, import_capa};
 pub use compile::{
-    Compiled, CompiledQuery, CompiledRule, Diagnostic, PackSource, QUERY_FILE, Scope, Severity,
-    compile, compile_query,
+    Compiled, CompiledQuery, CompiledRule, DerivedPredicate, Diagnostic, PackSource, QUERY_FILE,
+    Scope, Severity, compile, compile_query, derived_predicates,
 };
 pub use pack::{
     Dependency, Manifest, Pack, PackError, PackTest, is_pack_name, load_pack, load_tests,

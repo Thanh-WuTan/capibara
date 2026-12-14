@@ -27,6 +27,7 @@ mod pipeline;
 mod query;
 mod report;
 mod rules;
+mod schemas;
 
 pub use cache::{
     CacheEntry, DEFAULT_LIMIT_MB, FactCache, FactKey, LoadedFacts, load_facts, sha256,
@@ -37,3 +38,4 @@ pub use pipeline::{Analyzed, Profile, Raw, analyze, load};
 pub use query::{compile_query, results_json, results_summary, results_text, run_query};
 pub use report::build_report;
 pub use rules::{RuleSet, SignatureSet, gather_packs};
+pub use schemas::{fact_schema_json, fact_schema_text, report_json_schema};

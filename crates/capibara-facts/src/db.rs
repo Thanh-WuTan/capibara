@@ -519,7 +519,7 @@ mod tests {
     #[test]
     fn the_embedded_schema_parses() {
         let schema = schema();
-        assert!(schema.version.starts_with("0."));
+        assert!(schema.version.starts_with("1."));
         let import = schema.predicate("import").unwrap();
         assert_eq!(import.arguments.len(), 3);
         assert_eq!(import.arguments[2].kind, Type::Int);

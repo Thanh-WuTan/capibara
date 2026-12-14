@@ -1,10 +1,13 @@
 # The fact schema: the predicates that Capibara extracts from a file and
 # that rules match against.
 #
-# The schema follows semantic versioning. Adding a predicate is a minor
-# version change; changing the meaning or the arguments of a predicate is a
-# major version change. Until version 1.0, any release may change the
-# schema.
+# The schema follows semantic versioning. Adding a predicate, a source, or
+# a value of an argument that names a kind, such as a new kind of edge, is
+# a minor version change. Changing the meaning or the arguments of a
+# predicate, or removing one, is a major version change. Extraction that
+# finds more or fewer facts of a predicate, without changing what the
+# facts mean, doesn't change the version. Rule packs say which versions
+# they support, such as ^1.0.
 #
 # Each predicate has arguments of two types: `int`, an unsigned 64-bit
 # integer, and `string`. Addresses are virtual addresses in the memory image.
@@ -18,7 +21,7 @@
 # pass. Rules can restrict an atom of a schema predicate to some sources,
 # as in call_api(S, _, "VirtualAlloc") from api_hashing.
 
-version = "0.4.0"
+version = "1.0.0"
 
 # Sources.
 

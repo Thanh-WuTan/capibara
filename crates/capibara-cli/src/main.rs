@@ -73,6 +73,13 @@ enum Command {
     /// off.
     Cache(CacheArgs),
 
+    /// Print the published schemas.
+    ///
+    /// The fact schema lists the predicates that rules and queries match
+    /// against, and the report schema is the JSON Schema of the report that
+    /// analyze --json writes.
+    Schema(SchemaArgs),
+
     /// Lift machine code to p-code and print it.
     ///
     /// Without --all, lifts --count instructions in a linear sweep that
@@ -238,6 +245,26 @@ struct QueryArgs {
     /// facts.
     #[arg(long)]
     no_cache: bool,
+}
+
+/// Options for the schema command.
+#[derive(clap::Args)]
+struct SchemaArgs {
+    #[command(subcommand)]
+    command: SchemaCommand,
+}
+
+#[derive(Subcommand)]
+enum SchemaCommand {
+    /// Print the fact schema: its sources, predicates, and derived
+    /// predicates.
+    Facts {
+        /// Write JSON instead of text.
+        #[arg(long)]
+        json: bool,
+    },
+    /// Print the JSON Schema of the report.
+    Report,
 }
 
 /// Options for the cache commands.
@@ -482,6 +509,19 @@ fn parse_address(text: &str) -> Result<u64, String> {
     parsed.map_err(|err| format!("invalid address {text:?}: {err}"))
 }
 
+fn schema_command(args: &SchemaArgs) -> anyhow::Result<()> {
+    let text = match args.command {
+        SchemaCommand::Facts { json: true } => {
+            let mut text = serde_json::to_string_pretty(&capibara::fact_schema_json())?;
+            text.push('\n');
+            text
+        }
+        SchemaCommand::Facts { json: false } => capibara::fact_schema_text(),
+        SchemaCommand::Report => capibara::report_json_schema().to_string(),
+    };
+    analyze::write_output(None, &text)
+}
+
 fn main() -> ExitCode {
     let cli = Cli::parse();
     let result = match cli.command {
@@ -492,6 +532,7 @@ fn main() -> ExitCode {
         Command::Signatures(args) => analyze::signatures_command(&args),
         Command::Pack(args) => pack::run_command(&args),
         Command::Cache(args) => cache::run_command(&args),
+        Command::Schema(args) => schema_command(&args),
         Command::Lift(args) => lift::run(&args),
     };
     match result {

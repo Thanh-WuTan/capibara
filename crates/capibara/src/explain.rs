@@ -230,7 +230,7 @@ impl Explanation {
                     "clause": fact.clause,
                 })).collect::<Vec<_>>(),
                 "values": found.values.iter().map(|(value, description)| json!({
-                    "value": Term::Int(*value).to_string(),
+                    "value": format!("{value:#x}"),
                     "description": description,
                 })).collect::<Vec<_>>(),
             })).collect::<Vec<_>>(),
