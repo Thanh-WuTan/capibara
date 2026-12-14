@@ -180,7 +180,7 @@ Capibara caches the facts of each file it analyzes, so later queries and explana
 
 The JSON report follows a published JSON Schema, which `capibara schema report` prints and `schema/report.schema.json` holds. [examples/scripts/summarize_report.py](examples/scripts/summarize_report.py) shows a script that reads reports by the schema alone.
 
-`capibara mcp` serves the analysis to language-model agents over the Model Context Protocol, with tools to analyze files, answer queries, explain matches, and list functions, rules, and the fact schema. Its tools read only files under the directories that `--root` names, the current directory by default. A typical client configuration is:
+`capibara mcp` serves the analysis to language-model agents over the Model Context Protocol, with tools to analyze files, answer queries, explain matches, and list functions, rules, and the fact schema. Its tools read only files under the directories that `--root` names, which it requires. A typical client configuration is:
 
 ```json
 {

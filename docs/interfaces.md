@@ -134,7 +134,7 @@ Revision 2026-07-28 of MCP removed the `initialize` handshake: a client calls `s
 | `tools/call` | The tool's result as JSON, as structured content and as text, or an error result that says what went wrong. |
 | `ping` | An empty result, for older clients. |
 
-An unsupported version gets error -32022 with the supported versions, a request without a version before `initialize` gets error -32602, and an unknown tool gets error -32602. Failures of a tool, such as a query with an error or a file that can't be read, are results with `isError` set, so that the agent sees the message and can correct its call.
+An unsupported version gets error -32022 with the supported versions, a request without a version before `initialize` gets error -32602, and an unknown tool gets error -32602. Failures of a tool, such as a query with an error or a file that can't be read, are results with `isError` set, so that the agent sees the message and can correct its call. Lines that aren't JSON or UTF-8 get a parse error, and messages that aren't objects, or whose ids aren't strings or numbers, get error -32600. A batch, which revision 2025-03-26 allows, gets an array of answers.
 
 ### Tools
 
@@ -153,7 +153,7 @@ Reports can be long for an agent to read. For gzip, the JSON report is 120 KB, a
 
 ### Safety and resources
 
-The tools read only files under the directories that `--root` names, the current directory by default. Without this limit, a client that an attacker controls through a prompt injection could make the server read any file of the user's, such as a private key, and return its strings through a query. The server resolves symbolic links before it checks a path.
+The tools read only regular files under the directories that `--root` names, and the command requires at least one, so that what a client can read never depends on the directory that the server starts in. Without this limit, a client that an attacker controls through a prompt injection could make the server read any file of the user's, such as a private key, and return its strings through a query. The server checks a path as written before anything touches the disk, so that a path outside the directories is never opened and gets the same message whether it exists or not. It then resolves the path's symbolic links and checks it again, refuses FIFOs and devices, which could block it, and reads only the file that it checked.
 
 The server handles one request at a time. It keeps the facts of the two most recent files in memory, so queries after an analysis take 0.1 to 0.5 seconds on python3, and the fact cache keeps the rest. A reader thread reads messages while a tool runs, so a client can cancel a request that waits or runs. A cancelled request gets no answer, though a running analysis still finishes, because the pipeline has no points where it can stop. When a request has a progress token, the server sends a progress notification every five seconds until the tool finishes, so that clients with timeouts know that it is working. A panic in a tool becomes an error result instead of ending the server.
 
@@ -181,6 +181,8 @@ The exit criterion is that an external script can run Capibara and parse its rep
 ## Fixes
 
 - The values in the legend of `explain` were written in decimal, while the facts above them wrote the same values in hexadecimal. Both are now hexadecimal.
+- A review before the repository became public found that the tokenizer of the rule language panicked on the escape `\u}`, and that counts nested 100,000 deep overflowed the stack. A `\u` escape now needs its brace, and counts nest at most 64 deep, in rules and queries alike.
+- The same review tightened the MCP server and the cache: the server checks paths before it touches the disk and reads only regular files, a line that isn't UTF-8 no longer ends a session, and a failed output no longer waits for more input; the cache deletes only the files that it wrote, and ignores empty settings.
 
 ## Follow-up work
 

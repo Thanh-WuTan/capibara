@@ -109,7 +109,7 @@ M0's loader maps code for lifting. ELF regions come from `PT_LOAD` segments, bec
 
 ## Test corpus
 
-`testdata/src/features.c` is a benign program that uses many kinds of x86 instructions, including AES-NI, SHA, PCLMUL, CRC32, BMI2, AVX2, x87, `cpuid`, `rdtsc`, locked atomics, string instructions, jump tables, and indirect calls. It also copies patterns that malware uses, such as hashing API names and decoding strings with XOR, for later milestones. `scripts/build-testdata.sh` builds it as 32-bit and 64-bit ELF and PE files, without a Windows toolchain: PE files are linked with `rust-lld` against import libraries made by `llvm-dlltool`. The built files are checked in.
+`testdata/src/features.c` is a benign program that uses many kinds of x86 instructions, including AES-NI, SHA, PCLMUL, CRC32, BMI2, AVX2, x87, `cpuid`, `rdtsc`, locked atomics, string instructions, jump tables, and indirect calls. It also copies patterns that malware uses, such as hashing API names and decoding strings with XOR, for later milestones. `scripts/build-testdata.sh` builds it as 32-bit and 64-bit ELF and PE files, without a Windows toolchain: PE files are linked with `rust-lld` against import libraries made by `llvm-dlltool`. The repository doesn't contain the built files.
 
 ## Differential testing
 
