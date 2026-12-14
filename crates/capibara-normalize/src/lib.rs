@@ -25,9 +25,11 @@
 //! of the repeated recovery have the source `recovery`.
 
 mod branches;
+mod expressions;
 mod roots;
 
 pub use branches::{CONSTANT_BRANCHES, add_branch_facts};
+pub use expressions::{EXPRESSION_SIMPLIFICATION, add_expression_facts};
 
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 

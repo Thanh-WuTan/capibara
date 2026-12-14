@@ -107,6 +107,14 @@ build_pe x86_64-pc-windows-msvc x64 "${work}/kernel32-x64.lib" \
 build_pe i686-pc-windows-msvc x86 "${work}/kernel32-x86.lib" \
   "${out}/features-pe-i386.exe"
 
+# The program that hides a constant behind an MBA expression keeps its
+# symbols too.
+"${clang}" --target=x86_64-pc-windows-msvc -O2 "${freestanding[@]}" \
+  -c -o "${work}/mba-x64.obj" "${src}/mba.c"
+"${rust_lld}" -flavor link /entry:start /subsystem:console /nodefaultlib \
+  /Brepro /debug:symtab /machine:x64 /out:"${out}/mba-pe-x86_64.exe" \
+  "${work}/mba-x64.obj" "${work}/kernel32-x64.lib"
+
 # The verdicts programs keep a COFF symbol table, so that tests can find
 # their functions by name.
 build_verdicts() {

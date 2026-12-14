@@ -15,13 +15,13 @@ use capibara_interp::{
 use capibara_ir::Lifter;
 use capibara_loader::{Arch, EntryKind, Format, Image};
 use capibara_metrics::{
-    BranchLimits, BranchMetrics, FileMetrics, FunctionMetrics, branch_metrics, classical,
-    sat_solver,
+    BranchLimits, BranchMetrics, ExpressionMetrics, FileMetrics, FormalLimits, FunctionMetrics,
+    SimplifyLimits, classical, formal_metrics, sat_solver,
 };
 use capibara_report::{
-    Analysis, BranchSummary, Capability, ChainStep, FunctionReport, InputValue, Location, Metrics,
-    NormalizationReport, PackInfo, PackingSign, RecoveredImport, RecoveredString, Report, Sample,
-    VerdictCounts, WitnessReport, address,
+    Analysis, BranchSummary, Capability, ChainStep, ExpressionSummary, FunctionReport, InputValue,
+    Location, Metrics, NormalizationReport, PackInfo, PackingSign, RecoveredImport,
+    RecoveredString, Report, Sample, VerdictCounts, WitnessReport, address,
 };
 use capibara_rules::{Compiled, Pack, Scope, Severity, Store, compile, explain, load_pack, run};
 use capibara_sleigh::{Language, Sleigh};
@@ -41,6 +41,8 @@ pub(crate) struct Analyzed {
     pub(crate) classical: (FileMetrics, Vec<FunctionMetrics>),
     /// The metrics of the conditional branches, if they were computed.
     pub(crate) branches: Option<Vec<BranchMetrics>>,
+    /// The simplified expressions, if they were computed.
+    pub(crate) expressions: Option<Vec<ExpressionMetrics>>,
     /// The edges that constant branches never take, as pairs of block
     /// addresses.
     pub(crate) infeasible: HashSet<(u64, u64)>,
@@ -50,8 +52,9 @@ pub(crate) struct Analyzed {
 pub(crate) struct Passes {
     /// The normalization passes of M3, if they run.
     pub(crate) normalization: Option<capibara_normalize::Options>,
-    /// The branch metrics and the constant branches pass, if they run.
-    pub(crate) branches: Option<BranchLimits>,
+    /// The branch metrics, expression simplification, and their passes,
+    /// if they run.
+    pub(crate) formal: Option<FormalLimits>,
 }
 
 impl Passes {
@@ -61,7 +64,10 @@ impl Passes {
             Profile::Fast => Passes::none(),
             Profile::Default => Passes {
                 normalization: Some(capibara_normalize::Options::default()),
-                branches: Some(BranchLimits::default()),
+                formal: Some(FormalLimits {
+                    branches: BranchLimits::default(),
+                    expressions: Some(SimplifyLimits::default()),
+                }),
             },
             Profile::Deep => Passes {
                 normalization: Some(capibara_normalize::Options {
@@ -75,7 +81,14 @@ impl Passes {
                     max_rounds: 5,
                     ..capibara_normalize::Options::default()
                 }),
-                branches: Some(BranchLimits::deep()),
+                formal: Some(FormalLimits {
+                    branches: BranchLimits::deep(),
+                    expressions: Some(SimplifyLimits {
+                        iterations: 20,
+                        nodes: 50_000,
+                        ..SimplifyLimits::default()
+                    }),
+                }),
             },
         }
     }
@@ -84,7 +97,7 @@ impl Passes {
     pub(crate) fn none() -> Passes {
         Passes {
             normalization: None,
-            branches: None,
+            formal: None,
         }
     }
 
@@ -154,6 +167,7 @@ pub(crate) fn analyze_file(
             normalization: None,
             classical: metrics,
             branches: None,
+            expressions: None,
             infeasible: HashSet::new(),
         },
         Some(options) => {
@@ -174,23 +188,29 @@ pub(crate) fn analyze_file(
                 normalization: Some(normalized.summary),
                 classical: metrics,
                 branches: None,
+                expressions: None,
                 infeasible: HashSet::new(),
             }
         }
     };
-    if let Some(limits) = &passes.branches {
+    if let Some(limits) = &passes.formal {
         // On the code as normalization left it, which may have more
         // functions than the file showed at first.
-        let branches = branch_metrics(
+        let formal = formal_metrics(
             &analyzed.image,
             &analyzed.program,
             &analyzed.language,
             limits,
         );
-        let infeasible =
-            capibara_normalize::add_branch_facts(&mut analyzed.facts, &analyzed.program, &branches);
+        let infeasible = capibara_normalize::add_branch_facts(
+            &mut analyzed.facts,
+            &analyzed.program,
+            &formal.branches,
+        );
+        capibara_normalize::add_expression_facts(&mut analyzed.facts, &formal.expressions);
         analyzed.infeasible = infeasible.into_iter().collect();
-        analyzed.branches = Some(branches);
+        analyzed.branches = Some(formal.branches);
+        analyzed.expressions = limits.expressions.map(|_| formal.expressions);
     }
     Ok(analyzed)
 }
@@ -565,6 +585,7 @@ fn build_report(
         normalization,
         classical: (file_metrics, function_metrics),
         branches,
+        expressions,
         infeasible: _,
     } = analyzed;
     let result = run(compiled, facts, budget)?;
@@ -762,6 +783,9 @@ fn build_report(
             branches: branches
                 .as_ref()
                 .map(|branches| BranchSummary::new(branches, &sat_solver(), name_of)),
+            expressions: expressions
+                .as_ref()
+                .map(|expressions| ExpressionSummary::new(expressions, name_of)),
         },
         warnings,
     })

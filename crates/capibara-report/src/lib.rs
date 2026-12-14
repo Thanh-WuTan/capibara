@@ -9,7 +9,9 @@
 use std::collections::BTreeMap;
 use std::fmt::Write as _;
 
-use capibara_metrics::{BranchMetrics, Decider, FileMetrics, FunctionMetrics, ProofSize};
+use capibara_metrics::{
+    BranchMetrics, Decider, ExpressionMetrics, FileMetrics, FunctionMetrics, ProofSize, Sink,
+};
 use serde::{Deserialize, Serialize};
 
 /// The version of the report schema.
@@ -305,11 +307,153 @@ pub struct Metrics {
     /// The metrics of conditional branches, if the profile computed them.
     #[serde(default)]
     pub branches: Option<BranchSummary>,
+    /// The expression simplification ratio, if the profile computed it.
+    #[serde(default)]
+    pub expressions: Option<ExpressionSummary>,
+}
+
+/// The ratio at or above which a report lists a simplified expression.
+pub const LISTED_RATIO: f64 = 1.5;
+
+/// The most expressions that a report lists.
+pub const MAX_LISTED_EXPRESSIONS: usize = 200;
+
+/// How much simplification shrinks the expressions of a file that mix
+/// arithmetic and bitwise operations.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub struct ExpressionSummary {
+    /// The mixed expressions simplified.
+    pub expressions: usize,
+    /// Their operations before simplification.
+    pub operations_before: usize,
+    /// Their operations after simplification.
+    pub operations_after: usize,
+    /// The ratio of the totals, counting one more on each side.
+    pub ratio: f64,
+    /// The highest ratio of one expression.
+    pub max_ratio: f64,
+    /// The expressions with a ratio of at least 2.
+    pub at_least_two: usize,
+    /// The call arguments that simplify to constants.
+    pub constants: usize,
+    /// The functions with the highest ratios, at most ten.
+    pub functions: Vec<FunctionExpressions>,
+    /// The expressions with a ratio of at least [`LISTED_RATIO`], highest
+    /// first, at most [`MAX_LISTED_EXPRESSIONS`].
+    pub listed: Vec<ExpressionReport>,
+}
+
+/// The simplification of the expressions of a function.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct FunctionExpressions {
+    /// The entry address.
+    pub entry: String,
+    /// A name, if the function has one.
+    pub name: Option<String>,
+    /// The mixed expressions simplified.
+    pub expressions: usize,
+    /// The highest ratio.
+    pub max_ratio: f64,
+}
+
+/// One simplified expression.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct ExpressionReport {
+    /// The instruction that uses the value.
+    pub site: String,
+    /// The function.
+    pub function: String,
+    /// What the value is: condition, argument N, store, or return.
+    pub sink: String,
+    /// The operations before simplification.
+    pub before: usize,
+    /// The operations after.
+    pub after: usize,
+    /// The ratio, counting one more on each side.
+    pub ratio: f64,
+    /// The constant that the expression always equals, if it does.
+    pub constant: Option<String>,
+    /// The simplified expression, in prefix notation, if it is smaller.
+    pub simplified: Option<String>,
+}
+
+impl ExpressionSummary {
+    /// Summarizes the simplified expressions of a file, naming functions
+    /// with `name_of`.
+    pub fn new(
+        expressions: &[ExpressionMetrics],
+        name_of: impl Fn(u64) -> Option<String>,
+    ) -> ExpressionSummary {
+        let operations_before: usize = expressions.iter().map(|e| e.before).sum();
+        let operations_after: usize = expressions.iter().map(|e| e.after).sum();
+        let mut functions: BTreeMap<u64, FunctionExpressions> = BTreeMap::new();
+        for expression in expressions {
+            let function =
+                functions
+                    .entry(expression.function)
+                    .or_insert_with(|| FunctionExpressions {
+                        entry: address(expression.function),
+                        name: name_of(expression.function),
+                        expressions: 0,
+                        max_ratio: 0.0,
+                    });
+            function.expressions += 1;
+            function.max_ratio = function.max_ratio.max(expression.ratio());
+        }
+        let mut ranked: Vec<FunctionExpressions> = functions.into_values().collect();
+        ranked.sort_by(|a, b| {
+            b.max_ratio
+                .total_cmp(&a.max_ratio)
+                .then(a.entry.cmp(&b.entry))
+        });
+        ranked.truncate(10);
+        let mut listed: Vec<ExpressionReport> = expressions
+            .iter()
+            .filter(|expression| {
+                expression.ratio() >= LISTED_RATIO || expression.constant.is_some()
+            })
+            .map(|expression| ExpressionReport {
+                site: address(expression.site),
+                function: address(expression.function),
+                sink: match expression.sink {
+                    Sink::Condition => "condition".to_string(),
+                    Sink::Argument(index) => format!("argument {index}"),
+                    Sink::Store => "store".to_string(),
+                    Sink::Return => "return".to_string(),
+                },
+                before: expression.before,
+                after: expression.after,
+                ratio: expression.ratio(),
+                constant: expression.constant.map(address),
+                simplified: expression.simplified.clone(),
+            })
+            .collect();
+        listed.sort_by(|a, b| b.ratio.total_cmp(&a.ratio).then(a.site.cmp(&b.site)));
+        listed.truncate(MAX_LISTED_EXPRESSIONS);
+        ExpressionSummary {
+            expressions: expressions.len(),
+            operations_before,
+            operations_after,
+            ratio: (operations_before + 1) as f64 / (operations_after + 1) as f64,
+            max_ratio: expressions
+                .iter()
+                .map(ExpressionMetrics::ratio)
+                .fold(0.0, f64::max),
+            at_least_two: expressions.iter().filter(|e| e.ratio() >= 2.0).count(),
+            constants: expressions
+                .iter()
+                .filter(|e| matches!(e.sink, Sink::Argument(_)) && e.constant.is_some())
+                .count(),
+            functions: ranked,
+            listed,
+        }
+    }
 }
 
 /// The share of inputs on the rarer side below which a branch counts as
-/// extremely biased: one in 65,536.
-pub const EXTREME_BIAS: f64 = 1.0 / 65_536.0;
+/// extremely biased: one in 16,384. Bounds from 65,536 samples without a
+/// hit fall below it.
+pub const EXTREME_BIAS: f64 = 1.0 / 16_384.0;
 
 /// The most branches that a report lists.
 pub const MAX_LISTED_BRANCHES: usize = 1000;
@@ -555,6 +699,9 @@ pub struct HiddenFeatures {
     pub strings: HiddenCount,
     /// Match locations of rules that reports list.
     pub rule_matches: HiddenCount,
+    /// Constants, by value and number.
+    #[serde(default)]
+    pub constants: HiddenCount,
 }
 
 /// How many features of a kind there are and how many of them only
@@ -821,6 +968,11 @@ impl Report {
                 "  hidden rule matches    {}",
                 hidden.rule_matches.describe()
             );
+            let _ = writeln!(
+                out,
+                "  hidden constants       {}",
+                hidden.constants.describe()
+            );
         }
         if let Some(branches) = &self.metrics.branches {
             let depth = &branches.depth;
@@ -865,6 +1017,19 @@ impl Report {
                     branches.sat_solver
                 );
             }
+        }
+        if let Some(expressions) = &self.metrics.expressions {
+            let _ = writeln!(
+                out,
+                "  simplification ratio   {:.2} over {} mixed expressions ({} to {} operations), highest {:.2}, {} at least 2, {} constants",
+                expressions.ratio,
+                expressions.expressions,
+                expressions.operations_before,
+                expressions.operations_after,
+                expressions.max_ratio,
+                expressions.at_least_two,
+                expressions.constants
+            );
         }
         if !self.warnings.is_empty() {
             let _ = writeln!(out);
