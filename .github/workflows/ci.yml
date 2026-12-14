@@ -12,8 +12,19 @@ on:
 permissions:
   contents: read
 
+# A newer push to the same branch or pull request replaces a run that is
+# still going.
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
 env:
   CARGO_TERM_COLOR: always
+  # Every test binary links Z3. With debug information, Z3 alone is 1.9 GB
+  # and the build of the tests 25 GB, more than the runner's disk holds.
+  # Without it, the build is about 2 GB.
+  CARGO_PROFILE_DEV_DEBUG: "0"
+  CARGO_INCREMENTAL: "0"
 
 jobs:
   test:
@@ -27,13 +38,20 @@ jobs:
         run: |
           rustup toolchain install stable --profile minimal --component clippy,rustfmt
           rustup default stable
-      - uses: actions/cache@v4
+      # Building Z3 from source takes almost all of a build from scratch,
+      # so a cache of an older Cargo.lock is restored when there is none of
+      # this one.
+      - name: Restore the build cache
+        id: cache
+        uses: actions/cache/restore@v4
         with:
           path: |
             ~/.cargo/registry
             ~/.cargo/git
             target
           key: ${{ runner.os }}-cargo-${{ hashFiles('Cargo.lock', 'third_party/**/CMakeLists.txt') }}
+          restore-keys: |
+            ${{ runner.os }}-cargo-
       - name: Check formatting
         run: cargo fmt --all --check
       - name: Fetch dependencies
@@ -45,11 +63,24 @@ jobs:
       - name: Test
         run: cargo test --workspace --locked --offline
       # The test programs aren't in the repository, so the comparison uses a
-      # program of the runner's system.
+      # program of the runner's system. The debug profile builds iced-x86
+      # and the C++ libraries with optimization, so the comparison reuses
+      # the build of the tests instead of building Z3 again for release.
       - name: Compare with iced-x86
         run: >
-          cargo run --release --locked --offline -p capibara-difftest --
+          cargo run --locked --offline -p capibara-difftest --
           --check --random 100000 /usr/bin/ls
+      # The cache is saved even when a step fails, so that the next run
+      # doesn't build Z3 again.
+      - name: Save the build cache
+        if: ${{ !cancelled() && steps.cache.outputs.cache-hit != 'true' }}
+        uses: actions/cache/save@v4
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            target
+          key: ${{ steps.cache.outputs.cache-primary-key }}
 
   fuzz:
     name: Fuzz
