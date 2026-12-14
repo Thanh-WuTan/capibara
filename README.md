@@ -188,8 +188,6 @@ cargo build --release
 cargo test --workspace
 ```
 
-Some tests use test programs that `scripts/build-testdata.sh` builds into `testdata/bin` from the sources in `testdata/src`. The repository doesn't contain the built programs, and the tests that need them skip when they are missing. They assert exact addresses, so programs that other compiler versions build may fail them. Set `CAPIBARA_REQUIRE_TESTDATA=1` to make missing programs fail the tests.
-
 To compare Sleigh's decoding with the iced-x86 decoder on more code:
 
 ```sh
