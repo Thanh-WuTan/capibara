@@ -7,7 +7,7 @@
 # from anywhere inside the repository. It needs git and network access.
 #
 # To update CaDiCaL, change the pinned values below, run the script, build,
-# run the tests, and update third_party/README.md and docs/dependencies.md.
+# run the tests, and update third_party/README.md.
 # The proof sizes that Capibara reports depend on the CaDiCaL version.
 
 set -euo pipefail

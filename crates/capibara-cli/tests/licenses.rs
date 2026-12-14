@@ -4,7 +4,7 @@
 //! permissive licenses that are compatible with it in its dependencies.
 //! This test reads the license expression of every package that `cargo
 //! metadata` reports and fails if a package could be used only under a
-//! license that isn't listed here. See docs/dependencies.md.
+//! license that isn't listed here.
 
 use std::process::Command;
 

@@ -294,4 +294,4 @@ To compare rules that follow data flow with rules that only require calls in one
 
 ## License
 
-Capibara is licensed under the Apache License, Version 2.0; see [LICENSE](LICENSE). Every dependency uses a permissive license that is compatible with it; see [docs/dependencies.md](docs/dependencies.md).
+Capibara is licensed under the Apache License, Version 2.0; see [LICENSE](LICENSE). Every dependency uses a permissive license that is compatible with it.

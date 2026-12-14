@@ -273,7 +273,7 @@ Witness search is slow on flattened code: on `flatten-opaque`, the default profi
 
 ## Bitwuzla
 
-The design planned to evaluate Bitwuzla for faster bit-vector solving, and to decide how to use GMP, which Bitwuzla and ApproxMC need and which is licensed under the LGPL or the GPL. For GMP, M4 chose the third option that [dependencies.md](dependencies.md) lists: Z3 and CaDiCaL only, with model counting on CaDiCaL, so nothing in the build needs GMP.
+The design planned to evaluate Bitwuzla for faster bit-vector solving, and to decide how to use GMP, which Bitwuzla and ApproxMC need and which is licensed under the LGPL or the GPL. For GMP, M4 chose to use Z3 and CaDiCaL only, with model counting on CaDiCaL, so nothing in the build needs GMP.
 
 ### Method
 

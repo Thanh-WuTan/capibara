@@ -145,7 +145,7 @@ The `capibara-interp` crate interprets p-code with one interpreter that is gener
 
 Registers are stored per cell of overlapping registers, temporaries per varnode, and memory per byte over the image. Whatever the interpreter can't compute, a driver supplies: the search driver creates free inputs and keeps path constraints in Z3, and the replay driver reads the witness. The same driver interface decides branches inside instructions and makes symbolic addresses concrete.
 
-Z3 comes from the `z3` crate, which builds Z3 from the source in the `z3-src` crate with CMake and links it statically, without the network. Both crates and Z3 are under the MIT license. [dependencies.md](dependencies.md) records the vetting. The first build of Z3 takes about 7 minutes. Debug builds of Z3 write a `.z3-trace` file to the current directory, so the workspace builds Z3 with optimization in every profile.
+Z3 comes from the `z3` crate, which builds Z3 from the source in the `z3-src` crate with CMake and links it statically, without the network. Both crates and Z3 are under the MIT license. The first build of Z3 takes about 7 minutes. Debug builds of Z3 write a `.z3-trace` file to the current directory, so the workspace builds Z3 with optimization in every profile.
 
 ## Witnesses
 
