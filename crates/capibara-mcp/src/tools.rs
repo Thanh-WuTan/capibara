@@ -16,9 +16,11 @@ use serde_json::{Map, Value, json};
 /// How the server was started.
 #[derive(Clone, Debug)]
 pub struct Config {
-    /// The directories whose files the tools may read. Paths outside them
-    /// are refused, so that a client can't make the server read any file
-    /// that the user can.
+    /// The directories whose files the tools may read, as absolute paths.
+    /// Paths outside them are refused, so that a client can't make the
+    /// server read any file that the user can. A path is inside a root if
+    /// it is, both as written and with its symbolic links resolved, so
+    /// roots should be given both as named and canonicalized.
     pub roots: Vec<PathBuf>,
     /// The budget of join steps for rules and queries.
     pub budget: u64,
@@ -277,30 +279,61 @@ impl Session {
         }
     }
 
-    /// Reads a file that a tool names, if it is inside the allowed
-    /// directories.
+    /// Returns true if a path is inside one of the allowed directories.
+    fn inside(&self, path: &Path) -> bool {
+        self.config.roots.iter().any(|root| path.starts_with(root))
+    }
+
+    /// Reads a file that a tool names, if it is a regular file inside the
+    /// allowed directories.
+    ///
+    /// The path is checked as written before anything touches the disk, so
+    /// that paths outside the directories, such as network paths on
+    /// Windows, are never opened and all get the same message, which says
+    /// nothing about whether they exist. Then its symbolic links are
+    /// resolved and it is checked again, and only a regular file is read,
+    /// since a FIFO or a device could block the server forever. The file
+    /// that is opened must be the one that was checked.
     fn read(&self, path: &str) -> Result<Vec<u8>> {
-        let canonical = Path::new(path)
-            .canonicalize()
-            .with_context(|| format!("can't open {path}"))?;
-        if !self
-            .config
-            .roots
-            .iter()
-            .any(|root| canonical.starts_with(root))
-        {
+        let refuse = || {
             let roots: Vec<String> = self
                 .config
                 .roots
                 .iter()
                 .map(|root| root.display().to_string())
                 .collect();
-            bail!(
-                "{path} is outside the directories that this server may read ({}); start capibara mcp with --root to allow another",
+            anyhow!(
+                "{path} isn't under the directories that this server may read ({}); start capibara mcp with --root to allow another",
                 roots.join(", ")
-            );
+            )
+        };
+        let written = lexical_absolute(Path::new(path)).ok_or_else(refuse)?;
+        if !self.inside(&written) {
+            return Err(refuse());
         }
-        std::fs::read(&canonical).with_context(|| format!("can't read {path}"))
+        let canonical = written
+            .canonicalize()
+            .with_context(|| format!("can't open {path}"))?;
+        if !self.inside(&canonical) {
+            return Err(refuse());
+        }
+        let checked =
+            std::fs::metadata(&canonical).with_context(|| format!("can't open {path}"))?;
+        if !checked.is_file() {
+            bail!("{path} isn't a regular file");
+        }
+        let mut file =
+            std::fs::File::open(&canonical).with_context(|| format!("can't open {path}"))?;
+        let opened = file
+            .metadata()
+            .with_context(|| format!("can't read {path}"))?;
+        if !opened.is_file() || !same_file(&checked, &opened) {
+            bail!("{path} changed while the server opened it");
+        }
+        let mut data = Vec::new();
+        std::io::Read::read_to_end(&mut file, &mut data)
+            .with_context(|| format!("can't read {path}"))?;
+        Ok(data)
     }
 
     /// Returns the facts of a file: from memory, from the cache, or from
@@ -353,14 +386,14 @@ impl Session {
 
     fn analyze(&mut self, arguments: &Map<String, Value>) -> Result<Value> {
         let path = required(arguments, "path")?;
-        let data = self.read(path)?;
         let (raw, profile) = (raw(arguments)?, profile(arguments)?);
-        let analyzed = analyze(&data, raw, &self.rules.signatures.signatures, profile)?;
         let full = match string(arguments, "detail")? {
             None | Some("summary") => false,
             Some("full") => true,
             Some(other) => bail!("unknown detail {other}; use summary or full"),
         };
+        let data = self.read(path)?;
+        let analyzed = analyze(&data, raw, &self.rules.signatures.signatures, profile)?;
         let mut report = build_report(&analyzed, &self.rules, self.config.budget, profile)?;
         if !full {
             if let Some(branches) = &mut report.metrics.branches {
@@ -389,8 +422,9 @@ impl Session {
         let limit = number(arguments, "limit")?.unwrap_or(DEFAULT_ROWS);
         // Check the query before analyzing the file.
         let query = compile_query(&self.rules, text)?;
+        let (raw, profile) = (raw(arguments)?, profile(arguments)?);
         let data = self.read(path)?;
-        let facts = self.facts(&data, raw(arguments)?, profile(arguments)?)?;
+        let facts = self.facts(&data, raw, profile)?;
         let results = run_query(&query, &facts, self.config.budget)?;
         Ok(results_json(&results, Some(limit)))
     }
@@ -403,8 +437,9 @@ impl Session {
             .transpose()?;
         let limit = number(arguments, "limit")?.unwrap_or(DEFAULT_MATCHES);
         capibara::find_rule(&self.rules, rule)?;
+        let (raw, profile) = (raw(arguments)?, profile(arguments)?);
         let data = self.read(path)?;
-        let facts = self.facts(&data, raw(arguments)?, profile(arguments)?)?;
+        let facts = self.facts(&data, raw, profile)?;
         let explanation = explain_rule(&self.rules, &facts, rule, at, self.config.budget)?;
         Ok(explanation.to_json(Some(limit)))
     }
@@ -413,8 +448,9 @@ impl Session {
         let path = required(arguments, "path")?;
         let offset = number(arguments, "offset")?.unwrap_or(0);
         let limit = number(arguments, "limit")?.unwrap_or(DEFAULT_FUNCTIONS);
+        let (raw, profile) = (raw(arguments)?, profile(arguments)?);
         let data = self.read(path)?;
-        let facts = self.facts(&data, raw(arguments)?, profile(arguments)?)?;
+        let facts = self.facts(&data, raw, profile)?;
         Ok(function_listing(&facts, offset, limit))
     }
 
@@ -449,6 +485,43 @@ impl Session {
             .collect();
         json!({"packs": packs, "rules": rules})
     }
+}
+
+/// Returns a path as an absolute path without `.` and `..` components,
+/// from the path alone and the current directory, without resolving
+/// symbolic links. Returns None if there is no current directory.
+fn lexical_absolute(path: &Path) -> Option<PathBuf> {
+    use std::path::Component;
+    let joined = if path.is_absolute() {
+        path.to_path_buf()
+    } else {
+        std::env::current_dir().ok()?.join(path)
+    };
+    let mut normal = PathBuf::new();
+    for component in joined.components() {
+        match component {
+            Component::CurDir => {}
+            Component::ParentDir => {
+                normal.pop();
+            }
+            other => normal.push(other),
+        }
+    }
+    Some(normal)
+}
+
+/// Returns true if two descriptions of files describe the same file.
+#[cfg(unix)]
+fn same_file(first: &std::fs::Metadata, second: &std::fs::Metadata) -> bool {
+    use std::os::unix::fs::MetadataExt;
+    first.dev() == second.dev() && first.ino() == second.ino()
+}
+
+/// Returns true if two descriptions of files describe the same file. Without
+/// file identifiers, the size and the time of the last change stand in.
+#[cfg(not(unix))]
+fn same_file(first: &std::fs::Metadata, second: &std::fs::Metadata) -> bool {
+    first.len() == second.len() && first.modified().ok() == second.modified().ok()
 }
 
 /// Lists the functions of a file from its facts.

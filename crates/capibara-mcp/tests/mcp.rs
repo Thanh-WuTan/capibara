@@ -18,12 +18,17 @@ fn root() -> PathBuf {
 }
 
 fn session() -> Session {
+    session_with(vec![root().join("testdata")])
+}
+
+/// Returns a session whose tools may read files under `roots`.
+fn session_with(roots: Vec<PathBuf>) -> Session {
     let root = root();
     // No installed packs, so the store's directory is never read.
     let store = Store::open(std::env::temp_dir().join("capibara-mcp-no-store"));
     let rules = RuleSet::load(&store, &[root.join("examples/packs/starter")], false).unwrap();
     let config = Config {
-        roots: vec![root.join("testdata")],
+        roots,
         budget: capibara_rules::DEFAULT_BUDGET,
     };
     Session::new(config, rules, None)
@@ -36,8 +41,14 @@ fn exchange(messages: &[Value], progress: Duration) -> Vec<Value> {
         input.push_str(&serde_json::to_string(message).unwrap());
         input.push('\n');
     }
+    exchange_raw(input.into_bytes(), session(), progress)
+}
+
+/// Serves raw input to a session, and returns the messages that the server
+/// wrote.
+fn exchange_raw(input: Vec<u8>, session: Session, progress: Duration) -> Vec<Value> {
     let mut output: Vec<u8> = Vec::new();
-    serve(Cursor::new(input), &mut output, session(), progress).unwrap();
+    serve(Cursor::new(input), &mut output, session, progress).unwrap();
     let text = String::from_utf8(output).unwrap();
     text.lines()
         .map(|line| serde_json::from_str(line).unwrap())
@@ -345,7 +356,7 @@ fn reports_errors() {
         result["content"][0]["text"].as_str().unwrap().to_string()
     };
     assert!(
-        failure(6).contains("outside the directories"),
+        failure(6).contains("isn't under the directories"),
         "{}",
         failure(6)
     );
@@ -413,4 +424,225 @@ fn long_calls_report_progress() {
         .map(|message| message["params"]["progress"].as_u64().unwrap())
         .collect();
     assert!(values.windows(2).all(|pair| pair[0] < pair[1]));
+}
+
+/// A directory for a test, removed when dropped.
+struct Scratch(PathBuf);
+
+impl Scratch {
+    fn new(name: &str) -> Scratch {
+        let path = std::env::temp_dir().join(format!("capibara-mcp-{name}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&path);
+        std::fs::create_dir_all(&path).unwrap();
+        Scratch(path.canonicalize().unwrap())
+    }
+}
+
+impl Drop for Scratch {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.0);
+    }
+}
+
+/// Returns the text of a tool result that is an error.
+fn failure(messages: &[Value], id: u64) -> String {
+    let result = &answer(messages, id)["result"];
+    assert_eq!(result["isError"], true, "{result}");
+    result["content"][0]["text"].as_str().unwrap().to_string()
+}
+
+#[test]
+fn reads_only_regular_files_under_the_roots() {
+    let scratch = Scratch::new("roots");
+    let inside = scratch.0.join("inside");
+    std::fs::create_dir_all(inside.join("directory")).unwrap();
+    std::fs::write(scratch.0.join("outside.bin"), b"not a program").unwrap();
+    #[cfg(unix)]
+    std::os::unix::fs::symlink(scratch.0.join("outside.bin"), inside.join("link.bin")).unwrap();
+    #[cfg(unix)]
+    let fifo = std::process::Command::new("mkfifo")
+        .arg(inside.join("fifo"))
+        .status()
+        .is_ok_and(|status| status.success());
+    let query = |id: u64, path: &std::path::Path| {
+        call(
+            id,
+            "query",
+            json!({"path": path.display().to_string(), "query": "os(N)"}),
+        )
+    };
+    let mut messages = vec![
+        query(1, &scratch.0.join("outside.bin")),
+        query(2, &scratch.0.join("missing.bin")),
+        query(3, &inside.join("../outside.bin")),
+        query(4, &inside.join("directory")),
+        query(5, &inside.join("missing.bin")),
+    ];
+    #[cfg(unix)]
+    messages.push(query(6, &inside.join("link.bin")));
+    #[cfg(unix)]
+    if fifo {
+        messages.push(query(7, &inside.join("fifo")));
+    }
+    let mut input = String::new();
+    for message in &messages {
+        input.push_str(&serde_json::to_string(message).unwrap());
+        input.push('\n');
+    }
+    let answers = exchange_raw(
+        input.into_bytes(),
+        session_with(vec![inside.clone()]),
+        Duration::from_secs(60),
+    );
+    // Paths outside the roots get the same message whether they exist or
+    // not, before anything touches the disk.
+    let refused = |id: u64| {
+        let text = failure(&answers, id);
+        assert!(text.contains("isn't under the directories"), "{id}: {text}");
+        text.split(" isn't under").nth(1).unwrap().to_string()
+    };
+    assert_eq!(refused(1), refused(2));
+    assert_eq!(refused(1), refused(3));
+    assert!(failure(&answers, 4).contains("isn't a regular file"));
+    assert!(failure(&answers, 5).contains("can't open"));
+    // A symbolic link inside a root that leads outside is refused too, and
+    // a FIFO, which would block the server, isn't read.
+    #[cfg(unix)]
+    assert!(failure(&answers, 6).contains("isn't under the directories"));
+    #[cfg(unix)]
+    if fifo {
+        assert!(failure(&answers, 7).contains("isn't a regular file"));
+    }
+}
+
+#[test]
+fn answers_malformed_messages_and_batches() {
+    let list = request(2, "tools/list", json!({}));
+    let mut input = Vec::new();
+    // A line that isn't UTF-8 gets a parse error, and the session goes on.
+    input.extend_from_slice(b"{\"jsonrpc\": \"2.0\", \"id\": \xff}\n");
+    input.extend_from_slice(format!("{}\n", serde_json::to_string(&list).unwrap()).as_bytes());
+    // A batch gets an array of answers, and an empty batch an error.
+    let batch = json!([
+        request(3, "tools/list", json!({})),
+        request(4, "nothing", json!({}))
+    ]);
+    input.extend_from_slice(format!("{batch}\n[]\n").as_bytes());
+    // Messages that aren't objects, and ids that aren't strings or numbers.
+    input.extend_from_slice(b"42\n");
+    for id in ["null", "{\"a\": 1}", "[1]"] {
+        input.extend_from_slice(
+            format!("{{\"jsonrpc\": \"2.0\", \"id\": {id}, \"method\": \"tools/list\"}}\n")
+                .as_bytes(),
+        );
+    }
+    // A cancellation of a request that the server hasn't received does
+    // nothing, so a later request with that id is answered.
+    let cancel = json!({
+        "jsonrpc": "2.0",
+        "method": "notifications/cancelled",
+        "params": {"requestId": 5},
+    });
+    input.extend_from_slice(format!("{cancel}\n").as_bytes());
+    input.extend_from_slice(
+        format!(
+            "{}\n",
+            serde_json::to_string(&request(5, "tools/list", json!({}))).unwrap()
+        )
+        .as_bytes(),
+    );
+    let answers = exchange_raw(input, session(), Duration::from_secs(60));
+    assert_eq!(answers[0]["error"]["code"], -32700);
+    assert!(answers[0]["id"].is_null());
+    assert_eq!(answers[1]["id"], 2);
+    let batch = answers[2].as_array().expect("a batch answer");
+    assert_eq!(batch.len(), 2);
+    assert_eq!(batch[0]["id"], 3);
+    assert!(batch[0]["result"]["tools"].is_array());
+    assert_eq!(batch[1]["error"]["code"], -32601);
+    for (index, what) in [
+        (3, "empty batch"),
+        (4, "a number"),
+        (5, "null id"),
+        (6, "object id"),
+        (7, "array id"),
+    ] {
+        assert_eq!(
+            answers[index]["error"]["code"], -32600,
+            "{what}: {}",
+            answers[index]
+        );
+        assert!(answers[index]["id"].is_null(), "{what}");
+    }
+    assert_eq!(answers[8]["id"], 5);
+    assert!(answers[8]["result"].is_object());
+    assert_eq!(answers.len(), 9);
+}
+
+#[test]
+fn a_failed_output_ends_the_session_while_input_stays_open() {
+    /// Input that has one request and then never ends.
+    struct OpenInput(Vec<u8>);
+    impl std::io::Read for OpenInput {
+        fn read(&mut self, buffer: &mut [u8]) -> std::io::Result<usize> {
+            if self.0.is_empty() {
+                loop {
+                    std::thread::park();
+                }
+            }
+            let count = buffer.len().min(self.0.len());
+            buffer[..count].copy_from_slice(&self.0[..count]);
+            self.0.drain(..count);
+            Ok(count)
+        }
+    }
+    /// Output whose reader is gone.
+    struct Closed;
+    impl std::io::Write for Closed {
+        fn write(&mut self, _: &[u8]) -> std::io::Result<usize> {
+            Err(std::io::ErrorKind::BrokenPipe.into())
+        }
+        fn flush(&mut self) -> std::io::Result<()> {
+            Ok(())
+        }
+    }
+    let line = format!(
+        "{}\n",
+        serde_json::to_string(&request(1, "tools/list", json!({}))).unwrap()
+    );
+    let input = std::io::BufReader::new(OpenInput(line.into_bytes()));
+    let (done, finished) = std::sync::mpsc::channel();
+    std::thread::spawn(move || {
+        let result = serve(input, Closed, session(), Duration::from_secs(60));
+        let _ = done.send(result.is_err());
+    });
+    let failed = finished
+        .recv_timeout(Duration::from_secs(30))
+        .expect("the server returns instead of waiting for input");
+    assert!(failed);
+}
+
+#[test]
+fn checks_arguments_before_reading_files() {
+    let missing = root().join("testdata/no-such-file");
+    let messages = exchange(
+        &[
+            call(
+                1,
+                "analyze",
+                json!({"path": missing.display().to_string(), "detail": "Full"}),
+            ),
+            call(
+                2,
+                "query",
+                json!({"path": missing.display().to_string(), "query": "os(N)", "profile": "slow"}),
+            ),
+        ],
+        Duration::from_secs(60),
+    );
+    assert_eq!(
+        failure(&messages, 1),
+        "unknown detail Full; use summary or full"
+    );
+    assert!(failure(&messages, 2).starts_with("unknown profile slow"));
 }

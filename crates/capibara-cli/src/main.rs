@@ -262,8 +262,9 @@ struct QueryArgs {
 #[derive(clap::Args)]
 struct McpArgs {
     /// A directory whose files the tools may read, with its subdirectories.
-    /// Repeat for more. Defaults to the current directory.
-    #[arg(long, value_name = "DIRECTORY")]
+    /// Repeat for more. At least one is required, so that what a client can
+    /// read never depends on the directory that the server starts in.
+    #[arg(long, value_name = "DIRECTORY", required = true)]
     root: Vec<PathBuf>,
 
     /// Use the rules of the pack in this directory too. Repeat for more
@@ -556,18 +557,24 @@ fn mcp_command(args: &McpArgs) -> anyhow::Result<()> {
     use anyhow::Context;
     let rules = analyze::load_rules(args.home.as_deref(), &args.pack, !args.no_installed)?;
     let cache = analyze::open_cache(args.no_cache)?;
-    let roots = if args.root.is_empty() {
-        vec![std::env::current_dir().context("can't find the current directory")?]
-    } else {
-        args.root.clone()
-    };
-    let roots = roots
-        .iter()
-        .map(|root| {
-            root.canonicalize()
-                .with_context(|| format!("can't find {}", root.display()))
-        })
-        .collect::<anyhow::Result<Vec<_>>>()?;
+    // Each root as named, made absolute, and with its symbolic links
+    // resolved, since a path must be inside a root in both forms.
+    let mut roots = Vec::new();
+    for root in &args.root {
+        let canonical = root
+            .canonicalize()
+            .with_context(|| format!("can't find {}", root.display()))?;
+        if !canonical.is_dir() {
+            anyhow::bail!("{} isn't a directory", root.display());
+        }
+        let named =
+            std::path::absolute(root).with_context(|| format!("can't find {}", root.display()))?;
+        for form in [canonical, named] {
+            if !roots.contains(&form) {
+                roots.push(form);
+            }
+        }
+    }
     eprintln!(
         "capibara mcp: {} rules from {} packs; reading files under {}",
         rules.compiled.rules.len(),

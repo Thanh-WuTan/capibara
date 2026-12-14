@@ -1157,3 +1157,12 @@ fn serves_mcp_over_standard_input_and_output() {
     );
     assert!(String::from_utf8_lossy(&output.stderr).contains("8 rules from 1 packs"));
 }
+
+#[cfg(feature = "mcp")]
+#[test]
+fn mcp_needs_the_directories_that_it_may_read() {
+    let output = capibara(&["mcp", "--no-installed"]);
+    assert!(!output.status.success());
+    let error = String::from_utf8_lossy(&output.stderr);
+    assert!(error.contains("--root"), "{error}");
+}
