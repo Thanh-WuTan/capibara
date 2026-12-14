@@ -10,6 +10,7 @@ This document describes what milestone M4 added: an abstract interpreter, the br
 - Expression simplification undoes mixed boolean-arithmetic (MBA) encodings with the signature method of SiMBA and with equality saturation in egg. The simplification ratio and the size of what remains after it measure encoded arithmetic.
 - Two normalization passes use the results. Constant branches marks the edges that decided branches never take, so code behind opaque predicates becomes unreachable. Expression simplification adds the constants that encoded arithmetic computes: a call to VirtualAlloc whose protection is `(x ^ 0x40) + 2 * (x & 0x40) - x` matches the rule for memory that can be written and executed, and a witness confirms it.
 - On a corpus of 23 programs that Tigress obfuscated at increasing strength, the count of extremely biased branches grows with the number of opaque predicates, from 13 to 72, and what simplification leaves of encoded arithmetic grows with the encoding level, from 35 operations to 72. Abstraction depth and proof size don't grow on this corpus, because every opaque predicate of Tigress 3.3.3 rests on global state that no analysis of one function sees; they grow on the calibration program.
+- Bitwuzla, evaluated on 2,628 checks that Capibara gives Z3, always agrees with Z3, takes half its time or less from scratch, and answers 30 checks that Z3 can't within 10 seconds. Inside Capibara, though, Z3 checks incrementally, which matters more on these checks, so Capibara keeps Z3 until Bitwuzla is measured incrementally too.
 - The corpus exposed three bugs of earlier milestones, which M4 fixed: system calls didn't change registers in SSA form, the dispatchers of flattened code lost their jump tables, and the first version of constant branches made code unreachable where recovery only lacked edges.
 
 ## Pipeline
@@ -270,11 +271,49 @@ Witness search is slow on flattened code: on `flatten-opaque`, the default profi
 - **Dispatchers of flattened code.** Recovery resolved a dispatcher's jump along the path from the function's entry, where the state is a constant, and got one target; the function then seemed never to return, and its callers lost the code after the call. The path behind a jump now continues through a loop back into it, a constant index from the paths known so far is tried free from the loop's header, and a bounded table found along any path wins in every later round. Recovery is unchanged on gzip, curl, python3, and the test programs.
 - **Unknown edges.** The first version of constant branches followed calls only from blocks that the entry reaches, so a block that recovery found without an edge to it, and the functions it calls, became unreachable. Dead now means reached only through infeasible edges.
 
-## Bitwuzla and GMP
+## Bitwuzla
 
-The design planned to evaluate Bitwuzla, and to decide how to use GMP, which Bitwuzla and ApproxMC need and which is licensed under the LGPL or the GPL. M4 chose the third option that [dependencies.md](dependencies.md) lists: Z3 and CaDiCaL only, with model counting on CaDiCaL. Nothing in the build needs GMP.
+The design planned to evaluate Bitwuzla for faster bit-vector solving, and to decide how to use GMP, which Bitwuzla and ApproxMC need and which is licensed under the LGPL or the GPL. For GMP, M4 chose the third option that [dependencies.md](dependencies.md) lists: Z3 and CaDiCaL only, with model counting on CaDiCaL, so nothing in the build needs GMP.
 
-M4 didn't build Bitwuzla, since that means downloading its sources and those of its dependencies, which needs the user's approval. The measurements say where a faster solver would matter. The metrics don't need one: on python3, Z3 runs 729 checks in about 4 seconds of processor time, and samples, witnesses, and CaDiCaL settle the other branches. Witness search does: on flattened code with MBA dispatch, it spends its whole budget in Z3. Bitwuzla, which solves bit-vector problems by preprocessing them and bit-blasting them to CaDiCaL, is the candidate for that, and the evaluation moves to follow-up work.
+### Method
+
+Bitwuzla 0.11.1, at commit `03170ca`, was built from source with Meson, with downloads turned off. It used the CaDiCaL 3.0.1 that Capibara vendors, which is the release that Bitwuzla pins, and SymFPU at the commit that Bitwuzla pins, with Bitwuzla's patches to both. The system's GMP 6.3 and MPFR 4.2 completed the build.
+
+With the `smt-log` feature of `capibara-interp`, off by default, every check that Capibara gives Z3 adds a line to an index, with where the check came from, Z3's answer, and its time. Checks that take at least 10 ms, or that run out of Z3's resource limit, also write the solver's assertions as a standalone SMT-LIB file. Writing a file costs more than most checks, so the threshold keeps the log small; it also makes logged runs slower, which changes where wall-clock safety nets stop them, so the counts differ a little between runs. `scripts/compare-solvers.py` runs Z3 and Bitwuzla on each file, each in a new solver with a limit of 10 seconds, five files at a time on a machine with ten threads, and compares their answers. The times are each solver's own time for the check, without parsing.
+
+The checks come from the default analysis with capa's 957 rules of four Tigress programs, gzip, and curl. The log of `flatten-opaque` stopped after its first 6,678 checks, 84 seconds of Z3's time, because that program's assertions grow to 2.6 MB a check.
+
+### Results
+
+The two solvers never disagree: on all 2,628 compared checks, every answer that both give is the same, and the same as Z3's answer in Capibara.
+
+The witness search keeps one Z3 solver for a path, and adds and removes conditions as it goes:
+
+| File | Checks | Z3 in Capibara | Compared | Z3 in Capibara on them | Z3 alone | Bitwuzla alone |
+|---|---|---|---|---|---|---|
+| `flatten-opaque` | 6,676 | 84.4 seconds | 2,182 | 65.0 seconds, 41 out of its limit | 4,101 seconds, 6 unanswered | 1,969 seconds, all answered |
+| `opaque-16-s1` | 7,084 | 21.7 seconds | 411 | 16.6 seconds, 8 out of its limit | 725 seconds, 18 unanswered | 354 seconds, all answered |
+| `combined` | 5,609 | 5.9 seconds | 6 | 0.55 seconds | 6.6 seconds | 0.02 seconds |
+| curl | 43,431 | 5.4 seconds | 14 | 0.76 seconds | 1.6 seconds | 0.25 seconds |
+| gzip | 16,166 | 3.1 seconds | 0 | | | |
+| `arithmetic-3-s1` | 2,553 | 0.15 seconds | 0 | | | |
+
+The branch metrics give each check a new Z3 solver with a resource limit, and the compared checks are those that ran out of it:
+
+| File | Checks | Compared | Z3 alone | Bitwuzla alone |
+|---|---|---|---|---|
+| `opaque-16-s1` | 9 | 7 | 15.7 seconds, 1 unanswered | 2.0 seconds, all answered |
+| `combined` | 5 | 3 | 2.7 seconds | 1.1 seconds |
+| curl | 18 | 3 | 30.0 seconds, all 3 unanswered | under 1 ms, all answered |
+| gzip | 58 | 2 | 20.4 seconds, both unanswered | under 1 ms, all answered |
+
+- On the same checks, from scratch, Bitwuzla takes half the time of Z3 or less, and answers every check within 10 seconds, where Z3 leaves 24 witness checks and 6 branch checks unanswered.
+- Inside Capibara, Z3 checks incrementally, and that matters more than the choice of solver: the 2,182 compared checks of `flatten-opaque` took Z3 65 seconds there, against 1,969 seconds for Bitwuzla from scratch. A file holds only the assertions at the time of its check, so this comparison can't show whether Bitwuzla keeps its lead when it checks incrementally too.
+- The five branch checks of gzip and curl that Bitwuzla answers at once are the overflow tests of 64-bit signed multiplications, which compare a 128-bit product with its low half sign-extended. Bitwuzla abstracts multiplications wider than 32 bits by default; without that, it takes about 50 ms, still far faster than Z3 on the same circuits. All five ask whether the product can fit, which it does when an input is zero. The branch metrics sample wide slices only at random, where 64-bit products almost always overflow; trying simple inputs first would find these sides without a solver.
+
+### Decision
+
+Capibara keeps Z3 for now. Bitwuzla is faster on every kind of check that Capibara makes, but the witness search, where a faster solver would save the most time, checks incrementally, and these measurements don't cover that. Adding Bitwuzla also means linking GMP and MPFR, under the LGPL, and building a bridge to its C API, as `capibara-sat` does for CaDiCaL. The next step is to log the witness search as incremental SMT-LIB scripts, with `push`, `pop`, and `check-sat` commands, and to run both solvers on them. If Bitwuzla keeps its lead, it can become an optional feature, off by default, with GMP and MPFR linked dynamically.
 
 ## Exit criteria
 
@@ -284,7 +323,8 @@ M4 didn't build Bitwuzla, since that means downloading its sources and those of 
 
 ## Follow-up work
 
-- Evaluate Bitwuzla for witness search, with the user's approval to download it.
+- Measure Bitwuzla on incremental scripts of the witness search, and if it keeps its lead, add it as an optional feature with GMP and MPFR linked dynamically.
+- Sample wide slices first with simple inputs, such as zeros, before random ones, so that sides that only simple inputs take don't need a solver.
 - Give witness search a budget per file across its solver checks, so that flattened code can't take minutes.
 - Decide branches that rest on global state with an analysis of the whole program, such as the invariants of the opaque data structures that main builds.
 - Simplify nonlinear MBA expressions, such as GAMBA does, and synthesize expressions that rewriting can't simplify.

@@ -63,20 +63,22 @@ M0 reviewed the licenses of the libraries that the design document names. Each o
 | Nemo | M1 | MIT or Apache 2.0 | Rule engine candidate. |
 | Scallop | M1 | MIT | Rule engine candidate. |
 | Z3 | M2 | MIT | SMT solver. Added in M2; see above. |
-| Bitwuzla | Later | MIT | SMT solver. Needs GMP. M4 didn't evaluate it; see [formal-metrics.md](formal-metrics.md#bitwuzla-and-gmp). |
+| Bitwuzla | Later | MIT | SMT solver. Needs GMP, MPFR, and SymFPU, and builds with Meson. M4 evaluated it but didn't add it; see [formal-metrics.md](formal-metrics.md#bitwuzla). |
+| SymFPU | Later | GPL 3.0 or BSD 3-Clause, at the user's choice | Floating-point encodings, a header-only C++ library that Bitwuzla needs. |
+| MPFR | Later | LGPL 3.0 or later | Floating-point arithmetic, which Bitwuzla needs. |
 | ApproxMC | Not used | MIT | Model counter. Needs GMP, and uses CryptoMiniSat and Arjun, which are MIT. M4 implements its hashing method on CaDiCaL instead. |
 | CaDiCaL | M4 | MIT | SAT solver for proof size metrics. Vendored in M4; see above. |
 | egg | M4 | MIT | E-graphs for expression simplification. Added in M4; see above. |
 | wasmtime | M6 | Apache 2.0 with the LLVM exception | WebAssembly runtime for plugins. |
-| GMP | M4 | LGPL 3.0 or later, or GPL 2.0 or later | Needed by Bitwuzla and ApproxMC. |
+| GMP | Later | LGPL 3.0 or later, or GPL 2.0 or later | Needed by Bitwuzla, MPFR, and ApproxMC. |
 
-GMP is the only library on this list that isn't permissive. Before M4, the project had to choose one of these options:
+GMP and MPFR are the only libraries on this list that aren't permissive. Before M4, the project had to choose one of these options:
 
 - Link GMP dynamically, which the LGPL allows without affecting Capibara's own license.
 - Make the analyses that need Bitwuzla or ApproxMC optional features, off by default.
 - Use only Z3 and CaDiCaL, and count models another way.
 
-M4 chose the third: Z3 decides branches, and CaDiCaL proves them and counts solutions, so nothing in the build needs GMP.
+M4 chose the third: Z3 decides branches, and CaDiCaL proves them and counts solutions, so nothing in the build needs GMP. If Bitwuzla is added later, the first two options apply to it and to MPFR.
 
 ## Tools used to build test files
 

@@ -15,6 +15,7 @@ mod replay;
 mod search;
 mod simd;
 mod slice;
+pub mod smt_log;
 mod ssa_tools;
 mod system;
 mod value;

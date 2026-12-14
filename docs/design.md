@@ -343,7 +343,7 @@ The concrete and symbolic modes need a model of the operating system. The first 
 - The export name lists from the platform data.
 - Stubs for a small set of API functions, such as memory allocation, string functions, `LoadLibrary`, `GetProcAddress`, and `dlsym`.
 
-The symbolic mode uses Z3 through the `z3` crate, which builds Z3 from source and links it statically. M4 planned to evaluate Bitwuzla for faster bit-vector solving, but deferred it, since building Bitwuzla means downloading its sources, which needs approval; [formal-metrics.md](formal-metrics.md#bitwuzla-and-gmp) gives the measurements that say where a faster solver matters. M2 built the concrete and symbolic modes, and the stubs for calls that witnesses don't follow; [data-flow-and-verdicts.md](data-flow-and-verdicts.md#the-interpreter) describes them. M3 built the emulator and the operating system model for Windows and Linux; [normalization.md](normalization.md#the-emulator) describes them and lists the functions that have stubs.
+The symbolic mode uses Z3 through the `z3` crate, which builds Z3 from source and links it statically. M4 evaluated Bitwuzla for faster bit-vector solving on the checks that Capibara gives Z3. From scratch, Bitwuzla is faster on every kind of check, but the witness search checks incrementally, which these measurements don't cover, and Bitwuzla needs GMP and MPFR, which are licensed under the LGPL, so Capibara keeps Z3 for now; [formal-metrics.md](formal-metrics.md#bitwuzla) gives the results. M2 built the concrete and symbolic modes, and the stubs for calls that witnesses don't follow; [data-flow-and-verdicts.md](data-flow-and-verdicts.md#the-interpreter) describes them. M3 built the emulator and the operating system model for Windows and Linux; [normalization.md](normalization.md#the-emulator) describes them and lists the functions that have stubs.
 
 ### Normalization
 
@@ -893,7 +893,7 @@ Exit criteria:
 
 ### M4: Formal metrics
 
-Status: complete, with the exit criterion partly met. Branch bias and what expression simplification leaves of encoded arithmetic grow with the strength of Tigress's obfuscation. Abstraction depth and proof size grow on a calibration program, but not on the Tigress corpus, whose opaque predicates all rest on global state that no analysis of one function sees. Bitwuzla wasn't evaluated, since that needs downloading it. [formal-metrics.md](formal-metrics.md) reports the results.
+Status: complete, with the exit criterion partly met. Branch bias and what expression simplification leaves of encoded arithmetic grow with the strength of Tigress's obfuscation. Abstraction depth and proof size grow on a calibration program, but not on the Tigress corpus, whose opaque predicates all rest on global state that no analysis of one function sees. Bitwuzla, evaluated on the checks that Capibara gives Z3, is faster from scratch but wasn't adopted, pending a measurement of incremental checks. [formal-metrics.md](formal-metrics.md) reports the results.
 
 Deliverables:
 

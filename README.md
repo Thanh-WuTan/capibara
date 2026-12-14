@@ -240,7 +240,7 @@ To compare rules that follow data flow with rules that only require calls in one
 | `fuzz/` | Fuzz targets. |
 | `testdata/` | The sources and built files of the test corpus, the Tigress corpus, and the pack that compares data flow rules with scope rules. |
 | `third_party/` | Vendored `lifting-bits/sleigh`, Ghidra, and CaDiCaL sources. |
-| `scripts/` | Scripts to vendor sources, build the corpus and the Tigress corpus, evaluate the metrics, fuzz, generate the function prototypes, export Ghidra's analysis for comparison, compare matches with capa, and compare rule pairs. |
+| `scripts/` | Scripts to vendor sources, build the corpus and the Tigress corpus, evaluate the metrics, compare SMT solvers, fuzz, generate the function prototypes, export Ghidra's analysis for comparison, compare matches with capa, and compare rule pairs. |
 | `docs/` | The design document and other documentation. |
 
 ## License

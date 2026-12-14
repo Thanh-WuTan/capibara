@@ -895,7 +895,7 @@ fn smt_possible(slice: &Slice, side: bool, resources: u32) -> Option<bool> {
     } else {
         solver.assert(condition.not());
     }
-    match solver.check() {
+    match capibara_interp::smt_log::check_once(&solver, "branch") {
         SatResult::Sat => Some(true),
         SatResult::Unsat => Some(false),
         SatResult::Unknown => None,
