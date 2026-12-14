@@ -1081,6 +1081,7 @@ fn explanations_are_the_same_from_the_cache_and_in_json() {
     }));
 }
 
+#[cfg(feature = "mcp")]
 #[test]
 fn serves_mcp_over_standard_input_and_output() {
     use std::io::Write;
