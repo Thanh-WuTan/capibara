@@ -184,6 +184,12 @@ fn tokenize(text: &str) -> Result<Vec<(Token, Position)>, SyntaxError> {
                                 Some('r') => '\r',
                                 Some('t') => '\t',
                                 Some('u') => {
+                                    // The escape is \u{...}: without the
+                                    // brace, the digits would start before
+                                    // the closing brace.
+                                    if characters.get(end + 2) != Some(&'{') {
+                                        return Err(error(line, column, "bad \\u escape".into()));
+                                    }
                                     let close = characters[end..]
                                         .iter()
                                         .position(|&c| c == '}')
@@ -435,7 +441,11 @@ pub struct RuleFile {
 /// Parses a rule file.
 pub fn parse(text: &str) -> Result<RuleFile, SyntaxError> {
     let tokens = tokenize(text)?;
-    let mut parser = Parser { tokens, index: 0 };
+    let mut parser = Parser {
+        tokens,
+        index: 0,
+        depth: 0,
+    };
     let mut file = RuleFile::default();
     while parser.peek() != &Token::End {
         if parser.peek() == &Token::Identifier("rule".into())
@@ -453,7 +463,11 @@ pub fn parse(text: &str) -> Result<RuleFile, SyntaxError> {
 /// commas, with an optional period at the end.
 pub fn parse_query(text: &str) -> Result<Vec<Literal>, SyntaxError> {
     let tokens = tokenize(text)?;
-    let mut parser = Parser { tokens, index: 0 };
+    let mut parser = Parser {
+        tokens,
+        index: 0,
+        depth: 0,
+    };
     if parser.peek() == &Token::End {
         return parser.error("the query is empty");
     }
@@ -470,9 +484,15 @@ pub fn parse_query(text: &str) -> Result<Vec<Literal>, SyntaxError> {
     Ok(literals)
 }
 
+/// The deepest that counts may nest. Deeper input could overflow the
+/// stack of the recursive parser and compiler.
+const MAX_NESTING: usize = 64;
+
 struct Parser {
     tokens: Vec<(Token, Position)>,
     index: usize,
+    /// How many counts enclose the literal being parsed.
+    depth: usize,
 }
 
 impl Parser {
@@ -627,6 +647,9 @@ impl Parser {
                 Ok(Literal::Negative(self.atom()?))
             }
             (Token::Identifier(word), Token::LeftParen) if word == "count" => {
+                if self.depth >= MAX_NESTING {
+                    return self.error(format!("counts nest more than {MAX_NESTING} deep"));
+                }
                 self.next();
                 self.next();
                 let mut variables = Vec::new();
@@ -648,7 +671,10 @@ impl Parser {
                     }
                 }
                 self.expect(Token::Semicolon, "; after the counted variables")?;
-                let body = self.literals()?;
+                self.depth += 1;
+                let body = self.literals();
+                self.depth -= 1;
+                let body = body?;
                 self.expect(Token::RightParen, ") after the count")?;
                 let Token::Compare(op) = self.next() else {
                     self.index -= 1;
@@ -865,5 +891,41 @@ rule host.process.download_and_execute {
             let error = parse(text).unwrap_err().to_string();
             assert!(error.contains(expected), "{text:?}: {error}");
         }
+    }
+
+    #[test]
+    fn rejects_bad_unicode_escapes() {
+        for text in [
+            r#"x("\u}")."#,
+            r#"x("\uX41}")."#,
+            r#"x("\u{zz}")."#,
+            r#"x("\u{41")."#,
+        ] {
+            let error = parse(text).unwrap_err();
+            assert!(error.message.contains("escape"), "{text}: {error}");
+        }
+        let file = parse(r#"x("\u{41}b")."#).unwrap();
+        assert_eq!(file.clauses[0].head.terms[0], Term::String("Ab".into()));
+    }
+
+    #[test]
+    fn limits_how_deep_counts_nest() {
+        let nested = |depth: usize| {
+            let mut text = String::new();
+            for _ in 0..depth {
+                text.push_str("count(X; ");
+            }
+            text.push_str("f(X)");
+            for _ in 0..depth {
+                text.push_str(") > 0");
+            }
+            text
+        };
+        assert!(parse_query(&nested(MAX_NESTING)).is_ok());
+        let error = parse_query(&nested(MAX_NESTING + 1)).unwrap_err();
+        assert!(error.message.contains("nest"), "{error}");
+        // Far deeper input fails the same way instead of overflowing the
+        // stack.
+        assert!(parse_query(&nested(100_000)).is_err());
     }
 }
