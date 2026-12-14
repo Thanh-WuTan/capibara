@@ -83,6 +83,15 @@ impl Expr {
         }
     }
 
+    /// Returns true if the expression reads memory.
+    pub(crate) fn loads_memory(&self) -> bool {
+        match self {
+            Expr::Load(..) => true,
+            Expr::Const(..) | Expr::Input(..) | Expr::Unknown => false,
+            Expr::Op(_, operands, _) => operands.iter().any(|operand| operand.loads_memory()),
+        }
+    }
+
     /// Adds the inputs that the expression depends on to `inputs`.
     pub(crate) fn inputs(&self, inputs: &mut Vec<u32>) {
         match self {

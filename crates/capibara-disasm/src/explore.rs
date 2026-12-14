@@ -107,6 +107,13 @@ struct Recovery<'a> {
     /// Resolved indirect jumps and calls, by address and the path that the
     /// value analysis followed. Later rounds usually see the same paths.
     resolutions: HashMap<(u64, u64, Vec<u64>), Resolution>,
+    /// Jump tables that a comparison bounds, by jump. A jump can be
+    /// resolved along several paths, and a path without the comparison may
+    /// give a single target or a table that reads past its end, as in
+    /// flattened code, whose dispatcher the compiler enters from each case
+    /// with a constant. A bounded table found along any path wins, in
+    /// every later round too.
+    bounded_tables: BTreeMap<u64, JumpTable>,
     drafts: BTreeMap<u64, Draft>,
     sources: BTreeMap<u64, BTreeSet<FunctionSource>>,
     rounds: usize,
@@ -202,6 +209,7 @@ impl<'a> Recovery<'a> {
                 pads.dedup();
                 pads
             },
+            bounded_tables: BTreeMap::new(),
             drafts: BTreeMap::new(),
             sources: BTreeMap::new(),
             rounds: 0,
@@ -223,11 +231,17 @@ impl<'a> Recovery<'a> {
         let mut pattern_passes = 0;
         loop {
             self.rounds += 1;
+            let tables = self.bounded_tables.len();
             self.round();
             let rejected = self.reject_guesses();
             let starts: BTreeSet<u64> = self.drafts.keys().copied().collect();
             let noreturn = self.compute_noreturn();
-            let stable = !rejected && starts == self.known_starts && noreturn == self.noreturn;
+            // A new bounded table may replace a wrong resolution that a
+            // function used before it was found, so the round runs again.
+            let stable = !rejected
+                && starts == self.known_starts
+                && noreturn == self.noreturn
+                && self.bounded_tables.len() == tables;
             self.known_starts = starts;
             self.noreturn = noreturn;
             if stable || self.rounds >= self.options.max_rounds || self.partial {
@@ -773,18 +787,26 @@ impl<'a> Recovery<'a> {
     }
 
     /// Returns the path of instructions that ends at `address`: the longest
-    /// chain of instructions, each with a single predecessor, that leads to
-    /// it. Also finds the functions on the path that load their return
+    /// chain of instructions, each with a single predecessor outside the
+    /// chain, that leads to it. Also finds the functions on the path that load their return
     /// address, which the value analysis needs.
     fn path_to(&mut self, address: u64, draft: &Draft) -> Vec<u64> {
         let predecessors = &draft.predecessors;
         let mut path = vec![address];
         let mut current = address;
         while path.len() < MAX_PATH {
-            match predecessors.get(&current).map(Vec::as_slice) {
-                Some([only]) if !path.contains(only) => {
-                    path.push(*only);
-                    current = *only;
+            // A predecessor already on the path is a loop back into it, such
+            // as a bound check that jumps to itself, so the path continues
+            // through the other one.
+            let mut outside = predecessors
+                .get(&current)
+                .into_iter()
+                .flatten()
+                .filter(|predecessor| !path.contains(predecessor));
+            match (outside.next(), outside.next()) {
+                (Some(&only), None) => {
+                    path.push(only);
+                    current = only;
                 }
                 _ => break,
             }
@@ -990,9 +1012,11 @@ impl<'a> Recovery<'a> {
         let mut guards = evaluator.guards.clone();
         let mut inputs = Vec::new();
         target.inputs(&mut inputs);
+        let got = self.got_input(&evaluator.inputs);
         // Registers that hold the same constant on every path into the
         // start of the path, such as a base address set at the start of the
         // function, become constants.
+        let mut substituted: Vec<(u32, Rc<Expr>)> = Vec::new();
         if inputs.len() > 1 {
             for &input in &inputs {
                 let crate::value::InputSource::Register(space, offset, size, 0) =
@@ -1002,23 +1026,86 @@ impl<'a> Recovery<'a> {
                 };
                 let register = Varnode::new(space, offset, size);
                 if let Some(value) = self.reaching_constant(draft, path[0], &register) {
-                    let constant = Rc::new(Expr::Const(value, size as u8));
-                    target = target.replace_input(input, &constant);
-                    for guard in &mut guards {
-                        guard.condition = guard.condition.replace_input(input, &constant);
+                    substituted.push((input, Rc::new(Expr::Const(value, size as u8))));
+                }
+            }
+        }
+        // A jump through a table whose index is a constant on the paths
+        // known so far is the dispatcher of flattened code, which the
+        // compiler enters from each case with another constant that
+        // recovery hasn't seen yet. Leaving the index free finds the whole
+        // table.
+        if !call && !substituted.is_empty() {
+            let all_constant = inputs.iter().all(|input| {
+                substituted.iter().any(|(id, _)| id == input)
+                    || got.is_some_and(|(id, _)| id == *input)
+            });
+            if all_constant {
+                for &(free_input, _) in &substituted {
+                    let mut candidate = target.clone();
+                    let mut candidate_guards = guards.clone();
+                    for (input, constant) in &substituted {
+                        if *input != free_input {
+                            candidate = candidate.replace_input(*input, constant);
+                            for guard in &mut candidate_guards {
+                                guard.condition = guard.condition.replace_input(*input, constant);
+                            }
+                        }
+                    }
+                    if let Some(table) = self.find_jump_table(
+                        draft.entry,
+                        address,
+                        &candidate,
+                        &[free_input],
+                        got,
+                        &candidate_guards,
+                    ) && table.bounded
+                        && table.cases.len() >= 2
+                    {
+                        return Resolution::Table(table);
                     }
                 }
             }
+        }
+        for (input, constant) in &substituted {
+            target = target.replace_input(*input, constant);
+            for guard in &mut guards {
+                guard.condition = guard.condition.replace_input(*input, constant);
+            }
+        }
+        if !substituted.is_empty() {
             inputs.clear();
             target.inputs(&mut inputs);
         }
-        let got = self.got_input(&evaluator.inputs);
         let free: Vec<u32> = inputs
             .iter()
             .copied()
             .filter(|&input| got.is_none_or(|(id, _)| id != input))
             .collect();
         if free.is_empty() {
+            // A constant target that a loop on the path leads to may be a
+            // dispatcher whose index is constant only on the first pass:
+            // from the loop's header, the index is free and the bound check
+            // that guards it gives the table.
+            if !call
+                && target.loads_memory()
+                && let Some(header) = (1..path.len()).rev().find(|&position| {
+                    draft
+                        .predecessors
+                        .get(&path[position])
+                        .is_some_and(|predecessors| {
+                            predecessors
+                                .iter()
+                                .any(|predecessor| path[position..].contains(predecessor))
+                        })
+                })
+                && let Resolution::Table(table) =
+                    self.analyze(draft, &path[header..], address, call)
+                && table.bounded
+                && table.cases.len() >= 2
+            {
+                return Resolution::Table(table);
+            }
             return match self.constant_target(&target, &inputs, got) {
                 CallTarget::Unknown => match self.loaded_from(&target, got) {
                     Some(slot) => Resolution::Loaded(slot),
@@ -1194,7 +1281,16 @@ impl<'a> Recovery<'a> {
     /// result, since a longer path can only add information that the
     /// analysis may fail to use.
     fn resolve_jump(&mut self, address: u64, draft: &mut Draft, work: &mut Vec<u64>, again: bool) {
-        let resolution = self.resolve(address, draft, false);
+        let resolution = match self.resolve(address, draft, false) {
+            Resolution::Table(table) if table.bounded => {
+                self.bounded_tables.insert(address, table.clone());
+                Resolution::Table(table)
+            }
+            other => match self.bounded_tables.get(&address) {
+                Some(known) => Resolution::Table(known.clone()),
+                None => other,
+            },
+        };
         if !matches!(
             resolution,
             Resolution::Unresolved
