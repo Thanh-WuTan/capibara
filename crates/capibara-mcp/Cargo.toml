@@ -1,0 +1,21 @@
+[package]
+name = "capibara-mcp"
+description = "Capibara's analysis as Model Context Protocol tools, served over standard input and output."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[dependencies]
+anyhow.workspace = true
+capibara.workspace = true
+capibara-facts.workspace = true
+capibara-loader.workspace = true
+serde_json.workspace = true
+
+[lints]
+workspace = true
+
+[dev-dependencies]
+capibara-rules.workspace = true

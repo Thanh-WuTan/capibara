@@ -136,6 +136,7 @@ dependencies = [
  "capibara-facts",
  "capibara-ir",
  "capibara-loader",
+ "capibara-mcp",
  "capibara-rules",
  "capibara-sleigh",
  "clap",
@@ -226,6 +227,18 @@ dependencies = [
  "serde",
  "sha2",
  "thiserror 2.0.21",
+]
+
+[[package]]
+name = "capibara-mcp"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "capibara",
+ "capibara-facts",
+ "capibara-loader",
+ "capibara-rules",
+ "serde_json",
 ]
 
 [[package]]

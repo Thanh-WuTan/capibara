@@ -73,6 +73,16 @@ enum Command {
     /// off.
     Cache(CacheArgs),
 
+    /// Serve the analysis over the Model Context Protocol.
+    ///
+    /// Reads JSON-RPC messages from standard input and writes answers to
+    /// standard output, one per line, for a client such as a language-model
+    /// agent. The tools analyze files, answer queries, explain matches, and
+    /// list functions, rules, and the fact schema. Tools may read only files
+    /// under the --root directories.
+    #[cfg(feature = "mcp")]
+    Mcp(McpArgs),
+
     /// Print the published schemas.
     ///
     /// The fact schema lists the predicates that rules and queries match
@@ -243,6 +253,38 @@ struct QueryArgs {
 
     /// Don't use the fact cache: analyze the file, and don't store its
     /// facts.
+    #[arg(long)]
+    no_cache: bool,
+}
+
+/// Options for the mcp command.
+#[cfg(feature = "mcp")]
+#[derive(clap::Args)]
+struct McpArgs {
+    /// A directory whose files the tools may read, with its subdirectories.
+    /// Repeat for more. Defaults to the current directory.
+    #[arg(long, value_name = "DIRECTORY")]
+    root: Vec<PathBuf>,
+
+    /// Use the rules of the pack in this directory too. Repeat for more
+    /// packs.
+    #[arg(long, value_name = "DIRECTORY")]
+    pack: Vec<PathBuf>,
+
+    /// Don't use the installed packs.
+    #[arg(long)]
+    no_installed: bool,
+
+    /// The most join steps that rule evaluation and queries may take.
+    #[arg(long, default_value_t = capibara_rules::DEFAULT_BUDGET)]
+    budget: u64,
+
+    /// The directory of installed packs. Defaults to CAPIBARA_HOME or
+    /// ~/.local/share/capibara.
+    #[arg(long, value_name = "DIRECTORY")]
+    home: Option<PathBuf>,
+
+    /// Don't use the fact cache.
     #[arg(long)]
     no_cache: bool,
 }
@@ -509,6 +551,47 @@ fn parse_address(text: &str) -> Result<u64, String> {
     parsed.map_err(|err| format!("invalid address {text:?}: {err}"))
 }
 
+#[cfg(feature = "mcp")]
+fn mcp_command(args: &McpArgs) -> anyhow::Result<()> {
+    use anyhow::Context;
+    let rules = analyze::load_rules(args.home.as_deref(), &args.pack, !args.no_installed)?;
+    let cache = analyze::open_cache(args.no_cache)?;
+    let roots = if args.root.is_empty() {
+        vec![std::env::current_dir().context("can't find the current directory")?]
+    } else {
+        args.root.clone()
+    };
+    let roots = roots
+        .iter()
+        .map(|root| {
+            root.canonicalize()
+                .with_context(|| format!("can't find {}", root.display()))
+        })
+        .collect::<anyhow::Result<Vec<_>>>()?;
+    eprintln!(
+        "capibara mcp: {} rules from {} packs; reading files under {}",
+        rules.compiled.rules.len(),
+        rules.packs.len(),
+        roots
+            .iter()
+            .map(|root| root.display().to_string())
+            .collect::<Vec<_>>()
+            .join(", ")
+    );
+    let config = capibara_mcp::Config {
+        roots,
+        budget: args.budget,
+    };
+    let session = capibara_mcp::Session::new(config, rules, cache);
+    capibara_mcp::serve(
+        std::io::BufReader::new(std::io::stdin()),
+        std::io::stdout(),
+        session,
+        std::time::Duration::from_secs(5),
+    )
+    .context("the connection failed")
+}
+
 fn schema_command(args: &SchemaArgs) -> anyhow::Result<()> {
     let text = match args.command {
         SchemaCommand::Facts { json: true } => {
@@ -533,6 +616,8 @@ fn main() -> ExitCode {
         Command::Pack(args) => pack::run_command(&args),
         Command::Cache(args) => cache::run_command(&args),
         Command::Schema(args) => schema_command(&args),
+        #[cfg(feature = "mcp")]
+        Command::Mcp(args) => mcp_command(&args),
         Command::Lift(args) => lift::run(&args),
     };
     match result {
