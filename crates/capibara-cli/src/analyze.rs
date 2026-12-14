@@ -153,10 +153,13 @@ pub(crate) fn analyze_command(args: &AnalyzeArgs) -> Result<()> {
     let data = read_file(&args.file)?;
     let raw = raw_options(args.raw, args.base, args.os);
     let profile = LibraryProfile::from(args.profile);
+    // Check the cache's settings before the analysis, which can take
+    // minutes.
+    let cache = open_cache(args.no_cache)?;
     let analyzed = analyze(&data, raw, &rules.signatures.signatures, profile)
         .with_context(|| format!("can't analyze {}", args.file.display()))?;
     // Queries and explanations of the file can reuse its facts.
-    if let Some(cache) = open_cache(args.no_cache)? {
+    if let Some(cache) = cache {
         let key = FactKey::new(&data, raw, profile, &rules.signatures);
         if let Err(error) = cache.store(&key, &analyzed.facts) {
             eprintln!(
