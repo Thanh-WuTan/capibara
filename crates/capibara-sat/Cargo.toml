@@ -1,0 +1,18 @@
+[package]
+name = "capibara-sat"
+description = "A bridge to the CaDiCaL SAT solver, with proof statistics."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[dependencies]
+cxx.workspace = true
+
+[build-dependencies]
+cc = "1"
+cxx-build.workspace = true
+
+[lints]
+workspace = true

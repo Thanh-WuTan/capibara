@@ -161,7 +161,9 @@ dependencies = [
  "capibara-ir",
  "capibara-loader",
  "capibara-platform",
+ "capibara-sat",
  "capibara-sleigh",
+ "serde",
  "z3",
 ]
 
@@ -190,11 +192,14 @@ name = "capibara-metrics"
 version = "0.1.0"
 dependencies = [
  "capibara-disasm",
+ "capibara-interp",
  "capibara-ir",
  "capibara-loader",
+ "capibara-sat",
  "capibara-sleigh",
  "iced-x86",
  "serde",
+ "z3",
 ]
 
 [[package]]
@@ -241,6 +246,15 @@ dependencies = [
  "thiserror",
  "toml",
  "yaml-rust2",
+]
+
+[[package]]
+name = "capibara-sat"
+version = "0.1.0"
+dependencies = [
+ "cc",
+ "cxx",
+ "cxx-build",
 ]
 
 [[package]]
