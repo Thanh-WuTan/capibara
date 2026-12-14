@@ -46,7 +46,7 @@ The `capibara-platform` crate embeds the x86 compiler specifications and the fil
 
 ## Updating
 
-To update CaDiCaL, change the pinned tag and commit in `scripts/vendor-cadical.sh`, run it, run `cargo test --workspace`, and update the version here and in [docs/dependencies.md](../docs/dependencies.md).
+To update CaDiCaL, change the pinned tag and commit in `scripts/vendor-cadical.sh`, run it, run `cargo test --workspace`, and update the version here.
 
 To update Sleigh and Ghidra:
 
