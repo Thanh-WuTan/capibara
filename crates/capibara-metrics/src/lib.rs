@@ -7,9 +7,11 @@
 
 mod branches;
 
+pub use capibara_interp::Outcome;
+
 pub use branches::{
     Bias, BiasMethod, BranchLimits, BranchMetrics, Decider, ProofSize, branch_metrics,
-    function_branches,
+    function_branches, sat_solver,
 };
 
 use capibara_disasm::{CallTarget, Flow, Function, Program};

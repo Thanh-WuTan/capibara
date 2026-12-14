@@ -11,9 +11,10 @@
 //! 2. An SMT solver, Z3, on the branch's slice: the expression that
 //!    computes the condition from the function's inputs. The solver
 //!    decides the branch if the condition, or its negation, has no
-//!    solution. Values that merge at joins are inputs of the slice, so the
-//!    solver sees no loop invariants; the abstract analyses may decide
-//!    branches that it doesn't.
+//!    solution. When Z3 runs out of budget, CaDiCaL tries the same question
+//!    on the bit-blasted slice. Values that merge at joins are inputs of
+//!    the slice, so the solver sees no loop invariants; the abstract
+//!    analyses may decide branches that it doesn't.
 //!
 //! The first analysis that decides a branch is its abstraction depth. A
 //! branch that no analysis decides has none.
@@ -46,6 +47,12 @@ use capibara_sat::{Answer, Solver};
 use serde::{Deserialize, Serialize};
 use z3::ast::BV;
 use z3::{Params, SatResult};
+
+/// Returns the name and version of the SAT solver whose proofs the proof
+/// size metric counts.
+pub fn sat_solver() -> String {
+    format!("CaDiCaL {}", capibara_sat::CADICAL_VERSION)
+}
 
 /// An analysis in the series that the abstraction depth metric uses, in
 /// order of cost.
@@ -173,6 +180,30 @@ impl BranchMetrics {
     /// branch.
     pub fn depth(&self) -> Option<Decider> {
         self.decided_by.first().copied()
+    }
+
+    /// Returns the name of the outcome that reports and facts use: taken,
+    /// not_taken, unreachable, or unknown.
+    pub fn outcome_name(&self) -> &'static str {
+        match self.outcome {
+            Outcome::Taken => "taken",
+            Outcome::NotTaken => "not_taken",
+            Outcome::Unreachable => "unreachable",
+            Outcome::Unknown => "unknown",
+        }
+    }
+}
+
+impl BiasMethod {
+    /// Returns the name that reports use.
+    pub fn name(self) -> &'static str {
+        match self {
+            BiasMethod::Exact => "exact",
+            BiasMethod::Sampled => "sampled",
+            BiasMethod::Counted => "counted",
+            BiasMethod::Estimated => "estimated",
+            BiasMethod::Bounded => "bounded",
+        }
     }
 }
 
@@ -380,6 +411,22 @@ fn slice_metrics(
             possible[usize::from(side)] = smt_possible(&slice, side, limits.solver_resources);
         }
     }
+    // When Z3 runs out of budget, CaDiCaL may still prove the unseen side
+    // impossible on the bit-blasted circuit: no solution to count.
+    let seen_one_side = sampled.as_ref().is_some_and(|sampled| {
+        !sampled.exact && (sampled.taken == 0 || sampled.taken == sampled.total)
+    });
+    // The count, kept for the bias.
+    let mut counted: Option<(bool, Option<Count>)> = None;
+    for side in [false, true] {
+        if possible[usize::from(side)].is_none() && seen_one_side {
+            let result = count(&slice, &demanded, side, limits, branch.address);
+            if let Some(Count::Exact(0)) = result {
+                possible[usize::from(side)] = Some(false);
+            }
+            counted = Some((side, result));
+        }
+    }
     // The solver decides the branch if one side is impossible.
     let impossible = [false, true]
         .into_iter()
@@ -420,7 +467,11 @@ fn slice_metrics(
     // Both sides are possible, but the samples saw only one: count the
     // rare side.
     let rare = sampled.taken == 0;
-    let share = match count(&slice, &demanded, rare, limits, branch.address) {
+    let result = match counted {
+        Some((side, result)) if side == rare => result,
+        _ => count(&slice, &demanded, rare, limits, branch.address),
+    };
+    let share = match result {
         Some(Count::Exact(solutions)) => Some((
             solutions as f64 * (-(bits as f64)).exp2(),
             BiasMethod::Counted,

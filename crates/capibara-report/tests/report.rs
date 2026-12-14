@@ -1,10 +1,12 @@
 //! Tests of the report forms.
 
-use capibara_metrics::{FileMetrics, SectionEntropy};
+use capibara_metrics::{
+    Bias, BiasMethod, BranchMetrics, Decider, FileMetrics, Outcome, ProofSize, SectionEntropy,
+};
 use capibara_report::{
-    Analysis, Capability, HiddenCount, HiddenFeatures, Location, Metrics, NormalizationReport,
-    PackInfo, PackingSign, RecoveredImport, RecoveredString, Report, SCHEMA_VERSION, Sample,
-    VerdictCounts,
+    Analysis, BranchSummary, Capability, HiddenCount, HiddenFeatures, Location, Metrics,
+    NormalizationReport, PackInfo, PackingSign, RecoveredImport, RecoveredString, Report,
+    SCHEMA_VERSION, Sample, VerdictCounts,
 };
 
 fn report() -> Report {
@@ -113,9 +115,75 @@ fn report() -> Report {
                 strings: HiddenCount::new(2, ["stack_strings"]),
                 rule_matches: HiddenCount::new(5, ["api_hashing"]),
             }),
+            branches: Some(BranchSummary::new(&branches(), "CaDiCaL 3.0.1", |entry| {
+                (entry == 0x1000).then(|| "main".to_string())
+            })),
         },
         warnings: vec!["a warning".into()],
     }
+}
+
+/// Four branches: one that constants decide, one that only the solver
+/// decides, one with an even bias, and one with an extreme bias.
+fn branches() -> Vec<BranchMetrics> {
+    let branch =
+        |address: u64, decided_by: Vec<Decider>, outcome: Outcome, taken: f64| BranchMetrics {
+            address,
+            function: 0x1000,
+            decided_by,
+            outcome,
+            input_bits: Some(32),
+            bias: Some(Bias {
+                taken,
+                method: BiasMethod::Exact,
+            }),
+            proof: None,
+        };
+    let mut solved = branch(0x1020, vec![Decider::Smt], Outcome::Taken, 1.0);
+    solved.proof = Some(ProofSize {
+        conflicts: 7,
+        clauses: 30,
+        literals: 90,
+        variables: 100,
+        formula_clauses: 400,
+        complete: true,
+    });
+    vec![
+        branch(
+            0x1010,
+            vec![Decider::Constants, Decider::Smt],
+            Outcome::NotTaken,
+            0.0,
+        ),
+        solved,
+        branch(0x1030, vec![], Outcome::Unknown, 0.5),
+        branch(0x1040, vec![], Outcome::Unknown, 2f64.powi(-32)),
+    ]
+}
+
+#[test]
+fn branches_are_summarized() {
+    let summary = BranchSummary::new(&branches(), "CaDiCaL 3.0.1", |_| None);
+    assert_eq!(summary.branches, 4);
+    assert_eq!(
+        (
+            summary.depth.constants,
+            summary.depth.smt,
+            summary.depth.undecided
+        ),
+        (1, 1, 2)
+    );
+    assert_eq!((summary.bias.balanced, summary.bias.extreme), (1, 1));
+    assert_eq!((summary.proofs.proofs, summary.proofs.clauses), (1, 30));
+    // The decided branches and the extreme one are listed.
+    let listed: Vec<&str> = summary
+        .listed
+        .iter()
+        .map(|branch| branch.address.as_str())
+        .collect();
+    assert_eq!(listed, ["0x1010", "0x1020", "0x1040"]);
+    assert_eq!(summary.functions[0].deepest.as_deref(), Some("smt"));
+    assert_eq!(summary.functions[0].decided, 2);
 }
 
 #[test]
@@ -160,5 +228,21 @@ fn text_summarizes_the_report() {
     );
     assert!(text.contains("UPX1 7.90"), "{text}");
     assert!(text.contains("25.0% of calls indirect"), "{text}");
+    assert!(
+        text.contains(
+            "abstraction depth      2 of 4 branches decided: 1 by constants, 1 by the solver"
+        ),
+        "{text}"
+    );
+    assert!(
+        text.contains(
+            "branch bias            of 2 undecided, 1 balanced, 0 skewed, 0 rare, 1 extreme"
+        ),
+        "{text}"
+    );
+    assert!(
+        text.contains("proof size             1 proofs, 7 conflicts, 30 derived clauses, largest 30 (CaDiCaL 3.0.1)"),
+        "{text}"
+    );
     assert!(text.ends_with("warnings\n  a warning\n"), "{text}");
 }

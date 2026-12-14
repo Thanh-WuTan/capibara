@@ -211,6 +211,7 @@ dependencies = [
  "capibara-interp",
  "capibara-ir",
  "capibara-loader",
+ "capibara-metrics",
  "capibara-platform",
  "capibara-sleigh",
 ]

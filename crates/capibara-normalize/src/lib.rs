@@ -24,7 +24,10 @@
 //! it have the source of the pass that explains them, and other new facts
 //! of the repeated recovery have the source `recovery`.
 
+mod branches;
 mod roots;
+
+pub use branches::{CONSTANT_BRANCHES, add_branch_facts};
 
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 

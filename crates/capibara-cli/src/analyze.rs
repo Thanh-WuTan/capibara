@@ -1,6 +1,6 @@
 //! The `analyze` and `extract` commands.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashSet};
 use std::io::Write;
 use std::path::Path;
 
@@ -14,9 +14,12 @@ use capibara_interp::{
 };
 use capibara_ir::Lifter;
 use capibara_loader::{Arch, EntryKind, Format, Image};
-use capibara_metrics::{FileMetrics, FunctionMetrics, classical};
+use capibara_metrics::{
+    BranchLimits, BranchMetrics, FileMetrics, FunctionMetrics, branch_metrics, classical,
+    sat_solver,
+};
 use capibara_report::{
-    Analysis, Capability, ChainStep, FunctionReport, InputValue, Location, Metrics,
+    Analysis, BranchSummary, Capability, ChainStep, FunctionReport, InputValue, Location, Metrics,
     NormalizationReport, PackInfo, PackingSign, RecoveredImport, RecoveredString, Report, Sample,
     VerdictCounts, WitnessReport, address,
 };
@@ -36,25 +39,63 @@ pub(crate) struct Analyzed {
     pub(crate) normalization: Option<capibara_normalize::Summary>,
     /// The classical metrics of the file as it is, before normalization.
     pub(crate) classical: (FileMetrics, Vec<FunctionMetrics>),
+    /// The metrics of the conditional branches, if they were computed.
+    pub(crate) branches: Option<Vec<BranchMetrics>>,
+    /// The edges that constant branches never take, as pairs of block
+    /// addresses.
+    pub(crate) infeasible: HashSet<(u64, u64)>,
 }
 
-/// Returns the normalization options of a profile, or None for profiles
-/// that skip normalization.
-pub(crate) fn normalization_options(profile: Profile) -> Option<capibara_normalize::Options> {
-    match profile {
-        Profile::Fast => None,
-        Profile::Default => Some(capibara_normalize::Options::default()),
-        Profile::Deep => Some(capibara_normalize::Options {
-            emulation: capibara_interp::EmulationLimits {
-                steps: 5_000_000,
-                depth: 16,
-                idle: 2_000_000,
+/// What a profile runs after code recovery and fact extraction.
+pub(crate) struct Passes {
+    /// The normalization passes of M3, if they run.
+    pub(crate) normalization: Option<capibara_normalize::Options>,
+    /// The branch metrics and the constant branches pass, if they run.
+    pub(crate) branches: Option<BranchLimits>,
+}
+
+impl Passes {
+    /// The passes of a profile.
+    pub(crate) fn of(profile: Profile) -> Passes {
+        match profile {
+            Profile::Fast => Passes::none(),
+            Profile::Default => Passes {
+                normalization: Some(capibara_normalize::Options::default()),
+                branches: Some(BranchLimits::default()),
             },
-            max_roots: 2048,
-            max_steps: 200_000_000,
-            max_rounds: 5,
-            ..capibara_normalize::Options::default()
-        }),
+            Profile::Deep => Passes {
+                normalization: Some(capibara_normalize::Options {
+                    emulation: capibara_interp::EmulationLimits {
+                        steps: 5_000_000,
+                        depth: 16,
+                        idle: 2_000_000,
+                    },
+                    max_roots: 2048,
+                    max_steps: 200_000_000,
+                    max_rounds: 5,
+                    ..capibara_normalize::Options::default()
+                }),
+                branches: Some(BranchLimits::deep()),
+            },
+        }
+    }
+
+    /// No passes: the facts of the file as it is.
+    pub(crate) fn none() -> Passes {
+        Passes {
+            normalization: None,
+            branches: None,
+        }
+    }
+
+    /// The passes of the default profile, or none when the user turns
+    /// normalization off.
+    pub(crate) fn unless(no_normalize: bool) -> Passes {
+        if no_normalize {
+            Passes::none()
+        } else {
+            Passes::of(Profile::Default)
+        }
     }
 }
 
@@ -71,14 +112,13 @@ pub(crate) fn pack_signatures(packs: &[Pack]) -> Result<Signatures> {
 }
 
 /// Loads a file, recovers its code, and extracts its facts, identifying
-/// library functions with `signatures`, then normalizes it with
-/// `normalization` unless that is None.
+/// library functions with `signatures`, then runs the `passes`.
 pub(crate) fn analyze_file(
     path: &Path,
     raw: Option<(RawArch, Option<RawOs>)>,
     base: u64,
     signatures: &Signatures,
-    normalization: Option<&capibara_normalize::Options>,
+    passes: &Passes,
 ) -> Result<Analyzed> {
     let data = std::fs::read(path).with_context(|| format!("can't read {}", path.display()))?;
     let image = match raw {
@@ -105,33 +145,54 @@ pub(crate) fn analyze_file(
     let facts = extract_with_signatures(&data, &image, &program, sleigh.language(), signatures);
     let language = sleigh.language().clone();
     let metrics = classical(&image, &program);
-    let Some(options) = normalization else {
-        return Ok(Analyzed {
+    let mut analyzed = match &passes.normalization {
+        None => Analyzed {
             image,
             program,
             facts,
             language,
             normalization: None,
             classical: metrics,
-        });
+            branches: None,
+            infeasible: HashSet::new(),
+        },
+        Some(options) => {
+            let normalized = capibara_normalize::normalize(
+                &data,
+                image,
+                program,
+                facts,
+                &mut sleigh,
+                signatures,
+                options,
+            );
+            Analyzed {
+                image: normalized.image,
+                program: normalized.program,
+                facts: normalized.facts,
+                language,
+                normalization: Some(normalized.summary),
+                classical: metrics,
+                branches: None,
+                infeasible: HashSet::new(),
+            }
+        }
     };
-    let normalized = capibara_normalize::normalize(
-        &data,
-        image,
-        program,
-        facts,
-        &mut sleigh,
-        signatures,
-        options,
-    );
-    Ok(Analyzed {
-        image: normalized.image,
-        program: normalized.program,
-        facts: normalized.facts,
-        language,
-        normalization: Some(normalized.summary),
-        classical: metrics,
-    })
+    if let Some(limits) = &passes.branches {
+        // On the code as normalization left it, which may have more
+        // functions than the file showed at first.
+        let branches = branch_metrics(
+            &analyzed.image,
+            &analyzed.program,
+            &analyzed.language,
+            limits,
+        );
+        let infeasible =
+            capibara_normalize::add_branch_facts(&mut analyzed.facts, &analyzed.program, &branches);
+        analyzed.infeasible = infeasible.into_iter().collect();
+        analyzed.branches = Some(branches);
+    }
+    Ok(analyzed)
 }
 
 /// The metadata that snapshots record.
@@ -155,13 +216,12 @@ pub(crate) fn extract_command(args: &ExtractArgs) -> Result<()> {
         packs.push(load_pack(directory)?);
     }
     let signatures = pack_signatures(&packs)?;
-    let normalization = (!args.no_normalize).then(capibara_normalize::Options::default);
     let analyzed = analyze_file(
         &args.file,
         args.raw.map(|arch| (arch, args.os)),
         args.base,
         &signatures,
-        normalization.as_ref(),
+        &Passes::unless(args.no_normalize),
     )?;
     let metadata = snapshot_metadata(&analyzed.image);
     let mut out: Box<dyn Write> = match &args.output {
@@ -280,13 +340,12 @@ pub(crate) fn analyze_command(args: &AnalyzeArgs) -> Result<()> {
     let packs = gather_packs(&store, &args.pack, !args.no_installed)?;
     let compiled = compile_packs(&packs)?;
     let signatures = pack_signatures(&packs)?;
-    let normalization = normalization_options(args.profile);
     let analyzed = analyze_file(
         &args.file,
         args.raw.map(|arch| (arch, args.os)),
         args.base,
         &signatures,
-        normalization.as_ref(),
+        &Passes::of(args.profile),
     )?;
     let report = build_report(&analyzed, &packs, &compiled, args.budget, args.profile)?;
     let text = if args.json {
@@ -336,7 +395,7 @@ impl<'a> Verdicts<'a> {
         );
         let mut seen = std::collections::HashSet::new();
         roots.retain(|root| seen.insert(*root));
-        let reachability = Reachability::new(&analyzed.program, &roots);
+        let reachability = Reachability::without(&analyzed.program, &roots, &analyzed.infeasible);
         let context = SearchContext::new(image, &analyzed.program, &analyzed.language, roots);
         let (limits, searches_left) = match profile {
             Profile::Fast => (None, None),
@@ -505,6 +564,8 @@ fn build_report(
         language: _,
         normalization,
         classical: (file_metrics, function_metrics),
+        branches,
+        infeasible: _,
     } = analyzed;
     let result = run(compiled, facts, budget)?;
     let hidden = match normalization {
@@ -698,6 +759,9 @@ fn build_report(
             file: file_metrics.clone(),
             functions,
             hidden_features: hidden.map(|hidden| hidden.features),
+            branches: branches
+                .as_ref()
+                .map(|branches| BranchSummary::new(branches, &sat_solver(), name_of)),
         },
         warnings,
     })
