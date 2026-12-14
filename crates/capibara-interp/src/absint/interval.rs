@@ -297,14 +297,16 @@ impl Lattice for Intervals {
                 }
                 _ => top,
             },
-            (Opcode::IntDiv, [a, b]) => match (a.low.checked_div(b.high), a.high.checked_div(b.low)) {
-                // The divisor is never zero.
-                (Some(low), Some(high)) => Interval::new(size, low, high),
-                // It may be zero, and a / 0 is all ones.
-                (Some(low), None) => Interval::new(size, low, full),
-                // It is always zero.
-                (None, _) => Intervals::constant(full, size),
-            },
+            (Opcode::IntDiv, [a, b]) => {
+                match (a.low.checked_div(b.high), a.high.checked_div(b.low)) {
+                    // The divisor is never zero.
+                    (Some(low), Some(high)) => Interval::new(size, low, high),
+                    // It may be zero, and a / 0 is all ones.
+                    (Some(low), None) => Interval::new(size, low, full),
+                    // It is always zero.
+                    (None, _) => Intervals::constant(full, size),
+                }
+            }
             (Opcode::IntRem, [a, b]) => {
                 if b.low > 0 && a.high < b.low {
                     **a

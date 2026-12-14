@@ -12,7 +12,7 @@
 //! values decide, so the emulator finds what the program computes on that
 //! path only.
 
-use std::collections::{BTreeSet, HashMap, HashSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
 use capibara_disasm::Program;
 use capibara_ir::{CallModel, Instruction, LanguageInfo, Lifter, Varnode};
@@ -135,6 +135,9 @@ pub struct Emulation {
     pub steps: usize,
     /// Why the emulation ended, if it did.
     pub end: Option<End>,
+    /// The conditional jumps that ran, by address, and the directions
+    /// they went: bit 0 for taken and bit 1 for not taken.
+    pub branches: BTreeMap<u64, u8>,
 }
 
 /// The code to run: the instructions of the recovered program, and others
@@ -179,12 +182,23 @@ impl Code<'_> {
 /// Supplies the model's memory and makes every choice from the numbers.
 struct SystemDriver<'s> {
     system: &'s mut System,
+    /// The seed of the values of registers that a run reads before writing
+    /// them, or 0 for zeros.
+    seed: u64,
 }
 
 impl Driver<Numbers> for SystemDriver<'_> {
     fn initial_register(&mut self, domain: &mut Numbers, name: &str, size: u32) -> Concrete {
         let value = match name {
             "FS_OFFSET" | "GS_OFFSET" => self.system.thread_block(),
+            _ if self.seed != 0 => {
+                // FNV-1a over the name, mixed with the seed.
+                let mut hash = 0xcbf2_9ce4_8422_2325u64 ^ self.seed;
+                for byte in name.bytes() {
+                    hash = (hash ^ u64::from(byte)).wrapping_mul(0x0100_0000_01b3);
+                }
+                hash ^ (hash >> 29)
+            }
             _ => 0,
         };
         domain.constant(u128::from(value), size)
@@ -243,6 +257,8 @@ pub struct Emulator<'a> {
     /// strings that the program assembles from its own strings, such as
     /// formatted messages, from hidden ones.
     known_grams: HashSet<[u8; GRAM]>,
+    /// The seed of initial register values, or 0 for zeros.
+    register_seed: u64,
 }
 
 /// The length of the runs of known strings that a recovered string may
@@ -319,6 +335,7 @@ impl<'a> Emulator<'a> {
                 })
                 .collect(),
             known_strings,
+            register_seed: 0,
         }
     }
 
@@ -376,6 +393,14 @@ impl<'a> Emulator<'a> {
             Arch::X86 => "EAX",
             Arch::X86_64 => "RAX",
         }
+    }
+
+    /// Gives the registers that a run reads before writing them, such as
+    /// a function's arguments, values made from a seed instead of zero.
+    /// Tests use it to run functions on different inputs. The stack
+    /// pointer and the thread block registers keep their model values.
+    pub fn set_register_seed(&mut self, seed: u64) {
+        self.register_seed = seed;
     }
 
     /// Emulates the function at `entry` within `limits`.
@@ -493,6 +518,7 @@ impl<'a> Emulator<'a> {
             let exit = {
                 let mut driver = SystemDriver {
                     system: &mut run.system,
+                    seed: self.register_seed,
                 };
                 run.machine
                     .execute(&mut run.domain, &mut driver, instruction)
@@ -512,15 +538,13 @@ impl<'a> Emulator<'a> {
                     target
                 }
                 Exit::Conditional { condition, target } => {
-                    if run
-                        .domain
-                        .known(&condition)
-                        .is_some_and(|value| value & 1 == 1)
-                    {
-                        target
-                    } else {
-                        next
+                    let known = run.domain.known(&condition);
+                    let taken = known.is_some_and(|value| value & 1 == 1);
+                    if known.is_some() {
+                        *run.found.branches.entry(address).or_default() |=
+                            if taken { 1 } else { 2 };
                     }
+                    if taken { target } else { next }
                 }
                 Exit::Indirect(target) => {
                     run.transfer = (address, false);
@@ -606,6 +630,7 @@ impl<'a> Emulator<'a> {
         let varnode: Varnode = register.varnode;
         let mut driver = SystemDriver {
             system: &mut run.system,
+            seed: self.register_seed,
         };
         run.machine
             .read(&mut run.domain, &mut driver, &varnode)
@@ -617,6 +642,7 @@ impl<'a> Emulator<'a> {
     fn read_memory(&self, run: &mut Run, address: u64, size: u32) -> u64 {
         let mut driver = SystemDriver {
             system: &mut run.system,
+            seed: self.register_seed,
         };
         run.machine
             .load(&mut run.domain, &mut driver, address, size)
