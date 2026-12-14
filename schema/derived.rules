@@ -35,17 +35,39 @@ flows(A, C) :- flows(A, X), call_flow(_, X, P), flows_locally(P, C).
 # always goes the other way makes infeasible.
 feasible_edge(B, C) :- edge(B, C, _), not infeasible_edge(B, C).
 
+# The blocks of function F that its entry reaches through any edges, and
+# through feasible edges only.
+entry_reaches(F, F) :- function(F).
+entry_reaches(F, C) :- entry_reaches(F, B), edge(B, C, _), block(C, F).
+entry_reaches_feasibly(F, F) :- function(F).
+entry_reaches_feasibly(F, C) :-
+  entry_reaches_feasibly(F, B),
+  feasible_edge(B, C),
+  block(C, F).
+
+# A block of function F that constant branches make dead: the entry reaches
+# it, but only through infeasible edges. Blocks that code recovery found
+# without an edge to them, such as targets of unresolved jumps, aren't
+# dead, since the edges that reach them are unknown.
+dead_block(B, F) :- entry_reaches(F, B), not entry_reaches_feasibly(F, B).
+
 # A function that execution can reach from an entry point of the file,
-# through calls in reachable code. Functions whose address the program
+# through calls outside dead blocks. Functions whose address the program
 # takes count as entry points, since indirect calls and callbacks can reach
 # them.
 reachable_function(F) :- entry(F, _), function(F).
 reachable_function(F) :- address_taken(F).
-reachable_function(G) :- reachable(S), call(S, G).
+reachable_function(G) :-
+  reachable_function(F),
+  call(S, G),
+  in_function(S, F),
+  in_block(S, B),
+  block(B, F),
+  not dead_block(B, F).
 
-# A block that execution can reach from an entry point.
-reachable_block(F) :- reachable_function(F).
-reachable_block(C) :- reachable_block(B), feasible_edge(B, C).
+# A block that execution can reach from an entry point: a block of a
+# reachable function that isn't dead there.
+reachable_block(B) :- reachable_function(F), block(B, F), not dead_block(B, F).
 
 # An instruction that execution can reach from an entry point.
 reachable(S) :- in_block(S, B), reachable_block(B).

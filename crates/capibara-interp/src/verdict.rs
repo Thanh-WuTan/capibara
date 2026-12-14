@@ -19,8 +19,7 @@ use crate::search::{Context, Limits, Search, Target, Witness, find_witness};
 
 /// The functions and blocks that execution can reach from the entry
 /// points. This is the definition of reachable_function and
-/// reachable_block in the schema's derived predicates, computed directly:
-/// calls count only in reached blocks, and infeasible edges don't count.
+/// reachable_block in the schema's derived predicates, computed directly.
 #[derive(Clone, Debug, Default)]
 pub struct Reachability {
     blocks: BTreeSet<u64>,
@@ -32,10 +31,13 @@ impl Reachability {
         Reachability::without(program, roots, &HashSet::new())
     }
 
-    /// Computes what `roots` reach through calls and tail calls in reached
-    /// blocks and through edges, except the `infeasible` edges, given as
-    /// pairs of block addresses: the edges that the branches that always
-    /// go the other way never take.
+    /// Computes what `roots` reach through calls and tail calls and through
+    /// the blocks of reached functions, except the code that the
+    /// `infeasible` edges make dead. The edges are pairs of block addresses:
+    /// the edges that branches that always go the other way never take. A
+    /// block is dead if the function's entry reaches it, but only through
+    /// infeasible edges; blocks without a known edge to them stay
+    /// reachable, since recovery may not know every edge.
     pub fn without(
         program: &Program,
         roots: &[u64],
@@ -48,32 +50,41 @@ impl Reachability {
             .copied()
             .filter(|root| program.functions.contains_key(root))
             .collect();
-        while let Some(entry) = queue.pop_front() {
-            if !functions.insert(entry) {
-                continue;
-            }
-            let function = &program.functions[&entry];
-            let mut work = vec![entry];
+        let walk = |function: &capibara_disasm::Function, feasible_only: bool| {
             let mut reached = BTreeSet::new();
+            let mut work = vec![function.entry];
             while let Some(start) = work.pop() {
                 if !reached.insert(start) {
                     continue;
                 }
                 if let Some(block) = function.block(start) {
-                    work.extend(
-                        block
-                            .successors
-                            .iter()
-                            .map(|edge| edge.target)
-                            .filter(|&target| !infeasible.contains(&(start, target))),
-                    );
+                    work.extend(block.successors.iter().map(|edge| edge.target).filter(
+                        |&target| !feasible_only || !infeasible.contains(&(start, target)),
+                    ));
                 }
             }
-            // Calls in the blocks that the function reaches.
-            let instructions: HashSet<u64> = function
+            reached
+        };
+        while let Some(entry) = queue.pop_front() {
+            if !functions.insert(entry) {
+                continue;
+            }
+            let function = &program.functions[&entry];
+            let dead: BTreeSet<u64> = if infeasible.is_empty() {
+                BTreeSet::new()
+            } else {
+                let all = walk(function, false);
+                let feasible = walk(function, true);
+                all.difference(&feasible).copied().collect()
+            };
+            let live: Vec<&capibara_disasm::Block> = function
                 .blocks
                 .iter()
-                .filter(|block| reached.contains(&block.start))
+                .filter(|block| !dead.contains(&block.start))
+                .collect();
+            // Calls outside dead blocks.
+            let instructions: HashSet<u64> = live
+                .iter()
                 .flat_map(|block| block.instructions.iter().copied())
                 .collect();
             for call in &function.calls {
@@ -84,7 +95,8 @@ impl Reachability {
                     queue.push_back(target);
                 }
             }
-            blocks.extend(reached);
+            blocks.insert(entry);
+            blocks.extend(live.iter().map(|block| block.start));
         }
         Reachability { blocks }
     }
