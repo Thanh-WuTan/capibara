@@ -842,11 +842,6 @@ Capibara is evaluated against capa on three questions.
 
 [normalization.md](normalization.md) and [formal-metrics.md](formal-metrics.md) give the results on obfuscated programs.
 
-## Open questions
-
-- Should Capibara patch the vendored x86 specification for the bugs that the comparison with iced-x86 found, or only report them upstream and work around them?
-- How can Capibara build a corpus of obfuscated programs that may be published, so that others can compare their tools on it? The corpus that the metrics were measured on isn't in the repository.
-
 ## Glossary
 
 | Term | Meaning |
