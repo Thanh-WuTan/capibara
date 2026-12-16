@@ -385,6 +385,10 @@ fn reports_errors() {
 
 #[test]
 fn cancelled_requests_get_no_answer() {
+    // The analysis must run long enough for the cancellation to arrive
+    // while it runs. A missing file fails at once, before the reader sees
+    // the cancellation, and a request that ended may be answered.
+    capibara_testdata::require!();
     let obfuscated = file("obfuscated-pe-x86_64.exe");
     let messages = exchange(
         &[
