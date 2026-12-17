@@ -526,6 +526,30 @@ fn doesnt_explore_text_that_code_points_to() {
     assert_eq!(pointing.decoded, not_pointing.decoded);
 }
 
+#[test]
+fn rejects_guesses_that_run_into_zeros() {
+    // A short string, zeros, and UTF-16 text, which doesn't start like text.
+    let mut data = b"Name\0\0\0\0\0\0\0\0".to_vec();
+    data.extend(
+        "ReceiveIndication"
+            .encode_utf16()
+            .flat_map(u16::to_le_bytes),
+    );
+    let image = raw_x86(&[
+        // push 0x1040; call 0x1020; ret
+        (
+            0x00,
+            &[
+                0x68, 0x40, 0x10, 0x00, 0x00, 0xe8, 0x16, 0x00, 0x00, 0x00, 0xc3,
+            ],
+        ),
+        (0x20, &[0xc3]),
+        (0x40, &data),
+    ]);
+    let program = recover_image(&image);
+    assert!(!program.functions.contains_key(&0x1040));
+}
+
 /// Inputs that once broke code recovery, found by the fuzzer in fuzz/. The
 /// first byte selects the architecture, as in the fuzz target, and the
 /// rest is code at 0x1000.

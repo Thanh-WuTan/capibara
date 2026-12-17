@@ -48,6 +48,8 @@ struct Draft {
     loads: BTreeMap<u64, u64>,
     invalid: BTreeSet<u64>,
     returns_directly: bool,
+    /// True if only guesses suggest the function.
+    guess: bool,
 }
 
 impl Draft {
@@ -630,6 +632,10 @@ impl<'a> Recovery<'a> {
     fn explore(&mut self, entry: u64) -> Draft {
         let mut draft = Draft {
             entry,
+            guess: self
+                .sources
+                .get(&entry)
+                .is_some_and(|sources| sources.iter().all(|source| source.is_guess())),
             ..Draft::default()
         };
         let mut work = vec![entry];
@@ -712,6 +718,15 @@ impl<'a> Recovery<'a> {
         let mut address = start;
         loop {
             if draft.instructions.contains(&address) {
+                return;
+            }
+            // Two zero bytes decode as add [eax], al, which compilers don't
+            // emit but padding and the ends of strings hold, so a guess that
+            // reaches them is data. Stopping there keeps from exploring data
+            // that runs on for thousands of instructions.
+            let mut bytes = [0xffu8; 2];
+            if draft.guess && self.image.read(address, &mut bytes) && bytes == [0, 0] {
+                draft.invalid.insert(address);
                 return;
             }
             let Some(insn) = self.insn(address) else {
