@@ -505,6 +505,27 @@ fn finds_functions_from_constants_in_code() {
     assert!(!program.functions.contains_key(&0x100a));
 }
 
+#[test]
+fn doesnt_explore_text_that_code_points_to() {
+    // UTF-16 text, as 32-bit Windows files keep in .text, decodes as
+    // instructions.
+    let text: Vec<u8> = "RasInitializeNoWait failed"
+        .encode_utf16()
+        .flat_map(u16::to_le_bytes)
+        .collect();
+    let recover_pushing = |value: [u8; 4]| {
+        // push value; call 0x1020; ret
+        let mut code = vec![0x68];
+        code.extend(value);
+        code.extend([0xe8, 0x16, 0x00, 0x00, 0x00, 0xc3]);
+        recover_image(&raw_x86(&[(0x00, &code), (0x20, &[0xc3]), (0x40, &text)]))
+    };
+    let pointing = recover_pushing([0x40, 0x10, 0x00, 0x00]);
+    let not_pointing = recover_pushing([0x00; 4]);
+    assert!(!pointing.functions.contains_key(&0x1040));
+    assert_eq!(pointing.decoded, not_pointing.decoded);
+}
+
 /// Inputs that once broke code recovery, found by the fuzzer in fuzz/. The
 /// first byte selects the architecture, as in the fuzz target, and the
 /// rest is code at 0x1000.
