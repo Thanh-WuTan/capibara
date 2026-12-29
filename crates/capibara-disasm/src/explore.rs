@@ -294,7 +294,10 @@ impl<'a> Recovery<'a> {
 
     /// Adds the addresses that relocated pointers and instruction constants
     /// hold, when they point at code outside every known function. Returns
-    /// true if it added any.
+    /// true if it added any. Addresses that start like data are left out
+    /// before exploring them, which `reject_guesses` would do after: text
+    /// decodes as long runs of instructions, and 32-bit Windows files keep
+    /// it in .text, where every string that code points to would be explored.
     fn add_pointer_starts(&mut self) -> bool {
         let covered: HashSet<u64> = self
             .drafts
@@ -336,6 +339,7 @@ impl<'a> Recovery<'a> {
                 || self.rejected.contains(&target)
                 || !self.image.is_executable(target)
                 || self.inside_instruction(target, &covered)
+                || self.starts_like_data(target)
             {
                 continue;
             }
@@ -353,6 +357,7 @@ impl<'a> Recovery<'a> {
                 || self.rejected.contains(&target)
                 || !self.image.is_executable(target)
                 || self.inside_instruction(target, &covered)
+                || self.starts_like_data(target)
             {
                 continue;
             }
