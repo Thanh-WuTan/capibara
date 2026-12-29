@@ -231,6 +231,7 @@ impl<'a> Recovery<'a> {
         self.known_starts = self.initial.keys().copied().collect();
         let mut pointer_passes = 0;
         let mut pattern_passes = 0;
+        let mut cleanup_rounds = 0;
         loop {
             self.rounds += 1;
             let tables = self.bounded_tables.len();
@@ -253,6 +254,16 @@ impl<'a> Recovery<'a> {
                 }
                 if pattern_passes < 2 && !self.partial && self.add_pattern_starts() {
                     pattern_passes += 1;
+                    continue;
+                }
+                // The drafts still hold the guesses just rejected and what
+                // they called, until a round runs without them. That round
+                // can reject more: in a chain of guesses that call each
+                // other, each round rejects only the first. A file can hold
+                // a chain of any length, so the number of these rounds is
+                // limited too.
+                if rejected && !self.partial && cleanup_rounds < self.options.max_rounds {
+                    cleanup_rounds += 1;
                     continue;
                 }
                 break;

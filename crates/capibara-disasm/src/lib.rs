@@ -107,7 +107,9 @@ pub struct Options {
     /// The most instructions to decode. Recovery stops and marks the result
     /// as partial when it runs out.
     pub max_instructions: usize,
-    /// The most rounds of recovery.
+    /// The most rounds until the function starts are stable. Starts that
+    /// pointers and patterns suggest add up to four rounds, and leaving out
+    /// rejected guesses at most as many as this again.
     pub max_rounds: usize,
     /// The most cases in one jump table.
     pub max_jump_table_cases: usize,

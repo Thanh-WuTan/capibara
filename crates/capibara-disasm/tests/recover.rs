@@ -252,6 +252,75 @@ fn stops_when_the_budget_runs_out() {
 }
 
 #[test]
+fn drops_rejected_guesses_at_the_round_limit() {
+    let image = raw_x86(&[
+        // push 0x1040; call 0x1020; ret
+        (
+            0x00,
+            &[
+                0x68, 0x40, 0x10, 0x00, 0x00, 0xe8, 0x16, 0x00, 0x00, 0x00, 0xc3,
+            ],
+        ),
+        (0x20, &[0xc3]),
+        // call 0x1060; jmp 0x9000, out of the image, so the guess is rejected.
+        (
+            0x40,
+            &[0xe8, 0x1b, 0x00, 0x00, 0x00, 0xe9, 0xb6, 0x7f, 0x00, 0x00],
+        ),
+        (0x60, &[0xc3]),
+    ]);
+    for max_rounds in 1..=3 {
+        let options = Options {
+            max_rounds,
+            ..Options::default()
+        };
+        let program = recover(&image, &mut sleigh(image.arch), &options);
+        assert!(program.functions.contains_key(&0x1020));
+        assert!(
+            !program.functions.contains_key(&0x1040),
+            "max_rounds {max_rounds}"
+        );
+        // What only the rejected guess called goes with it.
+        assert!(
+            !program.functions.contains_key(&0x1060),
+            "max_rounds {max_rounds}"
+        );
+    }
+}
+
+#[test]
+fn a_chain_of_rejected_guesses_takes_few_rounds() {
+    // Code that pushes the addresses of guesses that each branch out of
+    // the image and call the next. A call confirms the guess it reaches,
+    // so each round rejects only the first of the chain.
+    const GUESSES: u32 = 200;
+    let guess = |index: u32| 0x2000 + 16 * index;
+    let mut code = vec![0xcc; 0x1000 + 16 * GUESSES as usize + 16];
+    for index in 0..GUESSES {
+        let push = 5 * index as usize;
+        code[push] = 0x68;
+        code[push + 1..push + 5].copy_from_slice(&guess(index).to_le_bytes());
+        let start = guess(index) as usize - 0x1000;
+        // je out of the image; call the next guess; ret
+        code[start..start + 12].copy_from_slice(&[
+            0x0f, 0x84, 0x00, 0x00, 0x10, 0x00, 0xe8, 0x05, 0x00, 0x00, 0x00, 0xc3,
+        ]);
+    }
+    code[5 * GUESSES as usize] = 0xc3;
+    code[0x1000 + 16 * GUESSES as usize] = 0xc3;
+    let image = load_raw(&code, Arch::X86, 0x1000);
+    let options = Options::default();
+    let program = recover(&image, &mut sleigh(image.arch), &options);
+    // The rounds until the starts are stable, at most four for pointer and
+    // pattern starts, and as many again to leave out rejected guesses.
+    assert!(
+        program.rounds <= 2 * options.max_rounds + 4,
+        "{} rounds",
+        program.rounds
+    );
+}
+
+#[test]
 fn finds_every_function_in_the_elf_corpus() {
     capibara_testdata::require!();
     for name in [
