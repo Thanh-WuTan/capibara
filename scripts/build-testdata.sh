@@ -39,6 +39,17 @@ work="$(mktemp -d)"
 trap 'rm -rf "${work}"' EXIT
 mkdir -p "${out}"
 
+# Runs clang. The processor that it builds 32-bit code for by default
+# differs between systems, and on some it has no SSE, which features.c
+# uses, so this names the processor. Tuning stays generic, as without a
+# named processor, so the built files don't change.
+compile() {
+  case " $* " in
+    *" -m32 "* | *" --target=i686-"*) "${clang}" -march=pentium4 -mtune=generic "$@" ;;
+    *) "${clang}" "$@" ;;
+  esac
+}
+
 # Flags for code that runs without a C library.
 freestanding=(-ffreestanding -fno-stack-protector -fno-builtin -nostdlib)
 
@@ -47,7 +58,7 @@ echo "Building ELF files."
   "${src}/features.c"
 "${cc_gcc}" -O0 "${freestanding[@]}" -static -o "${out}/features-elf-x86_64-O0" \
   "${src}/features.c"
-"${clang}" -m32 -O2 "${freestanding[@]}" -static -fno-pic \
+compile -m32 -O2 "${freestanding[@]}" -static -fno-pic \
   -o "${out}/features-elf-i386" "${src}/features.c"
 "${objcopy}" --strip-sections "${out}/features-elf-x86_64" \
   "${out}/features-elf-x86_64-nosections"
@@ -57,7 +68,7 @@ echo "Building ELF files."
   "${out}/unwind-elf-x86_64-stripped"
 "${cc_gcc}" -O2 -shared -fPIC "${freestanding[@]}" \
   -o "${out}/library-elf-x86_64.so" "${src}/library.c"
-"${clang}" -m32 -O2 -shared -fPIC -fasynchronous-unwind-tables \
+compile -m32 -O2 -shared -fPIC -fasynchronous-unwind-tables \
   "${freestanding[@]}" -o "${out}/library-elf-i386.so" "${src}/library.c"
 "${objcopy}" --strip-sections "${out}/library-elf-x86_64.so" \
   "${out}/library-elf-x86_64-nosections.so"
@@ -78,7 +89,7 @@ ln -s "${rust_lld}" "${work}/ld.lld"
 # the compiler doesn't fold the branches that the analyses must decide.
 "${clang}" -O0 "${freestanding[@]}" -static -fno-pic \
   -o "${out}/opaque-elf-x86_64" "${src}/opaque.c"
-"${clang}" -m32 -O2 "${freestanding[@]}" -static -fno-pic \
+compile -m32 -O2 "${freestanding[@]}" -static -fno-pic \
   -o "${out}/verdicts-elf-i386" "${src}/verdicts.c"
 
 echo "Building PE files."
@@ -98,7 +109,7 @@ sed 's/@[0-9]*$//' "${work}/kernel32.def" > "${work}/kernel32-x64.def"
 
 build_pe() {
   local target="$1" machine="$2" library="$3" output="$4"
-  "${clang}" --target="${target}" -O2 "${freestanding[@]}" \
+  compile --target="${target}" -O2 "${freestanding[@]}" \
     -c -o "${work}/features-${machine}.obj" "${src}/features.c"
   # /Brepro replaces the time stamp with a hash, so that builds repeat.
   "${rust_lld}" -flavor link /entry:start /subsystem:console /nodefaultlib \
@@ -112,7 +123,7 @@ build_pe i686-pc-windows-msvc x86 "${work}/kernel32-x86.lib" \
 
 # The program that hides a constant behind an MBA expression keeps its
 # symbols too.
-"${clang}" --target=x86_64-pc-windows-msvc -O2 "${freestanding[@]}" \
+compile --target=x86_64-pc-windows-msvc -O2 "${freestanding[@]}" \
   -c -o "${work}/mba-x64.obj" "${src}/mba.c"
 "${rust_lld}" -flavor link /entry:start /subsystem:console /nodefaultlib \
   /Brepro /debug:symtab /machine:x64 /out:"${out}/mba-pe-x86_64.exe" \
@@ -122,7 +133,7 @@ build_pe i686-pc-windows-msvc x86 "${work}/kernel32-x86.lib" \
 # their functions by name.
 build_verdicts() {
   local target="$1" machine="$2" library="$3" output="$4"
-  "${clang}" --target="${target}" -O2 "${freestanding[@]}" \
+  compile --target="${target}" -O2 "${freestanding[@]}" \
     -c -o "${work}/verdicts-${machine}.obj" "${src}/verdicts.c"
   "${rust_lld}" -flavor link /entry:start /subsystem:console /nodefaultlib \
     /Brepro /debug:symtab /machine:"${machine}" /out:"${output}" \
@@ -157,7 +168,7 @@ sed 's/@[0-9]*$//' "${work}/dataflow-kernel32.def" \
 
 build_dataflow() {
   local target="$1" machine="$2" optimization="$3" output="$4"
-  "${clang}" --target="${target}" "${optimization}" "${freestanding[@]}" \
+  compile --target="${target}" "${optimization}" "${freestanding[@]}" \
     -c -o "${work}/dataflow-${machine}.obj" "${src}/dataflow.c"
   "${rust_lld}" -flavor link /entry:start /subsystem:console /nodefaultlib \
     /Brepro /debug:symtab /machine:"${machine}" /out:"${output}" \
@@ -184,7 +195,7 @@ sed 's/@[0-9]*$//' "${work}/obfuscated-kernel32.def" \
 
 build_obfuscated() {
   local target="$1" machine="$2" output="$3"
-  "${clang}" --target="${target}" -O2 "${freestanding[@]}" \
+  compile --target="${target}" -O2 "${freestanding[@]}" \
     -c -o "${work}/obfuscated-${machine}.obj" "${src}/obfuscated.c"
   "${rust_lld}" -flavor link /entry:start /subsystem:console /nodefaultlib \
     /Brepro /debug:symtab /machine:"${machine}" /out:"${output}" \
@@ -198,7 +209,7 @@ build_obfuscated i686-pc-windows-msvc x86 "${out}/obfuscated-pe-i386.exe"
 build_shellcode() {
   local target="$1" output="$2"
   shift 2
-  "${clang}" --target="${target}" -O2 "$@" -fno-vectorize -fno-slp-vectorize \
+  compile --target="${target}" -O2 "$@" -fno-vectorize -fno-slp-vectorize \
     "${freestanding[@]}" -fno-asynchronous-unwind-tables \
     -c -o "${work}/shellcode.obj" "${src}/shellcode.c"
   python3 - "${work}/shellcode.obj" "${output}" <<'EOF2'
@@ -257,7 +268,7 @@ build_library() {
       -d "${work}/${library}-${machine}.def" \
       -l "${work}/library-${library}-${machine}.lib"
   done
-  "${clang}" --target="${target}" -O2 "${freestanding[@]}" \
+  compile --target="${target}" -O2 "${freestanding[@]}" \
     -c -o "${work}/library-${machine}.obj" "${src}/library.c"
   # /debug:symtab keeps a COFF symbol table, as MinGW toolchains do.
   "${rust_lld}" -flavor link /dll /entry:DllMain /nodefaultlib /Brepro \

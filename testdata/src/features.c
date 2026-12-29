@@ -9,8 +9,14 @@
 // and decoding strings with XOR, so that tests can check Capibara's
 // analyses on code with known behavior.
 
+// In programs for Windows, the headers of clang 18 leave out the functions
+// for instructions that the whole program isn't built for. Functions below
+// ask for these instructions themselves, so hide that this is for Windows.
+#pragma push_macro("_MSC_VER")
+#undef _MSC_VER
 #include <cpuid.h>
 #include <immintrin.h>
+#pragma pop_macro("_MSC_VER")
 #include <stddef.h>
 #include <stdint.h>
 
