@@ -116,14 +116,14 @@ impl CxxFlags {
     }
 }
 
-/// Returns the absolute path of a directory in a form that CMake and Ninja
-/// can use. On Windows, `canonicalize` returns a path such as `\\?\C:\src`,
+/// Returns the absolute path of a file or directory in a form that CMake and
+/// Ninja can use. On Windows, `canonicalize` returns a path such as `\\?\C:\src`,
 /// or `\\?\UNC\server\share` for a network share, and Ninja can't use the
 /// question mark.
-fn cmake_path(directory: &Path) -> String {
-    let path = directory
+fn cmake_path(path: &Path) -> String {
+    let path = path
         .canonicalize()
-        .unwrap_or_else(|error| panic!("can't resolve {}: {error}", directory.display()))
+        .unwrap_or_else(|error| panic!("can't resolve {}: {error}", path.display()))
         .display()
         .to_string();
     if let Some(share) = path.strip_prefix(r"\\?\UNC\") {
@@ -140,6 +140,12 @@ fn build_sleigh(
     build_type: &str,
     flags: &CxxFlags,
 ) {
+    let mut cxx_flags = flags.extra.clone();
+    let target = |name: &str| env::var(name).unwrap_or_default();
+    if target("CARGO_CFG_TARGET_OS") == "windows" && target("CARGO_CFG_TARGET_ENV") == "gnu" {
+        let header = cmake_path(Path::new("cpp/mingw.hh")).replace('\\', "/");
+        cxx_flags.push(format!("-include \"{header}\""));
+    }
     let mut configure = Command::new("cmake");
     configure
         .arg("-S")
@@ -148,7 +154,7 @@ fn build_sleigh(
         .arg(build_dir)
         .arg(format!("-DCMAKE_BUILD_TYPE={build_type}"))
         .arg(format!("-DCMAKE_CXX_COMPILER={}", flags.compiler.display()))
-        .arg(format!("-DCMAKE_CXX_FLAGS={}", flags.extra.join(" ")))
+        .arg(format!("-DCMAKE_CXX_FLAGS={}", cxx_flags.join(" ")))
         .arg("-DCMAKE_POSITION_INDEPENDENT_CODE=ON")
         // Never download anything. Use the vendored Ghidra sources, which
         // already have the lifting-bits/sleigh patches applied.
