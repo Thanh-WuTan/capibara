@@ -6,7 +6,7 @@
 //! the side of a branch, the value of an unknown input, or the address of
 //! a symbolic pointer, comes from a [`Driver`].
 
-use std::collections::{BTreeMap, HashMap};
+use std::collections::BTreeMap;
 
 use capibara_ir::{Instruction, LanguageInfo, Opcode, SpaceKind, Varnode};
 use capibara_loader::Image;
@@ -101,12 +101,17 @@ pub struct Machine<'a, D: Domain> {
     /// Register cells by offset: storage that overlapping registers share,
     /// with its size and the name of its largest register.
     cells: BTreeMap<u64, (u32, String)>,
-    registers: HashMap<u64, D::Value>,
+    /// The values of register cells, by offset. Ordered maps, here and for
+    /// memory, free solver terms in the same order in every run: Z3 reuses
+    /// the identifiers of freed terms, and the identifiers of new terms
+    /// steer its search, so a different order could change what a check
+    /// with a resource limit answers.
+    registers: BTreeMap<u64, D::Value>,
     /// The temporaries of the current instruction, by offset and size,
     /// oldest first.
     temporaries: Vec<((u64, u32), D::Value)>,
     /// Bytes that stores wrote.
-    memory: HashMap<u64, D::Value>,
+    memory: BTreeMap<u64, D::Value>,
     /// The register that system calls return values in.
     system_call_result: Option<Varnode>,
     /// The writable sections of the image, as start and end addresses.
@@ -167,9 +172,9 @@ impl<'a, D: Domain> Machine<'a, D> {
             language,
             image,
             cells,
-            registers: HashMap::new(),
+            registers: BTreeMap::new(),
             temporaries: Vec::new(),
-            memory: HashMap::new(),
+            memory: BTreeMap::new(),
             system_call_result: None,
             writable: image
                 .sections

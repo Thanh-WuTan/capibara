@@ -875,6 +875,16 @@ fn witness(slice: &Slice, side: bool, seed: u64) -> Option<Vec<u64>> {
 /// Asks Z3 whether the condition can be `side`. Returns `None` if Z3
 /// can't tell within its resource limit.
 fn smt_possible(slice: &Slice, side: bool, resources: u32) -> Option<bool> {
+    // A fresh Z3 context, so that the answer doesn't depend on the checks
+    // that the thread made before, which vary with the number of threads:
+    // the identifiers of terms steer Z3, and a context numbers terms in the
+    // order that it creates them.
+    z3::with_z3_config(&z3::Config::new(), || {
+        smt_possible_in_context(slice, side, resources)
+    })
+}
+
+fn smt_possible_in_context(slice: &Slice, side: bool, resources: u32) -> Option<bool> {
     let inputs: Vec<BV> = slice
         .inputs()
         .iter()

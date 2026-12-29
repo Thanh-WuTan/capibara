@@ -291,7 +291,7 @@ The witness search keeps one Z3 solver for a path, and adds and removes conditio
 | gzip | 16,166 | 3.1 seconds | 0 | | | |
 | `arithmetic-3-s1` | 2,553 | 0.15 seconds | 0 | | | |
 
-The branch metrics give each check a new Z3 solver with a resource limit, and the compared checks are those that ran out of it:
+The branch metrics give each check a new Z3 context and solver with a resource limit, and the compared checks are those that ran out of it:
 
 | File | Checks | Compared | Z3 alone | Bitwuzla alone |
 |---|---|---|---|---|

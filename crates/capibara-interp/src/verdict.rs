@@ -153,7 +153,11 @@ pub fn decide(
     if !reachable {
         return Verdict::Unreachable;
     }
-    match find_witness(context, target, limits) {
+    // Each search has a fresh Z3 context, so that its verdict doesn't depend
+    // on the searches before it: the identifiers of terms steer Z3, and a
+    // context numbers terms in the order that it creates them.
+    let search = z3::with_z3_config(&z3::Config::new(), || find_witness(context, target, limits));
+    match search {
         Search::Found(witness) => match replay(context, target, &witness, limits.steps) {
             Replay::Reached(_) => Verdict::Confirmed(witness),
             Replay::Failed(reason) => {

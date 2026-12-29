@@ -804,6 +804,7 @@ Capibara sends no telemetry and makes no network requests during analysis. The o
 
 - Budgets count units of work, such as interpreter steps, Z3 resource units, and SAT solver conflicts, instead of seconds.
 - Work that runs in parallel merges its results in a fixed order.
+- A solver check doesn't depend on the checks that ran before it in the same thread, which vary with the number of threads. Witness searches and the Z3 checks of the branch metrics each get a new Z3 context, and the interpreter frees solver terms in a fixed order, because Z3's answers within a resource limit depend on how it numbers terms.
 - Randomized algorithms, such as sampling and the hashing method of ApproxMC, use a fixed seed.
 - Wall-clock limits exist only as a safety net. When one stops an analysis, the report says so, because the result can then differ between machines.
 
