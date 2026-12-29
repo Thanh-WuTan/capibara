@@ -27,8 +27,42 @@ env:
   CARGO_INCREMENTAL: "0"
 
 jobs:
+  # Linux and Windows must give the same reports for the same files. Both
+  # jobs analyze these samples, and the compare job compares the reports.
+  # They are built from testdata/src, so nobody else's programs are
+  # published, and in a job of their own: the tests expect the exact
+  # addresses of another compiler and skip when testdata/bin is missing.
+  samples:
+    name: Build samples
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Install build tools
+        run: |
+          sudo apt-get update && sudo apt-get install -y clang llvm
+          rustup toolchain install stable --profile minimal
+          rustup default stable
+      - name: Build samples
+        run: |
+          scripts/annotated.sh scripts/build-testdata.sh
+          mkdir samples
+          for name in dataflow-pe-x86_64.exe features-elf-i386 features-elf-x86_64 \
+              features-pe-i386.exe library-pe-i386.dll obfuscated-pe-i386.exe \
+              obfuscated-pe-x86_64.exe opaque-elf-x86_64 verdicts-elf-i386 \
+              verdicts-pe-x86_64.exe; do
+            cp "testdata/bin/${name}" samples/
+          done
+      - uses: actions/upload-artifact@v4
+        with:
+          name: samples
+          path: samples
+          retention-days: 1
+
   test:
     name: Build and test
+    needs: samples
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v4
@@ -36,12 +70,16 @@ jobs:
         run: sudo apt-get update && sudo apt-get install -y ninja-build
       # Plugins build for WebAssembly.
       - name: Install Rust
+        id: rust
         run: |
           rustup toolchain install stable --profile minimal --component clippy,rustfmt --target wasm32-unknown-unknown
           rustup default stable
+          echo "version=$(rustc --version | cut -d ' ' -f 2)" >> "$GITHUB_OUTPUT"
       # Building Z3 from source takes almost all of a build from scratch,
       # so a cache of an older Cargo.lock is restored when there is none of
       # this one.
+      # Nothing that another version of Rust built can be used, so the version
+      # is part of the key, and a new version starts a new cache.
       - name: Restore the build cache
         id: cache
         uses: actions/cache/restore@v4
@@ -50,9 +88,9 @@ jobs:
             ~/.cargo/registry
             ~/.cargo/git
             target
-          key: ${{ runner.os }}-cargo-${{ hashFiles('Cargo.lock', 'third_party/**/CMakeLists.txt') }}
+          key: ${{ runner.os }}-cargo-${{ steps.rust.outputs.version }}-${{ hashFiles('Cargo.lock', 'third_party/**/CMakeLists.txt') }}
           restore-keys: |
-            ${{ runner.os }}-cargo-
+            ${{ runner.os }}-cargo-${{ steps.rust.outputs.version }}-
       - name: Check formatting
         run: |
           cargo fmt --all --check
@@ -63,11 +101,12 @@ jobs:
       # build would fail if it tried to download anything.
       - name: Lint
         run: |
-          cargo clippy --workspace --all-targets --locked --offline -- -D warnings
-          cargo clippy --manifest-path examples/plugins/Cargo.toml --target wasm32-unknown-unknown --locked --offline -- -D warnings
+          scripts/annotated.sh cargo clippy --workspace --all-targets --locked --offline -- -D warnings
+          scripts/annotated.sh cargo clippy --manifest-path examples/plugins/Cargo.toml --target wasm32-unknown-unknown --locked --offline -- -D warnings
       # The test of the example plugin builds it, and must not skip.
       - name: Test
-        run: cargo test --workspace --locked --offline
+        run: >
+          scripts/annotated.sh cargo test --workspace --locked --offline --no-fail-fast
         env:
           CAPIBARA_REQUIRE_PLUGINS: "1"
       # The test programs aren't in the repository, so the comparison uses a
@@ -76,8 +115,20 @@ jobs:
       # the build of the tests instead of building Z3 again for release.
       - name: Compare with iced-x86
         run: >
-          cargo run --locked --offline -p capibara-difftest --
+          scripts/annotated.sh cargo run --locked --offline -p capibara-difftest --
           --check --random 100000 /usr/bin/ls
+      - uses: actions/download-artifact@v4
+        with:
+          name: samples
+          path: samples
+      - name: Analyze samples
+        timeout-minutes: 30
+        run: scripts/annotated.sh scripts/analyze-samples.sh samples reports
+      - uses: actions/upload-artifact@v4
+        with:
+          name: reports-linux
+          path: reports
+          retention-days: 1
       # The cache is saved even when a step fails, so that the next run
       # doesn't build Z3 again.
       - name: Save the build cache
@@ -89,6 +140,102 @@ jobs:
             ~/.cargo/git
             target
           key: ${{ steps.cache.outputs.cache-primary-key }}
+
+  windows:
+    name: Build and test on Windows
+    needs: samples
+    runs-on: windows-2025
+    env:
+      # The cmake crate would otherwise choose MSYS Makefiles under MSYS2.
+      CMAKE_GENERATOR: Ninja
+      # Link libstdc++ statically, as the README describes.
+      CXXSTDLIB: static:-bundle=stdc++
+    defaults:
+      run:
+        shell: msys2 {0}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      # An action from outside GitHub, so it is pinned to the commit of a
+      # release: a tag could be moved to other code.
+      - uses: msys2/setup-msys2@44f5200f40cc9c28b5d3fdc83540783f92d61f5e # v2.35.0
+        with:
+          msystem: MINGW64
+          path-type: inherit
+          install: >-
+            mingw-w64-x86_64-gcc
+            mingw-w64-x86_64-ninja
+      - name: Install Rust
+        id: rust
+        run: |
+          rustup toolchain install stable-x86_64-pc-windows-gnu --profile minimal --component clippy --target wasm32-unknown-unknown
+          rustup default stable-x86_64-pc-windows-gnu
+          echo "version=$(rustc --version | cut -d ' ' -f 2)" >> "$GITHUB_OUTPUT"
+      - name: Restore the build cache
+        id: cache
+        uses: actions/cache/restore@v4
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            target
+          key: ${{ runner.os }}-gnu-cargo-${{ steps.rust.outputs.version }}-${{ hashFiles('Cargo.lock', 'third_party/**/CMakeLists.txt') }}
+          restore-keys: |
+            ${{ runner.os }}-gnu-cargo-${{ steps.rust.outputs.version }}-
+      - name: Fetch dependencies
+        run: cargo fetch --locked
+      - name: Lint
+        run: |
+          scripts/annotated.sh cargo clippy --workspace --all-targets --locked --offline -- -D warnings
+          scripts/annotated.sh cargo clippy --manifest-path examples/plugins/Cargo.toml --target wasm32-unknown-unknown --locked --offline -- -D warnings
+      - name: Test
+        run: >
+          scripts/annotated.sh cargo test --workspace --locked --offline --no-fail-fast
+        env:
+          CAPIBARA_REQUIRE_PLUGINS: "1"
+      - name: Compare with iced-x86
+        run: >
+          scripts/annotated.sh cargo run --locked --offline -p capibara-difftest --
+          --check --random 100000 C:/Windows/System32/whoami.exe
+      - uses: actions/download-artifact@v4
+        with:
+          name: samples
+          path: samples
+      - name: Analyze samples
+        timeout-minutes: 30
+        run: scripts/annotated.sh scripts/analyze-samples.sh samples reports
+      - uses: actions/upload-artifact@v4
+        with:
+          name: reports-windows
+          path: reports
+          retention-days: 1
+      - name: Save the build cache
+        if: ${{ !cancelled() && steps.cache.outputs.cache-hit != 'true' }}
+        uses: actions/cache/save@v4
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            target
+          key: ${{ steps.cache.outputs.cache-primary-key }}
+
+  compare:
+    name: Compare the reports of Linux and Windows
+    needs: [test, windows]
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: reports-*
+          path: reports
+      # The same file, rules, and settings must give the same report on
+      # every system.
+      - name: Compare
+        run: scripts/annotated.sh diff -r reports/reports-linux reports/reports-windows
 
   fuzz:
     name: Fuzz
