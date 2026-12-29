@@ -619,6 +619,43 @@ fn rejects_guesses_that_run_into_zeros() {
     assert!(!program.functions.contains_key(&0x1040));
 }
 
+#[test]
+fn rejects_guesses_that_jump_back_into_data() {
+    let image = raw_x86(&[
+        // push 0x1064; push 0x1080; push 0x10a0; call 0x1020; ret
+        (
+            0x00,
+            &[
+                0x68, 0x64, 0x10, 0x00, 0x00, 0x68, 0x80, 0x10, 0x00, 0x00, 0x68, 0xa0, 0x10, 0x00,
+                0x00, 0xe8, 0x0c, 0x00, 0x00, 0x00, 0xc3,
+            ],
+        ),
+        (0x20, &[0xc3]),
+        // mov eax, 1; ret, which only the guess at 0x10a0 jumps to.
+        (0x40, &[0xb8, 0x01, 0x00, 0x00, 0x00, 0xc3]),
+        // Zeros, and data after them that decodes as a jump back to them,
+        // jmp 0x1060. The jump makes the zeros a function, which would
+        // confirm the guess if it weren't a guess too.
+        (0x60, &[0x00, 0x00, 0x00, 0x00, 0xeb, 0xfa]),
+        // A guess that tail-calls a known function before it: jmp 0x1020.
+        (0x80, &[0xeb, 0x9e]),
+        // A guess that tail-calls code before it that nothing else
+        // reaches, as the stubs of a C library do: jmp 0x1040.
+        (0xa0, &[0xeb, 0x9e]),
+    ]);
+    let program = recover_image(&image);
+    assert!(!program.functions.contains_key(&0x1060));
+    assert!(!program.functions.contains_key(&0x1064));
+    let tail_calls = |entry: u64, target: u64| {
+        program.functions[&entry].calls.iter().any(|call| {
+            call.tail && matches!(call.target, CallTarget::Function(found) if found == target)
+        })
+    };
+    assert!(tail_calls(0x1080, 0x1020));
+    assert!(tail_calls(0x10a0, 0x1040));
+    assert_eq!(program.functions[&0x1040].instructions().count(), 2);
+}
+
 /// Inputs that once broke code recovery, found by the fuzzer in fuzz/. The
 /// first byte selects the architecture, as in the fuzz target, and the
 /// rest is code at 0x1000.

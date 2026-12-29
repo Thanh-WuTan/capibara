@@ -48,7 +48,10 @@ struct Draft {
     loads: BTreeMap<u64, u64>,
     invalid: BTreeSet<u64>,
     returns_directly: bool,
-    /// True if only guesses suggest the function.
+    /// True if only guesses suggest the function, as far as the round
+    /// knows when it explores it: the function has no start of its own
+    /// other than a guess, nothing has called it yet, and only guesses have
+    /// jumped to it.
     guess: bool,
 }
 
@@ -100,6 +103,10 @@ struct Recovery<'a> {
     owners: HashMap<u64, Vec<u64>>,
     /// Guessed starts that turned out not to be functions.
     rejected: HashSet<u64>,
+    /// The call and jump targets of the current round that confirm a
+    /// function: a call from any function, or a jump from a function that
+    /// isn't a guess.
+    confirmed_targets: HashSet<u64>,
     /// Starts of the parts of functions that unwind data describes
     /// separately, which aren't functions of their own.
     fragments: HashSet<u64>,
@@ -195,6 +202,7 @@ impl<'a> Recovery<'a> {
             resolutions: HashMap::new(),
             owners: HashMap::new(),
             rejected: HashSet::new(),
+            confirmed_targets: HashSet::new(),
             fragments: image
                 .function_starts
                 .iter()
@@ -281,6 +289,7 @@ impl<'a> Recovery<'a> {
             }
         }
         self.drafts.clear();
+        self.confirmed_targets.clear();
         self.sources = self.initial.clone();
         let mut queue: BTreeSet<u64> = self.sources.keys().copied().collect();
         while let Some(entry) = queue.pop_first() {
@@ -290,6 +299,9 @@ impl<'a> Recovery<'a> {
             let draft = self.explore(entry);
             for call in &draft.calls {
                 if let CallTarget::Function(target) = call.target {
+                    if !call.tail || !draft.guess {
+                        self.confirmed_targets.insert(target);
+                    }
                     let sources = self.sources.entry(target).or_default();
                     sources.insert(if call.tail {
                         FunctionSource::Jump
@@ -383,22 +395,62 @@ impl<'a> Recovery<'a> {
         added
     }
 
-    /// Drops the functions that only a guess suggests, a pointer, a
-    /// constant, or a pattern, if their code doesn't look like code: it runs
-    /// into invalid instructions, overlaps the instructions of functions
-    /// that other sources confirm or a jump table, starts with a relocated
-    /// pointer, or starts with text. Returns true if it dropped any.
+    /// Returns true if the function at `entry` has no start of its own, or
+    /// only starts that guesses suggest: a pointer, a constant, or a
+    /// pattern.
+    fn only_guesses_suggest(&self, entry: u64) -> bool {
+        self.initial
+            .get(&entry)
+            .is_none_or(|sources| sources.iter().all(|source| source.is_guess()))
+    }
+
+    /// Drops the functions that only guesses suggest, if their code doesn't
+    /// look like code: it runs into invalid instructions or two zero bytes,
+    /// overlaps the instructions of other functions or a jump table, starts
+    /// with a relocated pointer, or starts with text. A function that only
+    /// guesses jump to, and that nothing calls, is a guess too: data that a
+    /// guess starts at can decode as a jump into other data, and the jump
+    /// continues the guess, so the guesses that jump to a function that is
+    /// dropped are dropped with it. Returns true if it dropped any.
     fn reject_guesses(&mut self) -> bool {
-        let guesses: Vec<u64> = self
+        let mut jumpers: BTreeMap<u64, BTreeSet<u64>> = BTreeMap::new();
+        let mut jumps: BTreeMap<u64, BTreeSet<u64>> = BTreeMap::new();
+        let mut called = HashSet::new();
+        for (&entry, draft) in &self.drafts {
+            for call in &draft.calls {
+                if let CallTarget::Function(target) = call.target
+                    && target != entry
+                {
+                    if call.tail {
+                        jumpers.entry(target).or_default().insert(entry);
+                        jumps.entry(entry).or_default().insert(target);
+                    } else {
+                        called.insert(target);
+                    }
+                }
+            }
+        }
+        // A function stops being a guess once something calls it, or a
+        // function that isn't a guess jumps to it.
+        let mut guesses: BTreeSet<u64> = self
             .drafts
             .keys()
             .copied()
-            .filter(|entry| {
-                self.sources
-                    .get(entry)
-                    .is_some_and(|sources| sources.iter().all(|source| source.is_guess()))
-            })
+            .filter(|&entry| self.only_guesses_suggest(entry) && !called.contains(&entry))
             .collect();
+        let mut work: Vec<u64> = self
+            .drafts
+            .keys()
+            .copied()
+            .filter(|entry| !guesses.contains(entry))
+            .collect();
+        while let Some(entry) = work.pop() {
+            for target in jumps.get(&entry).into_iter().flatten() {
+                if guesses.remove(target) {
+                    work.push(*target);
+                }
+            }
+        }
         if guesses.is_empty() {
             return false;
         }
@@ -409,24 +461,39 @@ impl<'a> Recovery<'a> {
             .flat_map(|(_, draft)| draft.instructions.iter().copied())
             .collect();
         let data = self.data_ranges();
+        let mut work: Vec<u64> = guesses
+            .iter()
+            .copied()
+            .filter(|&entry| {
+                let draft = &self.drafts[&entry];
+                !draft.invalid.is_empty()
+                    || self.starts_like_data(entry)
+                    || draft.instructions.iter().any(|&address| {
+                        let end = self
+                            .cache
+                            .get(&address)
+                            .map_or(address, |insn| insn.instruction.next_address());
+                        in_ranges(&data, address, end)
+                            || (!confirmed.contains(&address)
+                                && self.inside_instruction(address, &confirmed))
+                    })
+            })
+            .collect();
+        // Every guess that isn't a start of its own is reached by jumps from
+        // one that is, so each dropped function removes at least one start,
+        // and the rounds end.
         let mut rejected = false;
-        for entry in guesses {
-            let draft = &self.drafts[&entry];
-            let bad = !draft.invalid.is_empty()
-                || self.starts_like_data(entry)
-                || draft.instructions.iter().any(|&address| {
-                    let end = self
-                        .cache
-                        .get(&address)
-                        .map_or(address, |insn| insn.instruction.next_address());
-                    in_ranges(&data, address, end)
-                        || (!confirmed.contains(&address)
-                            && self.inside_instruction(address, &confirmed))
-                });
-            if bad {
-                self.initial.remove(&entry);
-                self.rejected.insert(entry);
-                rejected = true;
+        let mut seen = BTreeSet::new();
+        while let Some(entry) = work.pop() {
+            if !seen.insert(entry) {
+                continue;
+            }
+            rejected |= self.initial.remove(&entry).is_some();
+            self.rejected.insert(entry);
+            for &jumper in jumpers.get(&entry).into_iter().flatten() {
+                if guesses.contains(&jumper) {
+                    work.push(jumper);
+                }
             }
         }
         rejected
@@ -643,10 +710,7 @@ impl<'a> Recovery<'a> {
     fn explore(&mut self, entry: u64) -> Draft {
         let mut draft = Draft {
             entry,
-            guess: self
-                .sources
-                .get(&entry)
-                .is_some_and(|sources| sources.iter().all(|source| source.is_guess())),
+            guess: self.only_guesses_suggest(entry) && !self.confirmed_targets.contains(&entry),
             ..Draft::default()
         };
         let mut work = vec![entry];
