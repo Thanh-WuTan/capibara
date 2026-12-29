@@ -13,10 +13,11 @@ use capibara_rules::{
 
 use capibara::{RuleSet, gather_packs};
 
+use crate::analyze::open_store;
 use crate::{IndexArgs, IndexCommand, PackArgs, PackCommand};
 
 pub(crate) fn run_command(args: &PackArgs) -> Result<()> {
-    let store = Store::open(args.home.clone().unwrap_or_else(Store::default_root));
+    let store = open_store(args.home.as_deref())?;
     match &args.command {
         PackCommand::Add {
             source,
@@ -314,7 +315,7 @@ fn trust(store: &Store, pack: Option<&str>, key: Option<&str>) -> Result<()> {
 }
 
 pub(crate) fn index_command(args: &IndexArgs) -> Result<()> {
-    let store = Store::open(args.home.clone().unwrap_or_else(Store::default_root));
+    let store = open_store(args.home.as_deref())?;
     match &args.command {
         IndexCommand::Update => {
             let url = store.config()?.index;

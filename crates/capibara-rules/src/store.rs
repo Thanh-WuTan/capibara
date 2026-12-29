@@ -18,6 +18,7 @@
 //! ```
 
 use std::collections::BTreeMap;
+use std::ffi::OsString;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
@@ -180,16 +181,15 @@ impl Store {
     }
 
     /// Returns the default directory: `CAPIBARA_HOME`, or `capibara` under
-    /// `XDG_DATA_HOME`, or `~/.local/share/capibara`.
-    pub fn default_root() -> PathBuf {
-        if let Some(home) = std::env::var_os("CAPIBARA_HOME") {
-            return PathBuf::from(home);
-        }
-        if let Some(data) = std::env::var_os("XDG_DATA_HOME") {
-            return PathBuf::from(data).join("capibara");
-        }
-        let home = std::env::var_os("HOME").map_or_else(|| PathBuf::from("."), PathBuf::from);
-        home.join(".local/share/capibara")
+    /// `%LOCALAPPDATA%` on Windows or under `XDG_DATA_HOME` elsewhere, or
+    /// `.local/share/capibara` in the home directory.
+    ///
+    /// Returns `None` if none of them is known. There is no other
+    /// directory to fall back to: packs can hold plugins, so loading them
+    /// from the current directory would let whoever wrote its files choose
+    /// what Capibara runs.
+    pub fn default_root() -> Option<PathBuf> {
+        default_root_from(|name| std::env::var_os(name), std::env::home_dir())
     }
 
     /// Returns the store's directory.
@@ -769,6 +769,34 @@ fn git(arguments: &[&str]) -> Result<String, StoreError> {
     Ok(String::from_utf8_lossy(&output.stdout).into_owned())
 }
 
+/// Chooses the default directory of a store from environment variables and
+/// the home directory. Empty variables count as unset, and so do relative
+/// paths other than `CAPIBARA_HOME`, which the user sets for Capibara.
+fn default_root_from(
+    variable: impl Fn(&str) -> Option<OsString>,
+    home: Option<PathBuf>,
+) -> Option<PathBuf> {
+    let directory = |name: &str| {
+        variable(name)
+            .filter(|value| !value.is_empty())
+            .map(PathBuf::from)
+    };
+    if let Some(root) = directory("CAPIBARA_HOME") {
+        return Some(root);
+    }
+    let data = directory(if cfg!(windows) {
+        "LOCALAPPDATA"
+    } else {
+        "XDG_DATA_HOME"
+    });
+    data.filter(|path| path.is_absolute())
+        .map(|data| data.join("capibara"))
+        .or_else(|| {
+            home.filter(|path| path.is_absolute())
+                .map(|home| home.join(".local/share/capibara"))
+        })
+}
+
 /// Copies a directory, without `.git` directories. Fails on symbolic
 /// links and special files, which a pack can't contain.
 fn copy_tree(from: &Path, to: &Path) -> Result<(), StoreError> {
@@ -798,6 +826,43 @@ fn copy_tree(from: &Path, to: &Path) -> Result<(), StoreError> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_default_directory_is_never_the_current_one() {
+        let (data, absolute) = if cfg!(windows) {
+            ("LOCALAPPDATA", r"C:\Users\a")
+        } else {
+            ("XDG_DATA_HOME", "/home/a")
+        };
+        let absolute = PathBuf::from(absolute);
+        let root = |variables: &[(&str, &str)], home: Option<&Path>| {
+            default_root_from(
+                |name| {
+                    variables
+                        .iter()
+                        .find(|(variable, _)| *variable == name)
+                        .map(|(_, value)| OsString::from(value))
+                },
+                home.map(Path::to_path_buf),
+            )
+        };
+        let text = absolute.to_str().unwrap();
+        let in_home = Some(absolute.join(".local/share/capibara"));
+        assert_eq!(
+            root(&[("CAPIBARA_HOME", "packs"), (data, text)], None),
+            Some(PathBuf::from("packs"))
+        );
+        assert_eq!(root(&[(data, text)], None), Some(absolute.join("capibara")));
+        assert_eq!(root(&[], Some(&absolute)), in_home);
+        // Empty variables and relative paths don't count.
+        assert_eq!(
+            root(&[("CAPIBARA_HOME", ""), (data, "")], Some(&absolute)),
+            in_home
+        );
+        assert_eq!(root(&[(data, "share")], Some(&absolute)), in_home);
+        assert_eq!(root(&[(data, ".")], Some(Path::new("."))), None);
+        assert_eq!(root(&[], None), None);
+    }
 
     #[test]
     fn splits_sources() {

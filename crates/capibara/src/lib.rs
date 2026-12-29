@@ -5,11 +5,13 @@
 //! crate, so they all analyze files the same way.
 //!
 //! ```no_run
+//! use anyhow::Context;
 //! use capibara::{FactCache, Profile, RuleSet, load_facts};
 //! use capibara_rules::{DEFAULT_BUDGET, Store};
 //!
 //! # fn main() -> anyhow::Result<()> {
-//! let rules = RuleSet::load(&Store::open(Store::default_root()), &[], true)?;
+//! let packs = Store::default_root().context("no home directory is known")?;
+//! let rules = RuleSet::load(&Store::open(packs), &[], true)?;
 //! let data = std::fs::read("sample.exe")?;
 //! let cache = FactCache::from_env()?;
 //! let facts = load_facts(&data, None, Profile::Default, &rules.signatures, cache.as_ref())?;

@@ -55,13 +55,26 @@ pub(crate) fn open_cache(no_cache: bool) -> Result<Option<FactCache>> {
     FactCache::from_env()
 }
 
+/// Opens the store of installed packs in the directory that the command
+/// line names, or in the default one.
+pub(crate) fn open_store(home: Option<&Path>) -> Result<Store> {
+    let root = home
+        .map(Path::to_path_buf)
+        .or_else(Store::default_root)
+        .context(
+            "can't tell where packs are installed, because no home directory is known: \
+             set CAPIBARA_HOME or pass --home",
+        )?;
+    Ok(Store::open(root))
+}
+
 /// Loads the rules for a command and prints their warnings.
 pub(crate) fn load_rules(
     home: Option<&Path>,
     directories: &[std::path::PathBuf],
     installed: bool,
 ) -> Result<RuleSet> {
-    let store = Store::open(home.map_or_else(Store::default_root, Path::to_path_buf));
+    let store = open_store(home)?;
     let rules = RuleSet::load(&store, directories, installed)?;
     for warning in &rules.warnings {
         eprintln!("{warning}");
