@@ -67,7 +67,7 @@ Compilers split rarely run code, such as error paths, into separate fragments wi
 
 ## Code recovery
 
-Code recovery uses recursive descent over the p-code of each instruction. It runs in rounds until the set of function starts and the set of functions that never return stop changing. Function starts come from entry points, symbols, exception data, call targets, tail-call targets, and, as guesses, from relocated pointers, constants in code that point at code, and Ghidra's function start patterns in the gaps between functions. A guess is rejected if its code has invalid instructions, overlaps known code or jump table data, starts on a relocation, or starts with text.
+Code recovery uses recursive descent over the p-code of each instruction. It runs in rounds until the set of function starts and the set of functions that never return stop changing. Function starts come from entry points, symbols, exception data, call targets, tail-call targets, and, as guesses, from relocated pointers, constants in code that point at code, and Ghidra's function start patterns in the gaps between functions. A guess is rejected if its code has invalid instructions, runs into two zero bytes, which decode as an instruction that compilers don't emit, overlaps known code or jump table data, starts on a relocation, or starts with text.
 
 A jump that leaves a function counts as a tail call when its target is a known function start, starts with `endbr`, or lies before the function's entry and outside every unwind range. Calls to functions that never return end their block. Landing pads from exception tables join the function through exception edges.
 
