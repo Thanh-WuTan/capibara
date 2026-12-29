@@ -226,6 +226,7 @@ rule data.many_xors {
 
 - Describe a behavior, not a sample. A rule that matches one sample's strings finds that sample and nothing else.
 - Prefer data flow to presence. `arg(S, 3, P), const(P, 0x40)` is the protection argument of the call; `operand_number(_, _, 0x40)` is any 0x40 in the function.
+- Mind the size of negative constants. Windows defines handles such as `HKEY_LOCAL_MACHINE` as negative 32-bit numbers, so in 64-bit code the value is 0xffffffff80000002, and `const` holds that number. `operand_number` also holds 0x80000002 when the instruction sign-extends a 32-bit immediate, so it matches the constant as the headers write it.
 - Use the smallest scope that holds the behavior. An instruction or block rule says where the behavior is, and a function rule only that it is somewhere in the function.
 - Give each rule ATT&CK or MBC identifiers where they apply, so that reports can be read in their terms.
 - Keep conditions connected. Conditions that share no variable match every combination of their facts, which is slow, and `pack lint` warns about them.

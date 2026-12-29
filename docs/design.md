@@ -406,7 +406,7 @@ The following table lists the predicates of schema 1.0, which `schema/facts.toml
 | `in_function(Site, Function)` | An instruction belongs to a function. |
 | `insn(Site, Mnemonic)` | An instruction and its mnemonic, in lowercase and without prefixes, as Intel syntax writes it. |
 | `insn_prefix(Site, Prefix)` | A prefix of an instruction: rep, repe, repne, or lock. |
-| `operand_number(Site, Index, Number)` | An immediate operand, at operand index from 0, with the value that the instruction uses, as an unsigned number of the operand's size. |
+| `operand_number(Site, Index, Number)` | An immediate operand, at operand index from 0, with the value that the instruction uses, as an unsigned number of the operand's size. A negative immediate that the instruction sign-extends to 64 bits is also a number at 32 bits. |
 | `operand_offset(Site, Index, Offset)` | The displacement of a memory operand with a base or index register other than the stack and frame pointers, as an unsigned 64-bit number. |
 | `reference(Site, Address)` | An instruction refers to an address in the image: a memory operand at a fixed or RIP-relative address, or an immediate operand that is an address in the image. |
 | `call(Site, Target)` | A call or tail call to a function in the file. |

@@ -1911,6 +1911,7 @@ operand_number(0x401220, 1, 1).
 operand_number(0x401229, 2, 0x1000193).
 operand_number(0x40124f, 1, 0xffffffffffffffff).
 operand_number(0x401253, 1, 14).
+operand_number(0x40126b, 1, 0xfffffff0).
 operand_number(0x40126b, 1, 0xfffffffffffffff0).
 operand_number(0x401273, 1, 0).
 operand_number(0x401277, 2, 0).

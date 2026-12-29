@@ -481,6 +481,23 @@ fn immediate(instruction: &iced_x86::Instruction, operand: u32) -> Option<u64> {
     })
 }
 
+/// Returns the number at 32 bits of a negative immediate that the
+/// instruction sign-extends to 64 bits, such as 0x80000002 for `mov rcx,
+/// 0xffffffff80000002`. Windows headers and rules write such constants at
+/// 32 bits: HKEY_LOCAL_MACHINE is 0x80000002, and -4 is 0xfffffffc.
+fn sign_extended_number(instruction: &iced_x86::Instruction, operand: u32) -> Option<u64> {
+    if operand >= instruction.op_count()
+        || !matches!(
+            instruction.op_kind(operand),
+            OpKind::Immediate8to64 | OpKind::Immediate32to64
+        )
+    {
+        return None;
+    }
+    let value = instruction.immediate(operand);
+    (value >> 63 == 1).then_some(value & 0xffff_ffff)
+}
+
 fn instruction_facts(
     facts: &mut Facts,
     image: &Image,
@@ -633,6 +650,12 @@ fn instruction_facts(
                             "operand_number",
                             vec![site.into(), u64::from(operand).into(), value.into()],
                         );
+                        if let Some(number) = sign_extended_number(&decoded, operand) {
+                            facts.add(
+                                "operand_number",
+                                vec![site.into(), u64::from(operand).into(), number.into()],
+                            );
+                        }
                         // Adding a small constant to a register often steps a
                         // pointer to a field, so it's also an offset, as capa
                         // treats it.

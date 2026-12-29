@@ -1,4 +1,4 @@
-//! Tests of fact extraction on the test corpus.
+//! Tests of fact extraction on the test corpus and on raw code.
 
 use std::collections::BTreeSet;
 use std::path::PathBuf;
@@ -6,7 +6,7 @@ use std::path::PathBuf;
 use capibara_disasm::{Options, recover};
 use capibara_facts::{Facts, Metadata, Term, extract, read_snapshot, schema, write_snapshot};
 use capibara_ir::Lifter;
-use capibara_loader::load;
+use capibara_loader::{Arch, Image, load, load_raw};
 use capibara_sleigh::{Language, Sleigh};
 
 fn facts_of(name: &str) -> Facts {
@@ -15,9 +15,13 @@ fn facts_of(name: &str) -> Facts {
         .join(name);
     let data = std::fs::read(path).unwrap();
     let image = load(&data).unwrap();
+    facts_of_image(&data, &image)
+}
+
+fn facts_of_image(data: &[u8], image: &Image) -> Facts {
     let mut sleigh = Sleigh::new(Language::by_id(image.arch.sleigh_language()).unwrap()).unwrap();
-    let program = recover(&image, &mut sleigh, &Options::default());
-    extract(&data, &image, &program, sleigh.language())
+    let program = recover(image, &mut sleigh, &Options::default());
+    extract(data, image, &program, sleigh.language())
 }
 
 /// Returns the string arguments at `index` of every fact of a predicate.
@@ -134,6 +138,39 @@ fn check_common(facts: &Facts, name: &str) {
         .map(|terms| terms[0].as_int().unwrap())
         .collect();
     assert_eq!(sites, named, "{name}");
+}
+
+#[test]
+fn sign_extended_immediates_are_also_32_bit_numbers() {
+    let code = [
+        // mov rcx, 0xffffffff80000002: HKEY_LOCAL_MACHINE, as a 32-bit
+        // immediate that the instruction sign-extends.
+        0x48, 0xc7, 0xc1, 0x02, 0x00, 0x00, 0x80, //
+        // or rax, -1, from an 8-bit immediate.
+        0x48, 0x83, 0xc8, 0xff, //
+        // mov rdx, 0x10: not negative, so only one number.
+        0x48, 0xc7, 0xc2, 0x10, 0x00, 0x00, 0x00, //
+        // mov rax, 0xffffffff80000001, with a 64-bit immediate.
+        0x48, 0xb8, 0x01, 0x00, 0x00, 0x80, 0xff, 0xff, 0xff, 0xff, //
+        // ret
+        0xc3,
+    ];
+    let image = load_raw(&code, Arch::X86_64, 0x1000);
+    let facts = facts_of_image(&code, &image);
+    let numbers = |site: u64| -> BTreeSet<u64> {
+        facts
+            .relation("operand_number")
+            .filter(|terms| terms[0] == Term::Int(site) && terms[1] == Term::Int(1))
+            .map(|terms| terms[2].as_int().unwrap())
+            .collect()
+    };
+    assert_eq!(
+        numbers(0x1000),
+        BTreeSet::from([0x8000_0002, 0xffff_ffff_8000_0002])
+    );
+    assert_eq!(numbers(0x1007), BTreeSet::from([0xffff_ffff, u64::MAX]));
+    assert_eq!(numbers(0x100b), BTreeSet::from([0x10]));
+    assert_eq!(numbers(0x1012), BTreeSet::from([0xffff_ffff_8000_0001]));
 }
 
 #[test]
