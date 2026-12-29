@@ -10,7 +10,7 @@ This document lists the features that Capibara will support in the future. The o
 
 ## Platforms and distribution
 
-- **Windows and macOS builds.** Build and test Capibara on Windows and macOS, as well as on Linux.
+- **Windows and macOS in continuous integration.** Build and test every change on Windows, where Capibara builds with MinGW-w64, and on macOS, as well as on Linux, and check that the reports are the same on each.
 - **Binary releases.** Publish prebuilt executables for each platform, with a file of the notices that the licenses of the bundled libraries require. The checks of the shared index could then install Capibara without building it from source.
 - **Python bindings.** A Python module that analyzes files, runs queries, and reads reports through the library crate, for analysts who work in notebooks and scripts.
 
