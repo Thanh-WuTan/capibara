@@ -66,12 +66,9 @@ impl Domain for Logging {
     }
 }
 
-#[test]
-fn frees_memory_in_address_order() {
-    // Z3 reuses the identifiers of the terms that it frees, and the
-    // identifiers steer its search, so the order in which a symbolic run
-    // frees its values must be the same in every run, or a check with a
-    // resource limit can answer differently.
+/// Stores 64 bytes at scattered addresses and returns the order in which
+/// the machine frees them.
+fn order_of_freed_bytes() -> Vec<u64> {
     let image = load_raw(&[0xc3], Arch::X86_64, 0x1000);
     let sleigh = Sleigh::new(Language::by_id(image.arch.sleigh_language()).unwrap()).unwrap();
     let log = Rc::new(RefCell::new(Vec::new()));
@@ -79,14 +76,26 @@ fn frees_memory_in_address_order() {
         log: Rc::clone(&log),
     };
     let mut machine: Machine<Logging> = Machine::new(sleigh.language(), &image);
-    let addresses: Vec<u64> = (0..64).map(|index| 0x5000 + (index * 37) % 64).collect();
-    for &address in &addresses {
+    for address in (0..64).map(|index| 0x5000 + (index * 37) % 64) {
         let byte = domain.constant(u128::from(address), 1);
         machine.store(&mut domain, address, &byte);
     }
     log.borrow_mut().clear();
     drop(machine);
-    let mut sorted = addresses;
-    sorted.sort_unstable();
-    assert_eq!(*log.borrow(), sorted);
+    log.take()
+}
+
+#[test]
+fn frees_memory_in_the_same_order_every_time() {
+    // Z3 reuses the identifiers of the terms that it frees, and the
+    // identifiers steer its search, so the order in which a symbolic run
+    // frees its values must be the same in every run, or a check with a
+    // resource limit can answer differently. Which order it is doesn't
+    // matter: the standard library doesn't say in what order a map frees
+    // its values, and versions of it differ.
+    let first = order_of_freed_bytes();
+    assert_eq!(first.len(), 64);
+    for _ in 0..4 {
+        assert_eq!(order_of_freed_bytes(), first);
+    }
 }
