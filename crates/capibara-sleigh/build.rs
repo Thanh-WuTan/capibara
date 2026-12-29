@@ -116,6 +116,22 @@ impl CxxFlags {
     }
 }
 
+/// Returns the absolute path of a directory in a form that CMake and Ninja
+/// can use. On Windows, `canonicalize` returns a path such as `\\?\C:\src`,
+/// or `\\?\UNC\server\share` for a network share, and Ninja can't use the
+/// question mark.
+fn cmake_path(directory: &Path) -> String {
+    let path = directory
+        .canonicalize()
+        .unwrap_or_else(|error| panic!("can't resolve {}: {error}", directory.display()))
+        .display()
+        .to_string();
+    if let Some(share) = path.strip_prefix(r"\\?\UNC\") {
+        return format!(r"\\{share}");
+    }
+    path.strip_prefix(r"\\?\").unwrap_or(&path).to_string()
+}
+
 /// Configures and builds the Sleigh library and the Sleigh compiler.
 fn build_sleigh(
     sleigh_src: &Path,
@@ -139,10 +155,7 @@ fn build_sleigh(
         .arg("-DFETCHCONTENT_FULLY_DISCONNECTED=ON")
         .arg(format!(
             "-DFETCHCONTENT_SOURCE_DIR_GHIDRASOURCE={}",
-            ghidra_src
-                .canonicalize()
-                .expect("Ghidra source path")
-                .display()
+            cmake_path(ghidra_src)
         ))
         // Build only the library and the specification compiler.
         .arg("-Dsleigh_BUILD_TOOLS=ON")
