@@ -1,2 +1,8 @@
+# Check out text files with LF line endings on every system, so that Linux
+# and Windows builds read the same bytes.
+* text=auto eol=lf
 third_party/** linguist-vendored
 testdata/bin/** binary
+# Inputs that the fuzzer found. One without a zero byte would pass for text,
+# and Git would change its line endings.
+*.bin binary
