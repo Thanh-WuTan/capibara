@@ -820,3 +820,29 @@ fn constants_stay_out_of_system_registers() {
     assert_eq!(value(0x1010), None);
     assert_eq!(value(0x1014), Some(6));
 }
+
+#[test]
+fn finds_functions_from_arm64_addresses() {
+    // The first half of a large constant is the address of the first return,
+    // adr and a pair of adrp and add compute those of the next two, and
+    // another instruction overwrites the page for the last one.
+    let code = words(&[
+        0xd282_0500, // mov x0, #0x1028
+        0xf2b3_6780, // movk x0, #0x9b3c, lsl #16
+        0x1000_0121, // adr x1, 0x102c
+        0x9000_0002, // adrp x2, 0x1000
+        0xd503_201f, // nop
+        0x9100_c042, // add x2, x2, #0x30
+        0x9000_0003, // adrp x3, 0x1000
+        0xaa04_03e3, // mov x3, x4
+        0x9100_d063, // add x3, x3, #0x34
+        0xd65f_03c0, // ret
+        0xd65f_03c0,
+        0xd65f_03c0,
+        0xd65f_03c0,
+        0xd65f_03c0,
+    ]);
+    let program = recover_image(&load_raw(&code, Arch::Aarch64, 0x1000));
+    let entries: Vec<u64> = program.functions.keys().copied().collect();
+    assert_eq!(entries, [0x1000, 0x102c, 0x1030]);
+}

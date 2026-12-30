@@ -339,32 +339,10 @@ impl<'a> Recovery<'a> {
             .collect();
         let data = self.data_ranges();
         let mut added = false;
-        // Constants that instructions copy or store, which is how code
-        // passes the address of a function.
-        let size = u32::from(self.image.arch.pointer_size());
-        let mut references = BTreeSet::new();
-        for address in &covered {
-            let Some(insn) = self.cache.get(address) else {
-                continue;
-            };
-            // A call stores its return address, which isn't a reference.
-            let call = matches!(insn.flow, Flow::Call(_) | Flow::IndirectCall);
-            let next = insn.instruction.next_address();
-            for op in &insn.instruction.ops {
-                let value = match op.opcode {
-                    Opcode::Copy => op.inputs.first(),
-                    Opcode::Store => op.inputs.get(2),
-                    _ => None,
-                };
-                if let Some(value) = value
-                    && value.size == size
-                    && self.language.is_constant(value)
-                    && !(call && value.offset == next)
-                {
-                    references.insert(value.offset);
-                }
-            }
-        }
+        let references = match self.image.arch {
+            Arch::X86 | Arch::X86_64 => self.copied_constants(&covered),
+            Arch::Aarch64 => self.computed_addresses(&covered),
+        };
         for target in references {
             if covered.contains(&target)
                 || in_ranges(&data, target, target.saturating_add(1))
@@ -401,6 +379,96 @@ impl<'a> Recovery<'a> {
             added = true;
         }
         added
+    }
+
+    /// Returns the pointer-sized constants that instructions copy or store.
+    fn copied_constants(&self, covered: &HashSet<u64>) -> BTreeSet<u64> {
+        // Constants that instructions copy or store, which is how code
+        // passes the address of a function.
+        let size = u32::from(self.image.arch.pointer_size());
+        let mut references = BTreeSet::new();
+        for address in covered {
+            let Some(insn) = self.cache.get(address) else {
+                continue;
+            };
+            // A call stores its return address, which isn't a reference.
+            let call = matches!(insn.flow, Flow::Call(_) | Flow::IndirectCall);
+            let next = insn.instruction.next_address();
+            for op in &insn.instruction.ops {
+                let value = match op.opcode {
+                    Opcode::Copy => op.inputs.first(),
+                    Opcode::Store => op.inputs.get(2),
+                    _ => None,
+                };
+                if let Some(value) = value
+                    && value.size == size
+                    && self.language.is_constant(value)
+                    && !(call && value.offset == next)
+                {
+                    references.insert(value.offset);
+                }
+            }
+        }
+        references
+    }
+
+    /// Returns the addresses that ARM64 code computes, with adr, or with
+    /// adrp and an addition. The constants of other instructions are pieces
+    /// of numbers, and in a library, which starts at address 0, those often
+    /// look like the address of code.
+    fn computed_addresses(&self, covered: &HashSet<u64>) -> BTreeSet<u64> {
+        let mut sites: Vec<u64> = covered.iter().copied().collect();
+        sites.sort_unstable();
+        let mut references = BTreeSet::new();
+        // The registers that hold a page address from adrp, by number.
+        // shortcut: only follows straight code, which is where compilers
+        // keep the pair. Use `constants` if they start to split it.
+        let mut pages: HashMap<u32, (Varnode, u64)> = HashMap::new();
+        let mut expected = None;
+        for site in sites {
+            if expected != Some(site) {
+                pages.clear();
+            }
+            expected = None;
+            let mut bytes = [0u8; 4];
+            let Some(insn) = self.cache.get(&site) else {
+                continue;
+            };
+            if !self.image.read(site, &mut bytes) {
+                continue;
+            }
+            if matches!(insn.flow, Flow::FallThrough | Flow::Branch(_)) {
+                expected = Some(insn.instruction.next_address());
+            }
+            let word = u32::from_le_bytes(bytes);
+            let ops = &insn.instruction.ops;
+            // add xd, xn, #offset
+            if word & 0xffc0_0000 == 0x9100_0000
+                && let Some((_, page)) = pages.get(&(word >> 5 & 31))
+            {
+                references.insert(page.wrapping_add(u64::from(word >> 10 & 0xfff)));
+            }
+            pages.retain(|_, (register, _)| {
+                !ops.iter().filter_map(|op| op.output).any(|output| {
+                    output.space == register.space && output.offset == register.offset
+                })
+            });
+            let copied = ops
+                .iter()
+                .filter(|op| op.opcode == Opcode::Copy)
+                .find_map(|op| Some((op.output?, *op.inputs.first()?)))
+                .filter(|(_, value)| self.language.is_constant(value));
+            match (word & 0x9f00_0000, copied) {
+                (0x1000_0000, Some((_, address))) => {
+                    references.insert(address.offset);
+                }
+                (0x9000_0000, Some((register, page))) => {
+                    pages.insert(word & 31, (register, page.offset));
+                }
+                _ => {}
+            }
+        }
+        references
     }
 
     /// Returns true if the function at `entry` has no start of its own, or
