@@ -12,7 +12,7 @@ within(S, F) :- calls_transitively(F, G), in_function(S, G).
 # Data flows from A to B within one function, including through calls whose
 # callee passes the value back as its result. Every value flows to itself.
 flows_locally(A, A) :- value(A, _).
-flows_locally(A, C) :- flows_locally(A, B), flow(B, C).
+flows_locally(A, B) :- flows_locally(A, X), flow(X, B).
 flows_locally(A, R) :-
   flows_locally(A, X),
   call_flow(S, X, P),
@@ -35,15 +35,16 @@ flows(A, C) :- flows(A, X), call_flow(_, X, P), flows_locally(P, C).
 # always goes the other way makes infeasible.
 feasible_edge(B, C) :- edge(B, C, _), not infeasible_edge(B, C).
 
-# The blocks of function F that its entry reaches through any edges, and
-# through feasible edges only.
+# The entry of function F reaches its block B through edges of any kind.
 entry_reaches(F, F) :- function(F).
-entry_reaches(F, C) :- entry_reaches(F, B), edge(B, C, _), block(C, F).
+entry_reaches(F, B) :- entry_reaches(F, A), edge(A, B, _), block(B, F).
+
+# The entry of function F reaches its block B through feasible edges only.
 entry_reaches_feasibly(F, F) :- function(F).
-entry_reaches_feasibly(F, C) :-
-  entry_reaches_feasibly(F, B),
-  feasible_edge(B, C),
-  block(C, F).
+entry_reaches_feasibly(F, B) :-
+  entry_reaches_feasibly(F, A),
+  feasible_edge(A, B),
+  block(B, F).
 
 # A block of function F that constant branches make dead: the entry reaches
 # it, but only through infeasible edges. Blocks that code recovery found

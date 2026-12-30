@@ -394,8 +394,8 @@ const DERIVED: &str = include_str!(concat!(
 pub struct DerivedPredicate {
     /// The name.
     pub name: String,
-    /// The variables of the head of its first clause, which its
-    /// description names.
+    /// The variables of the head of its first clause that names each
+    /// argument differently, which its description names.
     pub arguments: Vec<String>,
     /// What a fact of the predicate means, from the comment before its
     /// first clause.
@@ -412,7 +412,12 @@ pub fn derived_predicates() -> Vec<DerivedPredicate> {
     let lines: Vec<&str> = DERIVED.lines().collect();
     for clause in &parsed.clauses {
         let name = &clause.head.predicate;
-        if predicates.iter().any(|known| known.name == *name) {
+        let arguments: Vec<String> = clause.head.terms.iter().map(Term::to_string).collect();
+        if let Some(known) = predicates.iter_mut().find(|known| known.name == *name) {
+            // The first clause is often a base case, such as p(A, A).
+            if !are_distinct(&known.arguments) && are_distinct(&arguments) {
+                known.arguments = arguments;
+            }
             continue;
         }
         let mut comment: Vec<&str> = Vec::new();
@@ -427,11 +432,17 @@ pub fn derived_predicates() -> Vec<DerivedPredicate> {
         comment.reverse();
         predicates.push(DerivedPredicate {
             name: name.clone(),
-            arguments: clause.head.terms.iter().map(Term::to_string).collect(),
+            arguments,
             description: comment.join(" "),
         });
     }
     predicates
+}
+
+/// Returns true if no two names are the same.
+fn are_distinct(names: &[String]) -> bool {
+    let distinct: BTreeSet<&String> = names.iter().collect();
+    distinct.len() == names.len()
 }
 
 /// A clause to compile, with where it is and what it belongs to.

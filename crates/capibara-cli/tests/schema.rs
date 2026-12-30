@@ -364,6 +364,14 @@ fn the_schema_command_prints_the_published_schemas() {
             .iter()
             .any(|source| source["name"] == "api_hashing")
     );
+    // Each derived predicate says what it means, in terms of its arguments.
+    for predicate in derived {
+        let description = predicate["description"].as_str().unwrap();
+        assert!(!description.is_empty(), "{predicate}");
+        let arguments = predicate["arguments"].as_array().unwrap();
+        let distinct: BTreeSet<&str> = arguments.iter().filter_map(Value::as_str).collect();
+        assert_eq!(distinct.len(), arguments.len(), "{predicate}");
+    }
     let text = run(&["schema", "facts"]);
     assert!(text.starts_with("fact schema 1.0.0\n"), "{text}");
     assert!(
