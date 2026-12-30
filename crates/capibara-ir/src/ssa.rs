@@ -1098,31 +1098,31 @@ impl Builder<'_> {
     fn rename_block(&mut self, block: usize, instructions: &[&Instruction], clobbered: &[Cell]) {
         for instruction in instructions {
             let address = instruction.address;
-            // A conditional branch before the end of an instruction, as in
-            // CMOV or REP MOVSB, makes the writes that it skips conditional.
-            // The values before them, by cell, merge with the values after.
-            let mut conditional: Vec<(Cell, ValueId)> = Vec::new();
-            let mut end = instruction.ops.len();
+            // A branch before the end of an instruction, as in CMOV or REP
+            // MOVSB, makes the writes that it skips conditional. The values
+            // at the branch, by cell, merge with the values where it lands.
+            let mut skipped: Vec<(usize, Vec<(Cell, ValueId)>)> = Vec::new();
             for (position, op) in instruction.ops.iter().enumerate() {
-                if position == end {
-                    self.merge(block, address, std::mem::take(&mut conditional));
+                while let Some(index) = skipped.iter().position(|(end, _)| *end == position) {
+                    let (_, before) = skipped.swap_remove(index);
+                    self.merge(block, address, before);
                 }
-                if op.opcode == Opcode::CBranch
+                if matches!(op.opcode, Opcode::Branch | Opcode::CBranch)
                     && position + 1 < instruction.ops.len()
-                    && conditional.is_empty()
                 {
-                    end = self.skipped_until(instruction, position);
+                    let end = self.skipped_until(instruction, position);
                     let mut later = BTreeSet::new();
-                    let skipped = instruction.ops.iter().enumerate().take(end);
-                    for (index, after) in skipped.skip(position + 1) {
+                    let ops = instruction.ops.iter().enumerate().take(end);
+                    for (index, after) in ops.skip(position + 1) {
                         if let (_, Some(cell)) = self.op_cells(address, index, after) {
                             later.insert(cell);
                         }
                     }
-                    conditional = later
+                    let before = later
                         .into_iter()
                         .map(|cell| (cell, self.current(cell)))
                         .collect();
+                    skipped.push((end, before));
                 }
                 if let Some(slot) = self.slot(address, position) {
                     if op.opcode == Opcode::Load {
@@ -1224,35 +1224,28 @@ impl Builder<'_> {
                     self.ssa.calls.push(record);
                 }
             }
-            self.merge(block, address, conditional);
+            for (_, before) in skipped {
+                self.merge(block, address, before);
+            }
         }
     }
 
-    /// Returns the index of the operation where the conditional branch at
-    /// `position` joins the operations that it skips, as in the ARM64 CSEL,
-    /// which writes its result after choosing it. With more branches in the
-    /// instruction, everything after the first counts as skipped.
+    /// Returns the index of the operation where the branch at `position`
+    /// joins the operations that it skips, as in the ARM64 CSEL, which
+    /// writes its result after choosing it. A branch that leaves the
+    /// instruction or goes back skips everything after it.
     fn skipped_until(&self, instruction: &Instruction, position: usize) -> usize {
         let ops = &instruction.ops;
-        let branches = ops
-            .iter()
-            .filter(|op| {
-                matches!(
-                    op.opcode,
-                    Opcode::Branch | Opcode::CBranch | Opcode::BranchInd
-                )
-            })
-            .count();
         ops[position]
             .inputs
             .first()
-            .filter(|target| branches == 1 && self.language.is_constant(target))
+            .filter(|target| self.language.is_constant(target))
             .and_then(|target| usize::try_from(position as i64 + relative_offset(target)).ok())
             .filter(|&target| target > position)
             .map_or(ops.len(), |target| target.min(ops.len()))
     }
 
-    /// Merges the values that cells had before the conditional part of an
+    /// Merges the values that cells had before a conditional part of an
     /// instruction with the values that they have after it.
     fn merge(&mut self, block: usize, address: u64, conditional: Vec<(Cell, ValueId)>) {
         for (cell, before) in conditional {

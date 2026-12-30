@@ -188,7 +188,7 @@ impl<'a, L: Lattice> Engine<'a, L> {
         let mut users: Vec<Vec<usize>> = vec![Vec::new(); ssa.values.len()];
         for (block, ssa_block) in ssa.blocks.iter().enumerate() {
             for op in &ssa_block.ops {
-                for input in &op.inputs {
+                for input in op.inputs.iter().chain(&looked_up(ssa, op)) {
                     if let Operand::Value { id } = input {
                         let list = &mut users[id.0 as usize];
                         if list.last() != Some(&block) {
@@ -700,6 +700,23 @@ fn join_constraints<L: Lattice>(current: Constraints<L>, other: &Constraints<L>)
         .into_iter()
         .filter_map(|(id, value)| other.get(&id).map(|edge| (id, L::join(&value, edge))))
         .collect()
+}
+
+/// The value that the description of an operation depends on besides its
+/// inputs, because [`Engine::identity`] looks through them.
+fn looked_up(ssa: &Ssa, op: &SsaOp) -> Option<Operand> {
+    match (op.opcode, op.inputs.as_slice()) {
+        (Opcode::IntSub, [a, b]) => remainder(ssa, *a, *b).map(|(_, divisor)| divisor),
+        (Opcode::SubPiece, [whole, Operand::Constant { value: offset, .. }]) => {
+            let size = ssa.value(op.output?).cell.size;
+            match extract(ssa, *whole, *offset, size, 0)? {
+                Extracted::Exact(operand)
+                | Extracted::Part(operand, _)
+                | Extracted::Extended(operand) => Some(operand),
+            }
+        }
+        _ => None,
+    }
 }
 
 /// The values that a condition is computed from within its function,
