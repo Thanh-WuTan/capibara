@@ -354,7 +354,7 @@ fn installs_packs_from_the_index() {
     )
     .unwrap();
     let error = store.add("net", Policy::default()).unwrap_err().to_string();
-    assert!(error.contains("capibara index update"), "{error}");
+    assert!(error.contains("no local copy of the index"), "{error}");
     let (loaded, problems) = store.update_index().unwrap();
     assert_eq!(loaded.entries.len(), 1);
     assert_eq!(problems.len(), 1, "{problems:?}");

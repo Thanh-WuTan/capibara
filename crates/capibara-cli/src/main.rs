@@ -15,9 +15,10 @@ use std::ffi::OsString;
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
+use clap::error::ContextKind;
 use clap::{FromArgMatches, Parser, Subcommand, ValueEnum};
 
-use crate::style::{Advised, ColorWhen};
+use crate::style::ColorWhen;
 
 /// Finds what a program can do, and measures how obfuscated its code is.
 #[derive(Parser)]
@@ -352,7 +353,7 @@ enum CacheCommand {
 /// Analysis profiles.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, ValueEnum)]
 enum Profile {
-    /// Skip normalization and the search for execution witnesses.
+    /// Skip normalization, most metrics, and the search for witnesses.
     Fast,
     /// Normalize and search for witnesses within moderate limits.
     Default,
@@ -740,17 +741,6 @@ fn is_closed_output(error: &anyhow::Error) -> bool {
     })
 }
 
-/// Returns true if an error says that a file isn't a PE or ELF file.
-fn is_unknown_format(error: &anyhow::Error) -> bool {
-    use capibara_loader::LoadError;
-    error.chain().any(|cause| {
-        matches!(
-            cause.downcast_ref::<LoadError>(),
-            Some(LoadError::UnsupportedFormat(_))
-        )
-    })
-}
-
 fn main() -> ExitCode {
     let args: Vec<OsString> = std::env::args_os().collect();
     let color = color_choice(&args);
@@ -759,10 +749,12 @@ fn main() -> ExitCode {
     let args = expand_file(args, &command);
     let cli = match command.try_get_matches_from_mut(args) {
         Ok(matches) => Cli::from_arg_matches(&matches).unwrap_or_else(|error| error.exit()),
-        Err(error) => error.exit(),
+        Err(mut error) => {
+            // Only the help tells users what to type.
+            error.remove(ContextKind::Suggested);
+            error.exit()
+        }
     };
-    // Every command that analyzes files but signatures reads raw code.
-    let reads_raw_code = !matches!(cli.command, Command::Signatures(_));
     let result = match cli.command {
         Command::Analyze(args) => analyze::analyze_command(&args, cli.color),
         Command::Explain(args) => explain::explain_command(&args),
@@ -783,14 +775,6 @@ fn main() -> ExitCode {
         Err(error) if is_closed_output(&error) => ExitCode::SUCCESS,
         Err(error) => {
             style::error(format!("{error:#}"));
-            if let Some(advised) = error.downcast_ref::<Advised>() {
-                style::tip(advised.advice);
-            } else if reads_raw_code && is_unknown_format(&error) {
-                style::tip(
-                    "Capibara reads PE and ELF files. For raw code, such as shellcode, name \
-                     the architecture, as in `--raw x86_64`.",
-                );
-            }
             ExitCode::FAILURE
         }
     }
@@ -833,8 +817,7 @@ mod tests {
             ("capibara dir/a", "capibara analyze dir/a"),
             ("capibara dir\\a", "capibara analyze dir\\a"),
             ("capibara query a.exe", "capibara query a.exe"),
-            // A misspelled command stays one, so that the error suggests
-            // the right name.
+            // A misspelled command stays one, so that the error names it.
             ("capibara analyse a.exe", "capibara analyse a.exe"),
             ("capibara --version", "capibara --version"),
             ("capibara", "capibara"),

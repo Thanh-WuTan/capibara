@@ -53,13 +53,12 @@ fn failed(line: &Line) -> std::io::Result<()> {
     say(&whole)
 }
 
-/// Writes that a store has no packs, and how to get some.
+/// Writes that a store has no packs.
 fn say_no_packs(store: &Store) -> std::io::Result<()> {
     say(&Line::new().plain(format!(
         "No packs are installed in {}.",
         store.root().display()
-    )))?;
-    say(&Line::prose("`capibara help usage` shows how to get some."))
+    )))
 }
 
 pub(crate) fn run_command(args: &PackArgs) -> Result<()> {
@@ -83,7 +82,7 @@ pub(crate) fn run_command(args: &PackArgs) -> Result<()> {
                 let mut line = Line::of(Role::Good, "Installed ");
                 line.append(&title(&entry.name, &entry.version));
                 line.push(Role::Plain, format!(" from {}", entry.source));
-                line.append(&describe_signature(&entry.name, &installed.signature));
+                line.append(&describe_signature(&installed.signature));
                 say(&line)?;
             }
         }
@@ -101,7 +100,7 @@ pub(crate) fn run_command(args: &PackArgs) -> Result<()> {
                 let mut line = Line::of(Role::Good, "Updated ")
                     .add(Role::Strong, &entry.name)
                     .plain(format!(" to {}", entry.version));
-                line.append(&describe_signature(&entry.name, &installed.signature));
+                line.append(&describe_signature(&installed.signature));
                 say(&line)?;
             }
         }
@@ -221,7 +220,7 @@ fn new_pack(directory: &Path, name: Option<&str>) -> Result<()> {
     };
     if !is_pack_name(&name) {
         bail!(
-            "{name:?} isn't a pack name; use --name with lowercase letters, digits, and underscores"
+            "{name:?} isn't a pack name, which has only lowercase letters, digits, and underscores"
         );
     }
     if directory.exists()
@@ -245,16 +244,12 @@ fn new_pack(directory: &Path, name: Option<&str>) -> Result<()> {
         EXAMPLE_TESTS.replace("NAME", &name),
     )?;
     let directory = directory.display();
-    say(&Line::of(Role::Good, "Made")
-        .plain(format!(" the pack {name} in {directory}. Check it with "))
-        .add(Role::Code, format!("capibara pack lint {directory}"))
-        .plain("."))?;
+    say(&Line::of(Role::Good, "Made").plain(format!(" the pack {name} in {directory}.")))?;
     Ok(())
 }
 
-/// Says what a signature means for a pack, after the sentence that names
-/// the pack.
-fn describe_signature(name: &str, signature: &SignatureStatus) -> Line {
+/// Says what a signature means, after the sentence that names the pack.
+fn describe_signature(signature: &SignatureStatus) -> Line {
     match signature {
         SignatureStatus::Unsigned => Line::new().plain("; it isn't signed."),
         SignatureStatus::Trusted(fingerprint) => Line::new()
@@ -264,8 +259,6 @@ fn describe_signature(name: &str, signature: &SignatureStatus) -> Line {
         SignatureStatus::Untrusted(fingerprint) => Line::new()
             .plain(format!(", signed by {fingerprint}, "))
             .add(Role::Caution, "a key that you don't trust")
-            .plain("; if it is the author's key, trust it with ")
-            .add(Role::Code, format!("capibara pack trust {name} KEY"))
             .plain("."),
     }
 }
@@ -321,11 +314,7 @@ fn verify(store: &Store, directory: Option<&Path>) -> Result<()> {
         }
     }
     if failures > 0 {
-        bail!(
-            "{} of {} installed packs failed; install them again with capibara pack add",
-            failures,
-            verified.len()
-        );
+        bail!("{} of {} installed packs failed", failures, verified.len());
     }
     Ok(())
 }
@@ -410,9 +399,8 @@ pub(crate) fn index_command(args: &IndexArgs) -> Result<()> {
             }
             let mut page = Page::stdout();
             for entry in found {
-                page.hanging(
+                page.line(
                     0,
-                    4,
                     &Line::of(Role::Strong, &entry.name).plain(format!(": {}", entry.description)),
                 );
                 let mut source = Line::of(Role::Faint, &entry.git);
@@ -697,9 +685,8 @@ fn import_capa(
     std::fs::write(output.join("skipped.txt"), &skipped)?;
     let mut page = Page::stdout();
     for (path, reason) in &imported.skipped {
-        page.hanging(
+        page.line(
             0,
-            4,
             &Line::of(Role::Strong, path.display()).plain(format!(": {reason}")),
         );
     }

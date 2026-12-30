@@ -510,7 +510,7 @@ impl Image {
 #[derive(Debug, Error)]
 pub enum LoadError {
     /// The file isn't a PE or ELF file.
-    #[error("unsupported file format: {0}")]
+    #[error("unsupported file format: {0}; Capibara reads PE and ELF files")]
     UnsupportedFormat(String),
     /// The file is for a processor that Capibara doesn't support yet.
     #[error("unsupported architecture: {0}")]

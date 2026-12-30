@@ -245,7 +245,7 @@ fn a_file_without_a_command_is_analyzed() {
     let misspelled = capibara(&["analyse", &file]);
     assert_eq!(misspelled.status.code(), Some(2));
     let error = String::from_utf8_lossy(&misspelled.stderr).into_owned();
-    assert!(error.contains("'analyze'"), "{error}");
+    assert!(error.contains("'analyse'"), "{error}");
 }
 
 #[test]
@@ -258,7 +258,8 @@ fn help_explains_commands_and_metrics() {
     let overview = help(&[]);
     assert_eq!(overview, stdout(&capibara(&["--help"])));
     assert_eq!(overview, stdout(&capibara(&["-h"])));
-    assert!(overview.contains("\nLearn more:"), "{overview}");
+    assert!(overview.contains("\n  pack import-capa  "), "{overview}");
+    assert!(overview.contains("\nTopics:\n"), "{overview}");
 
     let metrics = help(&["metrics"]);
     for topic in ["abstraction-depth", "branch-bias", "entropy"] {
@@ -276,33 +277,94 @@ fn help_explains_commands_and_metrics() {
     let analyze = help(&["analyze"]);
     assert!(analyze.contains("\nExamples:\n"), "{analyze}");
 
+    // A paragraph is one line, which the terminal breaks where it fits.
+    for (page, sentence) in [
+        (
+            &analyze,
+            "runs the rules of the installed packs and of --pack directories, and writes a report",
+        ),
+        (
+            &help(&["verdicts"]),
+            "A capability has the strongest verdict of its matches.",
+        ),
+    ] {
+        let line = page.lines().find(|line| line.contains(sentence));
+        assert!(line.is_some_and(|line| line.len() > 120), "{page}");
+    }
+
     let output = capibara(&["help", "metrcis"]);
     assert_eq!(output.status.code(), Some(1));
     let error = String::from_utf8_lossy(&output.stderr).into_owned();
-    assert!(error.contains("did you mean metrics?"), "{error}");
+    assert_eq!(error, "error: the help has no topic \"metrcis\"\n");
+}
+
+/// Commands say what they found or what went wrong. Only the help says what
+/// commands there are.
+#[test]
+fn output_suggests_no_commands() {
+    let scratch = Scratch::new("suggestions");
+    let file = raw_file(&scratch);
+    let home = scratch.0.join("empty-home").display().to_string();
+    let pack = scratch.0.join("my_pack").display().to_string();
+    for (args, status, expected) in [
+        (
+            vec!["analyze", "--no-installed", &file],
+            1,
+            "unsupported file format",
+        ),
+        (
+            vec!["query", "--no-installed", &file, "no_such_thing(X)"],
+            1,
+            "unknown predicate no_such_thing",
+        ),
+        (
+            vec!["analyze", "--home", &home, "--raw", "x86_64", &file],
+            0,
+            "no rule packs are installed",
+        ),
+        (vec!["pack", "list", "--home", &home], 0, "No packs are"),
+        (
+            vec!["pack", "add", "--home", &home, "core"],
+            1,
+            "no local copy",
+        ),
+        (vec!["index", "search", "--home", &home], 1, "no local copy"),
+        (vec!["pack", "new", &pack], 0, "Made the pack my_pack"),
+        (vec!["schema", "facts"], 0, "Fact schema"),
+        (vec!["analyse", &file], 2, "unrecognized subcommand"),
+        (
+            vec!["analyze", "--jsn", &file],
+            2,
+            "analyze [OPTIONS] <FILE>",
+        ),
+        (vec!["analyze", "--jsonx", &file], 2, "unexpected argument"),
+        (
+            vec!["analyze", "--profile", "fst", &file],
+            2,
+            "fast, default",
+        ),
+        (vec!["help", "metrcis"], 1, "no topic"),
+    ] {
+        let output = capibara(&args);
+        assert_eq!(output.status.code(), Some(status), "{output:?}");
+        let mut text = String::from_utf8_lossy(&output.stdout).into_owned();
+        text.push_str(&String::from_utf8_lossy(&output.stderr));
+        assert!(text.contains(expected), "{args:?}: {text}");
+        for line in text.lines().filter(|line| !line.starts_with("Usage: ")) {
+            assert!(!line.contains("capibara "), "{args:?}: {line}");
+            assert!(!line.contains("tip: "), "{args:?}: {line}");
+        }
+    }
 }
 
 #[test]
-fn errors_say_what_to_do() {
-    let scratch = Scratch::new("advice");
-    let file = raw_file(&scratch);
+fn errors_cannot_control_the_terminal() {
     let error = |args: &[&str]| {
         let output = capibara(args);
         assert_eq!(output.status.code(), Some(1), "{output:?}");
         assert!(output.stdout.is_empty(), "{output:?}");
         String::from_utf8_lossy(&output.stderr).into_owned()
     };
-    let text = error(&["analyze", "--no-installed", &file]);
-    assert!(text.contains("unsupported file format"), "{text}");
-    assert!(text.contains("\ntip: "), "{text}");
-    assert!(text.contains("--raw x86_64"), "{text}");
-    // This command doesn't read raw code.
-    let text = error(&["signatures", "--library", "x", &file]);
-    assert!(!text.contains("tip: "), "{text}");
-    let text = error(&["query", "--no-installed", &file, "no_such_thing(X)"]);
-    assert!(text.contains("unknown predicate no_such_thing"), "{text}");
-    assert!(text.contains("\ntip: capibara help queries"), "{text}");
-    // A path can't control the terminal either.
     if cfg!(unix) {
         let text = error(&["analyze", "no\u{1b}[2J/file"]);
         assert!(text.contains("no\\u{1b}[2J/file"), "{text}");

@@ -303,7 +303,7 @@ impl Session {
                 .map(|root| root.display().to_string())
                 .collect();
             anyhow!(
-                "{path} isn't under the directories that this server may read ({}); start capibara mcp with --root to allow another",
+                "{path} isn't under the directories that this server may read ({})",
                 roots.join(", ")
             )
         };

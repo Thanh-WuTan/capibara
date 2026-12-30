@@ -237,7 +237,7 @@ impl Store {
         let directory = self.index_dir();
         if !directory.join("index.toml").exists() {
             return Err(StoreError::Other(
-                "there is no copy of the index; get one with capibara index update".into(),
+                "there is no local copy of the index".into(),
             ));
         }
         Index::load(&directory)
@@ -360,7 +360,7 @@ impl Store {
             .cloned()
             .ok_or_else(|| {
                 StoreError::Other(format!(
-                    "the index has no pack named {name}; search it with capibara index search, or get a newer copy with capibara index update"
+                    "the local copy of the index has no pack named {name}"
                 ))
             })
     }
@@ -584,12 +584,12 @@ impl Store {
                 .map(|key| key.fingerprint(ssh_key::HashAlg::Sha256).to_string())
                 .unwrap_or_else(|_| previous.to_string());
             return Err(StoreError::Other(format!(
-                "{name} {version} {described}, but the installed version was signed by {previous}; if its author changed keys, trust the new key with capibara pack trust {name} KEY"
+                "{name} {version} {described}, but the installed version was signed by {previous}"
             )));
         }
         if session.require_signature && !matches!(status, SignatureStatus::Trusted(_)) {
             return Err(StoreError::Other(format!(
-                "{name} {version} {described}, and signatures are required; trust its key with capibara pack trust {name} KEY"
+                "{name} {version} {described}, and a signature by a trusted key is required"
             )));
         }
         Ok(status)
@@ -671,7 +671,7 @@ impl Store {
                         .cloned()
                         .ok_or_else(|| {
                             StoreError::Other(format!(
-                                "{} needs pack {name}; install it with capibara pack add",
+                                "{} needs pack {name}, which isn't installed",
                                 current.manifest.name
                             ))
                         })?,

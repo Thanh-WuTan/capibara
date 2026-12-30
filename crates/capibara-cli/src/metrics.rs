@@ -405,7 +405,7 @@ impl Metric {
         }
         if let Some(query) = self.query {
             page.line(2, &Line::new().plain("Query"));
-            page.unbroken(
+            page.line(
                 4,
                 &Line::of(Role::Code, format!("capibara query FILE '{query}'")),
             );
@@ -446,10 +446,10 @@ pub(crate) fn write_overview(page: &mut Page) {
     }
     page.blank();
     page.line(
-        0,
-        &Line::prose(
-            "Run `capibara help METRIC`, such as `capibara help branch-bias`, for what the \
-             values mean and how they are computed.",
+        2,
+        &Line::new().plain(
+            "Each name is a topic of the help, which says what the values mean and how Capibara \
+             computes them.",
         ),
     );
 }

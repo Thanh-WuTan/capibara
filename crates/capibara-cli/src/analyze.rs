@@ -1,6 +1,6 @@
 //! The `analyze`, `extract`, and `signatures` commands.
 
-use std::io::{IsTerminal, Write};
+use std::io::Write;
 use std::path::Path;
 
 use anyhow::{Context, Result, bail};
@@ -15,7 +15,7 @@ use capibara_rules::{Store, load_pack};
 use capibara_sleigh::{Language, Sleigh};
 
 use crate::report::write_report;
-use crate::style::{ColorWhen, Line, Page, Role, Status, note, plural, print, warn};
+use crate::style::{ColorWhen, Line, Page, Status, note, plural, print, warn};
 use crate::{
     AnalyzeArgs, ExtractArgs, Profile, RawArch, RawOptions, RawOs, RuleOptions, SignaturesArgs,
 };
@@ -83,11 +83,8 @@ pub(crate) fn load_rules(options: &RuleOptions) -> Result<RuleSet> {
 }
 
 /// Shows on a terminal that a file is being analyzed.
-pub(crate) fn analyzing(file: &Path) -> Status {
-    Status::new(&format!(
-        "Analyzing {}; this can take a minute...",
-        file.display()
-    ))
+pub(crate) fn analyzing() -> Status {
+    Status::new("Analyzing; this can take a minute...")
 }
 
 /// Writes text to a file, or to standard output.
@@ -114,7 +111,7 @@ pub(crate) fn extract_command(args: &ExtractArgs) -> Result<()> {
     };
     let cache = open_cache(args.no_cache)?;
     let raw = raw_options(args.raw);
-    let status = analyzing(&args.file);
+    let status = analyzing();
     let mut loaded = load_facts(&data, raw, profile, &signatures, cache.as_ref())
         .with_context(|| format!("can't analyze {}", args.file.display()))?;
     drop(status);
@@ -151,7 +148,7 @@ pub(crate) fn signatures_command(args: &SignaturesArgs) -> Result<()> {
     let language = Language::by_id(image.arch.sleigh_language())
         .with_context(|| format!("no embedded language for {}", image.arch))?;
     let mut sleigh = Sleigh::new(language)?;
-    let status = analyzing(&args.file);
+    let status = analyzing();
     let program = recover(&image, &mut sleigh, &Options::default());
     drop(status);
     let only = args
@@ -186,7 +183,7 @@ pub(crate) fn analyze_command(args: &AnalyzeArgs, color: ColorWhen) -> Result<()
     // Check the cache's settings before the analysis, which can take
     // minutes.
     let cache = open_cache(args.no_cache)?;
-    let status = analyzing(&args.file);
+    let status = analyzing();
     let mut analyzed = analyze(&data, raw, &rules.signatures.signatures, profile)
         .with_context(|| format!("can't analyze {}", args.file.display()))?;
     // Queries and explanations of the file can reuse its facts.
@@ -214,34 +211,12 @@ pub(crate) fn analyze_command(args: &AnalyzeArgs, color: ColorWhen) -> Result<()
     let file = args.file.display().to_string();
     if let Some(output) = &args.output {
         // A file has colors only if the command line asks for them.
-        let mut page = Page::new(color == ColorWhen::Always, None);
+        let mut page = Page::new(color == ColorWhen::Always);
         write_report(&mut page, &file, &report, args.verbose);
         return write_output(Some(output), &page.into_text());
     }
     let mut page = Page::stdout();
     write_report(&mut page, &file, &report, args.verbose);
-    // Hints on what to do next are for people, not for files and pipes.
-    if std::io::stdout().is_terminal() {
-        page.blank();
-        for (command, purpose) in [
-            (
-                "capibara analyze -v FILE",
-                "shows every match and more details",
-            ),
-            ("capibara explain FILE RULE", "shows why a rule matched"),
-            ("capibara help report", "explains how to read this report"),
-        ]
-        .into_iter()
-        .skip(usize::from(args.verbose))
-        {
-            page.row(
-                0,
-                30,
-                &Line::of(Role::Code, command),
-                &Line::of(Role::Faint, purpose),
-            );
-        }
-    }
     page.print()?;
     Ok(())
 }

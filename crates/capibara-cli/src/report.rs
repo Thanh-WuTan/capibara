@@ -38,7 +38,7 @@ pub(crate) fn write_report(page: &mut Page, file: &str, report: &Report, verbose
     if !report.warnings.is_empty() {
         page.title("Warnings", &Line::new());
         for warning in &report.warnings {
-            page.hanging(2, 4, &Line::of(Role::Caution, warning));
+            page.line(2, &Line::of(Role::Caution, warning));
         }
     }
 }
@@ -46,7 +46,7 @@ pub(crate) fn write_report(page: &mut Page, file: &str, report: &Report, verbose
 /// Writes how many of something there are. The number stands out unless it
 /// is zero.
 fn number_of(role: Role, number: usize, what: &str) -> Line {
-    count(role, number).plain(format!(" {what}")).tied()
+    count(role, number).plain(format!(" {what}"))
 }
 
 /// Writes a number that stands out unless it is zero.
@@ -278,7 +278,7 @@ fn write_capability(page: &mut Page, capability: &Capability, verbose: bool) {
             if let Some(reason) = &location.reason {
                 line.push(Role::Faint, format!("; {reason}"));
             }
-            page.hanging(NAME_COLUMN, NAME_COLUMN + 2, &line);
+            page.line(NAME_COLUMN, &line);
         }
         return;
     }
@@ -326,7 +326,7 @@ fn place(location: &Location, strongest: &str) -> Line {
         line.append(&list(notes));
         line.push(Role::Plain, ")");
     }
-    line.tied()
+    line
 }
 
 /// Writes the functions and strings that only normalization found.
@@ -410,7 +410,6 @@ fn hidden_count(hidden: &HiddenCount) -> Line {
             Line::new()
                 .plain(format!("{} ", grouped(*count as u64)))
                 .add(Role::Hidden, pass)
-                .tied()
         })));
     }
     line
@@ -418,10 +417,7 @@ fn hidden_count(hidden: &HiddenCount) -> Line {
 
 fn write_metrics(page: &mut Page, report: &Report, verbose: bool) {
     let metrics = &report.metrics;
-    page.title(
-        "Metrics",
-        &Line::of(Role::Faint, "capibara help metrics explains them"),
-    );
+    page.title("Metrics", &Line::new());
     if let Some(hidden) = &metrics.hidden_features {
         write_group(page, metrics::HIDDEN);
         for (metric, value) in [
@@ -611,7 +607,6 @@ fn write_structure(page: &mut Page, report: &Report, verbose: bool) {
             Line::new()
                 .plain(format!("{} ", section.name))
                 .add(role, format!("{:.2}", section.entropy))
-                .tied()
         }))
     };
     write_metric(page, &metrics::ENTROPY, &entropy);
@@ -890,15 +885,15 @@ mod tests {
         .expect("a report")
     }
 
-    fn text(report: &Report, color: bool, width: Option<usize>, verbose: bool) -> String {
-        let mut page = Page::new(color, width);
+    fn text(report: &Report, color: bool, verbose: bool) -> String {
+        let mut page = Page::new(color);
         write_report(&mut page, "sample.exe", report, verbose);
         page.into_text()
     }
 
     #[test]
     fn a_report_says_what_was_found() {
-        let text = text(&report(), false, None, false);
+        let text = text(&report(), false, false);
         for part in [
             "File  sample.exe\n",
             "  Type          PE, x86-64, Windows, 1,234,567 bytes\n",
@@ -931,7 +926,7 @@ mod tests {
 
     #[test]
     fn a_verbose_report_has_every_match_and_what_the_file_hides() {
-        let text = text(&report(), false, None, true);
+        let text = text(&report(), false, true);
         for part in [
             "                  0x1020 in 0x1000 (possible, hidden by api_hashing); no path was found\n",
             "                  0x1050 in 0x1000 (possible); no path was found\n",
@@ -948,7 +943,7 @@ mod tests {
 
     #[test]
     fn names_in_a_file_cannot_control_the_terminal() {
-        let text = text(&report(), false, None, true);
+        let text = text(&report(), false, true);
         assert!(
             text.contains("0x1040 in \\u{1b}]0;owned\\u{7}\\u{1b}[2Jmain of zlib"),
             "{text}"
@@ -962,30 +957,13 @@ mod tests {
     }
 
     #[test]
-    fn colors_and_width_change_only_the_looks() {
+    fn colors_change_only_the_looks() {
         let report = report();
         for verbose in [false, true] {
-            let plain = text(&report, false, None, verbose);
-            let colored = text(&report, true, None, verbose);
+            let plain = text(&report, false, verbose);
+            let colored = text(&report, true, verbose);
             assert_ne!(colored, plain);
             assert_eq!(anstream::adapter::strip_str(&colored).to_string(), plain);
-
-            let narrow = text(&report, false, Some(80), verbose);
-            let words = |text: &str| {
-                text.split_whitespace()
-                    .map(str::to_string)
-                    .collect::<Vec<_>>()
-            };
-            assert_eq!(words(&narrow), words(&plain));
-            if !verbose {
-                for line in narrow.lines() {
-                    // The hash is one word.
-                    assert!(
-                        line.chars().count() <= 80 || line.contains("abab"),
-                        "{line}"
-                    );
-                }
-            }
         }
     }
 
@@ -1000,7 +978,7 @@ mod tests {
         report.metrics.branches = None;
         report.metrics.expressions = None;
         report.warnings.clear();
-        let text = text(&report, false, None, true);
+        let text = text(&report, false, true);
         for part in [
             "  Packing       no signs\n",
             "  Rules         none\n",

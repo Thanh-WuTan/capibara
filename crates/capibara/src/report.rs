@@ -254,7 +254,7 @@ pub fn build_report(
     };
     let mut warnings: Vec<String> = image.warnings.clone();
     if packs.is_empty() {
-        warnings.push("no rule packs are installed, so no capabilities were looked for; install one with capibara pack add".into());
+        warnings.push("no rule packs are installed, so no capabilities were looked for".into());
     }
     if program.partial {
         warnings.push("code recovery ran out of budget; results cover the code it found".into());

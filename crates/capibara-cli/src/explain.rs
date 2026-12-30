@@ -11,7 +11,7 @@ use capibara_facts::Term;
 use capibara_rules::QueryResults;
 
 use crate::analyze::{analyzing, load_rules, open_cache, raw_options, read_file};
-use crate::style::{Advised, Line, Page, Role, Table, note, print, warn};
+use crate::style::{Line, Page, Role, Table, note, print, warn};
 use crate::{ExplainArgs, QueryArgs};
 
 pub(crate) fn explain_command(args: &ExplainArgs) -> Result<()> {
@@ -26,7 +26,7 @@ pub(crate) fn explain_command(args: &ExplainArgs) -> Result<()> {
     };
     let cache = open_cache(args.no_cache)?;
     let raw = raw_options(args.raw);
-    let status = analyzing(&args.file);
+    let status = analyzing();
     let mut loaded = load_facts(&data, raw, profile, &rules.signatures, cache.as_ref())
         .with_context(|| format!("can't analyze {}", args.file.display()))?;
     let messages = add_plugin_facts(&data, raw, &rules, &mut loaded.facts)?;
@@ -111,7 +111,7 @@ fn write_explanation(page: &mut Page, explanation: &Explanation, one_address: bo
                 line.push(Role::Hidden, format!(" from {source}"));
             }
             let indent = 2 * (fact.depth + 1);
-            page.hanging(indent, indent + 4, &line);
+            page.line(indent, &line);
             if let Some(clause) = &fact.clause {
                 page.line(indent + 2, &Line::of(Role::Faint, format!("by {clause}")));
             }
@@ -134,15 +134,11 @@ fn write_explanation(page: &mut Page, explanation: &Explanation, one_address: bo
 pub(crate) fn query_command(args: &QueryArgs) -> Result<()> {
     let rules = load_rules(&args.rules)?;
     // Check the query before analyzing the file.
-    let query = compile_query(&rules, &args.query).map_err(|error| Advised {
-        error: format!("{error:#}"),
-        advice: "`capibara help queries` introduces the language, and `capibara schema facts` \
-                 lists the predicates.",
-    })?;
+    let query = compile_query(&rules, &args.query)?;
     let data = read_file(&args.file)?;
     let cache = open_cache(args.no_cache)?;
     let raw = raw_options(args.raw);
-    let status = analyzing(&args.file);
+    let status = analyzing();
     let mut loaded = load_facts(
         &data,
         raw,

@@ -145,10 +145,6 @@ pub(crate) fn safe(text: &str) -> Cow<'_, str> {
     Cow::Owned(escaped)
 }
 
-/// A space at which a line doesn't break, such as the one between a number
-/// and its unit. It is written as an ordinary space.
-const TIE: char = '\u{a0}';
-
 /// A line of text whose parts have roles. Everything that a line holds is
 /// [`safe`].
 #[derive(Clone, Debug, Default)]
@@ -213,14 +209,6 @@ impl Line {
         }
     }
 
-    /// Returns the line with every space tied, so that it never breaks.
-    pub(crate) fn tied(mut self) -> Line {
-        for (_, text) in &mut self.spans {
-            *text = text.replace(' ', &TIE.to_string());
-        }
-        self
-    }
-
     /// Returns the number of characters.
     pub(crate) fn width(&self) -> usize {
         self.spans
@@ -241,67 +229,14 @@ impl Line {
     pub(crate) fn render(&self, color: bool) -> String {
         let mut text = String::new();
         for (role, part) in &self.spans {
-            let part = part.replace(TIE, " ");
             let style = role.style();
             if color && style != Style::new() {
                 text.push_str(&format!("{style}{part}{style:#}"));
             } else {
-                text.push_str(&part);
+                text.push_str(part);
             }
         }
         text
-    }
-
-    /// Breaks the line at spaces, so that each piece has at most `first`
-    /// or, after the first one, `rest` characters, unless a word is longer.
-    fn wrap(&self, first: usize, rest: usize) -> Vec<Line> {
-        // Words, each with the spaces before it. A word can have parts of
-        // several roles, such as an address and the comma after it.
-        let mut words: Vec<(usize, Line)> = Vec::new();
-        let mut spaces = 0;
-        let mut in_word = false;
-        for (role, text) in &self.spans {
-            for piece in text.split_inclusive(' ') {
-                let word = piece.trim_end_matches(' ');
-                if !word.is_empty() {
-                    if in_word {
-                        if let Some((_, line)) = words.last_mut() {
-                            line.push(*role, word);
-                        }
-                    } else {
-                        words.push((spaces, Line::of(*role, word)));
-                    }
-                    in_word = true;
-                }
-                if word.len() < piece.len() {
-                    spaces = if in_word { 1 } else { spaces + 1 };
-                    in_word = false;
-                }
-            }
-        }
-        let mut lines = vec![Line::new()];
-        let mut width = 0;
-        for (spaces, word) in words {
-            let limit = if lines.len() == 1 { first } else { rest };
-            let length = word.width();
-            if width > 0 && width + spaces + length > limit {
-                lines.push(Line::new());
-                width = 0;
-            }
-            // Spaces at the start of the text stay; ones at a break don't.
-            let kept = if width == 0 && lines.len() > 1 {
-                0
-            } else {
-                spaces
-            };
-            let line = lines.last_mut().expect("at least one line");
-            if kept > 0 {
-                line.push(Role::Plain, " ".repeat(kept));
-            }
-            line.append(&word);
-            width += kept + length;
-        }
-        lines
     }
 }
 
@@ -337,39 +272,27 @@ impl Table {
     }
 }
 
-/// Text that a command writes, laid out for a width.
+/// Text that a command writes. Each paragraph and each item is one line,
+/// however long, so that the terminal breaks it where it fits, also after
+/// the window changes, and copied text has no line breaks of its own.
 #[derive(Clone, Debug)]
 pub(crate) struct Page {
     color: bool,
-    /// The width to break lines at, if any.
-    width: Option<usize>,
     text: String,
 }
 
 impl Page {
-    /// Returns an empty page with colors or without, for a width.
-    pub(crate) fn new(color: bool, width: Option<usize>) -> Page {
+    /// Returns an empty page with colors or without.
+    pub(crate) fn new(color: bool) -> Page {
         Page {
             color,
-            width,
             text: String::new(),
         }
     }
 
-    /// Returns an empty page for standard output. Lines break only on a
-    /// terminal: elsewhere each item stays on one line, so that tools such
-    /// as grep find it whole.
+    /// Returns an empty page for standard output.
     pub(crate) fn stdout() -> Page {
-        Page::new(stdout_color(), terminal_width())
-    }
-
-    /// Returns an empty page of prose for standard output, whose lines
-    /// break at a width that is easy to read, on a terminal or not.
-    pub(crate) fn prose() -> Page {
-        Page::new(
-            stdout_color(),
-            Some(terminal_width().unwrap_or(80).min(100)),
-        )
+        Page::new(stdout_color())
     }
 
     /// Returns the text of the page.
@@ -385,33 +308,8 @@ impl Page {
         }
     }
 
-    /// Writes a line that starts after `indent` spaces, as do the lines
-    /// that it breaks into.
+    /// Writes a line that starts after `indent` spaces.
     pub(crate) fn line(&mut self, indent: usize, line: &Line) {
-        self.hanging(indent, indent, line);
-    }
-
-    /// Writes a line that starts after `indent` spaces. The lines that it
-    /// breaks into start after `hanging` spaces.
-    pub(crate) fn hanging(&mut self, indent: usize, hanging: usize, line: &Line) {
-        let lines = match self.width {
-            // A narrow terminal can't hold two columns.
-            Some(width) if width >= hanging + 20 => {
-                line.wrap(width - indent.min(width), width - hanging)
-            }
-            _ => vec![line.clone()],
-        };
-        for (index, line) in lines.iter().enumerate() {
-            let spaces = if index == 0 { indent } else { hanging };
-            let text = format!("{:spaces$}{}", "", line.render(self.color));
-            self.text.push_str(text.trim_end());
-            self.text.push('\n');
-        }
-    }
-
-    /// Writes a line as it is, without breaking it, such as a command to
-    /// type.
-    pub(crate) fn unbroken(&mut self, indent: usize, line: &Line) {
         let text = format!("{:indent$}{}", "", line.render(self.color));
         self.text.push_str(text.trim_end());
         self.text.push('\n');
@@ -428,15 +326,14 @@ impl Page {
         self.line(0, &line);
     }
 
-    /// Writes a label, and a value in the column that starts at `column`,
-    /// in which the value stays when it breaks.
+    /// Writes a label, and a value in the column that starts at `column`.
     pub(crate) fn row(&mut self, indent: usize, column: usize, label: &Line, value: &Line) {
         let mut line = label.clone();
         // A label that reaches the column still gets a space after it.
         let start = column.saturating_sub(indent).max(label.width() + 1);
         line.pad(start);
         line.append(value);
-        self.hanging(indent, column, &line);
+        self.line(indent, &line);
     }
 
     /// Writes a table.
@@ -462,12 +359,10 @@ impl Page {
             .collect();
         for row in [&header].into_iter().chain(&table.rows) {
             let mut line = Line::new();
-            let mut last = 0;
             for (column, cell) in row.iter().enumerate() {
                 if column > 0 {
                     line.push(Role::Plain, "  ");
                 }
-                last = line.width();
                 let missing = widths[column].saturating_sub(cell.width());
                 if right(column) {
                     line.push(Role::Plain, " ".repeat(missing));
@@ -479,7 +374,7 @@ impl Page {
                     }
                 }
             }
-            self.hanging(indent, indent + last, &line);
+            self.line(indent, &line);
         }
     }
 
@@ -492,19 +387,6 @@ impl Page {
 /// Returns true if standard output shows colors.
 pub(crate) fn stdout_color() -> bool {
     AutoStream::choice(&io::stdout()) != ColorChoice::Never
-}
-
-/// Returns the width of the terminal, if standard output is one.
-fn terminal_width() -> Option<usize> {
-    usable_width(terminal_size::terminal_size_of(io::stdout()))
-}
-
-/// Returns how many columns of a terminal lines may use.
-fn usable_width(size: Option<(terminal_size::Width, terminal_size::Height)>) -> Option<usize> {
-    let (terminal_size::Width(width), _) = size?;
-    // Some terminals don't know their size and say 0. Others start a new
-    // line as soon as one is full, so the last column stays free.
-    (width >= 20).then(|| usize::from(width) - 1)
 }
 
 /// Writes text to standard output. The text has colors only if standard
@@ -530,15 +412,11 @@ pub(crate) fn say(line: &Line) -> io::Result<()> {
     print(&format!("{}\n", line.render(stdout_color())))
 }
 
-/// Writes a line to standard error, broken at the width of a terminal. A
-/// line that can't be written is lost, since there is nowhere else to write
-/// it.
+/// Writes a line to standard error. A line that can't be written is lost,
+/// since there is nowhere else to write it.
 pub(crate) fn note(line: &Line) {
     let color = AutoStream::choice(&io::stderr()) != ColorChoice::Never;
-    let width = usable_width(terminal_size::terminal_size_of(io::stderr()));
-    let mut page = Page::new(color, width);
-    page.line(0, line);
-    let text = page.into_text();
+    let text = line.render(color) + "\n";
     let mut stderr: Box<dyn Write> = if color {
         Box::new(AutoStream::always(io::stderr().lock()))
     } else {
@@ -567,33 +445,10 @@ pub(crate) fn error(message: impl Display) {
     labeled(Role::Bad, "error", &message.to_string());
 }
 
-/// An error with advice on what to do about it, in which pairs of
-/// backquotes mark what to type.
-#[derive(Debug)]
-pub(crate) struct Advised {
-    pub(crate) error: String,
-    pub(crate) advice: &'static str,
-}
-
-impl std::fmt::Display for Advised {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.write_str(&self.error)
-    }
-}
-
-impl std::error::Error for Advised {}
-
-/// Writes what to do about an error to standard error. Pairs of backquotes
-/// mark what to type.
-pub(crate) fn tip(text: &str) {
-    let mut line = Line::of(Role::Good, "tip").plain(": ");
-    line.append(&Line::prose(text));
-    note(&line);
-}
-
 /// A line on the terminal that says what a command is doing, for as long
-/// as the value lives. Without a terminal on standard error, it writes
-/// nothing, so that logs don't get it.
+/// as the value lives. The message must be short, since one that a narrow
+/// terminal breaks can't be removed. Without a terminal on standard error,
+/// it writes nothing, so that logs don't get it.
 pub(crate) struct Status {
     width: usize,
 }
@@ -605,13 +460,7 @@ impl Status {
         if !stderr.is_terminal() {
             return Status { width: 0 };
         }
-        // A message that breaks into two lines can't be removed.
-        let limit = terminal_size::terminal_size_of(&stderr)
-            .map_or(80, |(terminal_size::Width(width), _)| usize::from(width));
-        let message: String = safe(message)
-            .chars()
-            .take(limit.saturating_sub(1))
-            .collect();
+        let message = safe(message);
         let _ = write!(stderr.lock(), "{message}\r");
         let _ = io::stderr().flush();
         Status {
@@ -659,12 +508,6 @@ pub(crate) fn grouped(number: u64) -> String {
 mod tests {
     use super::*;
 
-    fn lines(width: usize, line: &Line) -> Vec<String> {
-        let mut page = Page::new(false, Some(width));
-        page.hanging(2, 6, line);
-        page.into_text().lines().map(str::to_string).collect()
-    }
-
     #[test]
     fn text_from_files_cannot_control_the_terminal() {
         assert_eq!(safe("main"), "main");
@@ -695,42 +538,17 @@ mod tests {
     }
 
     #[test]
-    fn long_lines_break_at_spaces() {
-        let line = Line::of(Role::Address, "0x1000")
-            .plain(", then some words and ")
-            .add(Role::Code, "code");
-        assert_eq!(
-            lines(26, &line),
-            ["  0x1000, then some words", "      and code"]
-        );
-        // The comma stays with the address, and long words stay whole.
-        assert_eq!(lines(8, &line), ["  0x1000, then some words and code"]);
-        let long = Line::of(Role::Plain, format!("a {} b", "x".repeat(40)));
-        assert_eq!(
-            lines(30, &long),
-            ["  a", &format!("      {}", "x".repeat(40)), "      b"]
-        );
-        // Tied words stay together.
-        let mut tied = Line::new().plain("one ");
-        tied.append(&Line::new().plain("two three").tied());
-        assert_eq!(lines(22, &tied), ["  one two three"]);
-        let mut page = Page::new(false, Some(24));
-        page.line(4, &Line::new().plain("aaaa bbbb cccc ").plain("dd eee"));
-        assert_eq!(page.into_text(), "    aaaa bbbb cccc dd\n    eee\n");
-        let mut line = Line::new().plain("aaaa bbbb cccc ");
-        line.append(&Line::new().plain("dd eee").tied());
-        let mut page = Page::new(false, Some(24));
-        page.line(4, &line);
-        assert_eq!(page.into_text(), "    aaaa bbbb cccc\n    dd eee\n");
-        // Without a width, nothing breaks.
-        let mut page = Page::new(false, None);
-        page.line(0, &long);
-        assert_eq!(page.into_text().lines().count(), 1);
+    fn long_lines_stay_whole() {
+        let text = "word ".repeat(1_000);
+        let mut page = Page::new(false);
+        page.line(2, &Line::prose(&text));
+        page.row(2, 16, &Line::new().plain("Label"), &Line::prose(&text));
+        assert_eq!(page.into_text().lines().count(), 2);
     }
 
     #[test]
     fn rows_line_up() {
-        let mut page = Page::new(false, None);
+        let mut page = Page::new(false);
         page.title("Title", &Line::new());
         page.row(
             2,
@@ -758,7 +576,7 @@ mod tests {
 
     #[test]
     fn a_long_cell_does_not_stretch_its_column() {
-        let mut page = Page::new(false, None);
+        let mut page = Page::new(false);
         let mut table = Table::new(&["hash", "text", "size"]);
         for text in ["short".to_string(), "x".repeat(500)] {
             table.row(vec![

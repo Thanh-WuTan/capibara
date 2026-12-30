@@ -35,7 +35,6 @@ clap.workspace = true
 regex.workspace = true
 serde.workspace = true
 serde_json.workspace = true
-terminal_size.workspace = true
 
 [dev-dependencies]
 capibara-testdata.workspace = true

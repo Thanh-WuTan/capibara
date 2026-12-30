@@ -234,7 +234,7 @@ pub fn verify_text(digest: &str, signature: &str) -> Result<Signer, SigningError
     })?;
     if signature.namespace() != NAMESPACE {
         return Err(SigningError::Invalid(format!(
-            "{SIGNATURE_FILE} was made for {:?}, not for Capibara packs; sign with capibara pack sign",
+            "{SIGNATURE_FILE} was made for {:?}, not for Capibara packs",
             signature.namespace()
         )));
     }

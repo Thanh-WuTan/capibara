@@ -8,12 +8,42 @@ use crate::metrics::{self, METRICS};
 use crate::style::{ColorWhen, HELP_STYLES, Line, Page, Role};
 use crate::{Cli, HelpArgs};
 
-/// The commands, in groups by what people use them for.
+/// Every command, in groups by what people use them for.
 const GROUPS: &[(&str, &[&str])] = &[
     ("Analyze files", &["analyze", "explain", "query"]),
-    ("Get rules", &["pack", "index"]),
-    ("Write rules", &["schema", "extract", "signatures", "lift"]),
-    ("Connect and maintain", &["mcp", "cache"]),
+    (
+        "Get rules",
+        &[
+            "pack add",
+            "pack update",
+            "pack list",
+            "pack import-capa",
+            "index update",
+            "index search",
+        ],
+    ),
+    (
+        "Check who made rules",
+        &["pack verify", "pack trust", "pack distrust"],
+    ),
+    (
+        "Write rules",
+        &[
+            "pack new",
+            "pack lint",
+            "pack test",
+            "pack sign",
+            "index check",
+            "schema facts",
+            "extract",
+            "signatures",
+            "lift",
+        ],
+    ),
+    (
+        "Connect and maintain",
+        &["mcp", "schema report", "cache list", "cache clear"],
+    ),
 ];
 
 /// The examples at the end of the help of a command: what to type, and
@@ -194,21 +224,27 @@ pub(crate) fn command(color: ColorWhen) -> Command {
             continue; // A build without the feature of the command.
         }
         // Clap removes the colors where it writes text without them.
-        let mut page = Page::new(true, None);
+        let mut page = Page::new(true);
         page.title("Examples:", &Line::new());
         for (example, meaning) in *examples {
-            page.unbroken(2, &Line::of(Role::Code, example));
-            page.unbroken(6, &Line::of(Role::Faint, meaning));
+            page.line(2, &Line::of(Role::Code, example));
+            page.line(6, &Line::of(Role::Faint, meaning));
         }
         let text = page.into_text();
         command = command.mut_subcommand(name, |command| command.after_help(text));
     }
-    let mut page = Page::new(true, None);
+    let mut page = Page::new(true);
     write_overview(&mut page, &command);
     command.override_help(page.into_text())
 }
 
-/// Writes the overview: the groups of commands, and the topics.
+/// Returns the command that a name such as `pack add` names.
+fn find<'a>(command: &'a Command, name: &str) -> Option<&'a Command> {
+    name.split(' ')
+        .try_fold(command, |command, word| command.find_subcommand(word))
+}
+
+/// Writes the overview: every command, and the topics.
 fn write_overview(page: &mut Page, command: &Command) {
     let mut line = Line::of(Role::Strong, "capibara ");
     line.push(Role::Faint, env!("CARGO_PKG_VERSION"));
@@ -221,6 +257,8 @@ fn write_overview(page: &mut Page, command: &Command) {
     for (usage, meaning) in [
         ("capibara COMMAND [OPTIONS]", ""),
         ("capibara FILE [OPTIONS]", "short for capibara analyze FILE"),
+        ("capibara help COMMAND", "explain a command and its options"),
+        ("capibara help TOPIC", "explain a topic"),
     ] {
         page.row(
             2,
@@ -232,25 +270,22 @@ fn write_overview(page: &mut Page, command: &Command) {
     for (group, names) in GROUPS {
         page.title(&format!("{group}:"), &Line::new());
         for name in *names {
-            if let Some(command) = command.find_subcommand(name) {
+            if let Some(command) = find(command, name) {
                 let about = command.get_about().map(ToString::to_string);
                 page.row(
                     2,
-                    18,
+                    20,
                     &Line::of(Role::Code, name),
                     &Line::new().plain(about.unwrap_or_default()),
                 );
             }
         }
     }
-    page.title(
-        "Learn more:",
-        &Line::of(Role::Faint, "capibara help TOPIC or COMMAND"),
-    );
+    page.title("Topics:", &Line::new());
     for topic in TOPICS {
         page.row(
             2,
-            18,
+            20,
             &Line::of(Role::Code, topic.name),
             &Line::new().plain(topic.summary),
         );
@@ -263,21 +298,9 @@ fn write_overview(page: &mut Page, command: &Command) {
     ] {
         page.row(
             2,
-            18,
+            20,
             &Line::of(Role::Code, option),
             &Line::new().plain(meaning),
-        );
-    }
-    page.title("Examples:", &Line::new());
-    for (example, meaning) in [
-        ("capibara analyze sample.exe", "find out what a file can do"),
-        ("capibara help metrics", "see what the metrics measure"),
-    ] {
-        page.row(
-            2,
-            32,
-            &Line::of(Role::Code, example),
-            &Line::of(Role::Faint, meaning),
         );
     }
 }
@@ -300,54 +323,12 @@ fn write_topic(page: &mut Page, words: &[String]) -> bool {
     false
 }
 
-/// Returns how many letters to add, remove, or change to turn one word into
-/// another.
-fn distance(from: &str, to: &str) -> usize {
-    let to: Vec<char> = to.chars().collect();
-    let mut row: Vec<usize> = (0..=to.len()).collect();
-    for (index, letter) in from.chars().enumerate() {
-        let mut diagonal = row[0];
-        row[0] = index + 1;
-        for (column, other) in to.iter().enumerate() {
-            let changed = diagonal + usize::from(letter != *other);
-            diagonal = row[column + 1];
-            row[column + 1] = changed.min(diagonal + 1).min(row[column] + 1);
-        }
-    }
-    row[to.len()]
-}
-
-/// Returns the topics and commands whose names contain a word or are at most
-/// two letters away from it.
-fn similar(command: &Command, word: &str) -> Vec<String> {
-    let word = word.to_lowercase();
-    // No name is this long, and comparing takes the product of the lengths.
-    if word.len() < 3 || word.len() > 64 {
-        return Vec::new();
-    }
-    let mut names: Vec<String> = command
-        .get_subcommands()
-        .map(|command| command.get_name().to_string())
-        .chain(TOPICS.iter().map(|topic| topic.name.to_string()))
-        .chain(METRICS.iter().map(metrics::Metric::topic))
-        .filter(|name| {
-            name.contains(&word)
-                || name
-                    .split('-')
-                    .chain([name.as_str()])
-                    .any(|part| distance(&word, part) <= if word.len() > 4 { 2 } else { 1 })
-        })
-        .collect();
-    names.truncate(4);
-    names
-}
-
 pub(crate) fn run_command(args: &HelpArgs, mut command: Command) -> Result<()> {
     if args.topic.is_empty() {
         command.print_long_help()?;
         return Ok(());
     }
-    let mut page = Page::prose();
+    let mut page = Page::stdout();
     if write_topic(&mut page, &args.topic) {
         page.print()?;
         return Ok(());
@@ -357,15 +338,7 @@ pub(crate) fn run_command(args: &HelpArgs, mut command: Command) -> Result<()> {
     let mut found = &mut command;
     for word in &args.topic {
         if found.find_subcommand(word).is_none() {
-            let topic = args.topic.join(" ");
-            let similar = similar(&command, &args.topic.join("-"));
-            if similar.is_empty() {
-                bail!("the help has no topic {topic:?}; capibara help lists the topics");
-            }
-            bail!(
-                "the help has no topic {topic:?}; did you mean {}?",
-                similar.join(", ")
-            );
+            bail!("the help has no topic {:?}", args.topic.join(" "));
         }
         found = found.find_subcommand_mut(word).expect("found above");
     }
@@ -383,7 +356,7 @@ fn paragraph(page: &mut Page, text: &str) {
 fn commands(page: &mut Page, commands: &[(&str, &str)]) {
     page.blank();
     for (command, meaning) in commands {
-        page.unbroken(4, &Line::of(Role::Code, command));
+        page.line(4, &Line::of(Role::Code, command));
         if !meaning.is_empty() {
             page.line(8, &Line::of(Role::Faint, meaning));
         }
@@ -724,7 +697,7 @@ fn write_queries(page: &mut Page) {
     );
     page.title("Examples", &Line::new());
     for (query, meaning) in QUERIES {
-        page.unbroken(2, &Line::of(Role::Code, query));
+        page.line(2, &Line::of(Role::Code, query));
         page.line(6, &Line::prose(meaning));
     }
     page.title("Going further", &Line::new());
@@ -829,7 +802,7 @@ mod tests {
 
     fn topic(words: &[&str]) -> Option<String> {
         let words: Vec<String> = words.iter().map(ToString::to_string).collect();
-        let mut page = Page::new(false, Some(80));
+        let mut page = Page::new(false);
         write_topic(&mut page, &words).then(|| page.into_text())
     }
 
@@ -850,23 +823,38 @@ mod tests {
     #[test]
     fn the_overview_lists_every_command_and_topic() {
         let command = command(ColorWhen::Never);
-        let mut page = Page::new(false, None);
+        let mut page = Page::new(false);
         write_overview(&mut page, &command);
         let text = page.into_text();
-        for subcommand in command.get_subcommands() {
-            let name = subcommand.get_name();
+        let mut names = Vec::new();
+        for command in command.get_subcommands() {
+            let name = command.get_name();
+            if command.has_subcommands() {
+                names.extend(
+                    command
+                        .get_subcommands()
+                        .map(|command| format!("{name} {}", command.get_name())),
+                );
+            } else if name != "help" {
+                names.push(name.to_string());
+            }
+        }
+        for name in &names {
             let groups = GROUPS
                 .iter()
-                .filter(|(_, names)| names.contains(&name))
+                .filter(|(_, names)| names.contains(&name.as_str()))
                 .count();
-            assert_eq!(groups, usize::from(name != "help"), "{name}");
+            assert_eq!(groups, 1, "{name}");
+            assert!(text.contains(&format!("\n  {name} ")), "{name}: {text}");
+        }
+        for (_, group) in GROUPS {
+            for name in *group {
+                let known = names.iter().any(|known| known == name);
+                assert!(known || cfg!(not(feature = "mcp")), "{name}");
+            }
         }
         for topic in TOPICS {
             assert!(text.contains(topic.summary), "{}", topic.name);
-        }
-        // It fits a terminal of the usual width.
-        for line in text.lines() {
-            assert!(line.chars().count() < 80, "{line}");
         }
     }
 
@@ -889,7 +877,7 @@ mod tests {
     }
 
     #[test]
-    fn every_topic_has_a_page_that_fits() {
+    fn every_topic_has_a_page() {
         let names = TOPICS
             .iter()
             .flat_map(|topic| topic.aliases.iter().chain([&topic.name]))
@@ -901,11 +889,6 @@ mod tests {
             let text = topic(&[&name]).expect("a page");
             assert!(text.lines().count() > 5, "{name}: {text}");
             assert!(!text.contains('`'), "{name}: {text}");
-            for line in text.lines() {
-                let length = line.chars().count();
-                // Queries stay on one line, for copying.
-                assert!(length <= 80 || line.contains("capibara query"), "{line}");
-            }
         }
         // Commands go by their own names.
         for subcommand in command(ColorWhen::Never).get_subcommands() {
@@ -914,24 +897,6 @@ mod tests {
         assert_eq!(topic(&["branch", "bias"]), topic(&["branch-bias"]));
         assert_eq!(topic(&["Branch_Bias"]), topic(&["branch-bias"]));
         assert_eq!(topic(&["nothing"]), None);
-    }
-
-    #[test]
-    fn misspelled_topics_get_suggestions() {
-        let command = command(ColorWhen::Never);
-        for (word, found) in [
-            ("metrcis", "metrics"),
-            ("abstraction", "abstraction-depth"),
-            ("bais", ""),
-            ("analyse", "analyze"),
-            ("entropi", "entropy"),
-        ] {
-            let similar = similar(&command, word);
-            assert_eq!(similar.join(" "), found, "{word}");
-        }
-        assert!(similar(&command, &"x".repeat(1_000_000)).is_empty());
-        assert_eq!(distance("kitten", "sitting"), 3);
-        assert_eq!(distance("", "abc"), 3);
     }
 
     #[test]

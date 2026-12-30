@@ -6,7 +6,7 @@ This document describes Capibara's interfaces: the library crate that every inte
 
 - The analysis pipeline is a library crate named `capibara`. The command and the MCP server call the same functions, so they analyze files the same way.
 - The command writes text for people and JSON for scripts. Text has colors that always mean the same thing, and names from an analyzed file can't control the terminal. `capibara help` explains the commands, the report, and each metric.
-- The fact cache keeps the facts of analyzed files on disk, keyed by everything that can change them. For python3, reading its 4.7 million facts from the cache takes 1.9 seconds, against 51 seconds to extract them, so a second query of the file takes about 2 seconds instead of 35.
+- The fact cache keeps the facts of analyzed files on disk, keyed by everything that can change them. For python3, a query that extracts its 4.7 million facts takes 40 seconds, and the next query, which reads them from the cache, takes about 2.
 - `capibara query` answers a query in the rule language about a file: `capibara query sample.exe 'call_api(S, _, "VirtualAlloc"), arg(S, 3, P), const(P, 0x40)'` prints each site where the program asks for memory that can be written and executed.
 - The fact schema and the report schema are at version 1.0. The report has a published JSON Schema, and the schemas of query results and explanations are published next to it. `capibara schema` prints them.
 - `capibara mcp` serves six tools over MCP to language-model agents: analyze, query, explain, and listings of functions, rules, and the fact schema. It serves clients of protocol revision 2026-07-28 and of the older revisions, back to 2024-11-05, and adds no dependencies and no language-model code.
@@ -65,8 +65,10 @@ The words always say the same as the colors, so text without colors loses nothin
 
 Where the output goes decides its form:
 
-- On a terminal, text has colors, lines break at the width of the terminal, and the rows of a query line up in columns.
-- In a pipe or a file, text has no colors, each item stays on one line, so that tools such as `grep` find it whole, and tabs separate the values of a query, so that tools such as `cut` can split them.
+- On a terminal, text has colors, and the rows of a query line up in columns.
+- In a pipe or a file, text has no colors, and tabs separate the values of a query, so that tools such as `cut` can split them.
+
+Each paragraph and each item is one line, however long, in both. The terminal breaks long lines where they fit, also after its size changes, copied text has no line breaks of its own, and tools such as `grep` find an item whole.
 
 `--color always` and `--color never` override the choice of colors, and so do the environment variables `NO_COLOR` and `CLICOLOR_FORCE`, in that order. JSON never has colors. When the reader of a pipe stops early, as `head` does, the command ends without an error.
 
@@ -76,9 +78,9 @@ An analyzed file chooses the names of its functions and sections, and its string
 
 ### Help
 
-`capibara help` lists the commands, in groups by their purpose, and the topics. A topic explains one part of Capibara, such as the report, the verdicts, or the query language, or one metric. Tests keep the help correct: they parse every example command, compile every example query, look up every field of the report that a metric names in the JSON Schema, and check that every command is in the list.
+`capibara help` lists every command, in groups by their purpose, and the topics. A topic explains one part of Capibara, such as the report, the verdicts, or the query language, or one metric. Tests keep the help correct: they parse every example command, compile every example query, look up every field of the report that a metric names in the JSON Schema, and check that every command is in the list.
 
-A mistake in the name of a topic, a rule, or a command gets a suggestion, and errors that have a usual remedy, such as a file that isn't a PE or ELF file, name it.
+Only the help tells users about commands. Reports, errors, and warnings say what Capibara found or what went wrong, and never which command to run next, and a test checks this. When `explain` gets a name that no rule has, the error lists the rules whose names contain it.
 
 ### Exit statuses
 
@@ -107,12 +109,10 @@ The cache stores text snapshots, not a binary format. The following table shows 
 
 | Measurement | Value |
 |---|---|
-| Facts | 4,666,658 |
+| Facts | 4,670,786 |
 | Size of the snapshot | 143 MB |
-| Time to extract the facts | 51 s |
-| Time to read the snapshot | 1.9 s |
-| Time of a query that extracts the facts | 35 s |
-| Time of a query that reads them from the cache | 2.1 to 2.8 s |
+| Time of a query that extracts the facts | 40 s |
+| Time of a query that reads them from the cache | 2.2 s |
 
 Reading is fast enough that a binary format would mainly save disk space. The size limit bounds the space, so the cache keeps the format of snapshots, which people can read.
 
@@ -192,7 +192,7 @@ An unsupported version gets error -32022 with the supported versions, a request 
 
 The descriptions of query and fact_schema summarize the query language, so that an agent can write queries without other documentation.
 
-Reports can be long for an agent to read. For gzip, the JSON report is 120 KB, and 112 KB of it is the list of decided and extremely biased branches. By default, analyze leaves out the lists of individual branches and expressions, which the schema allows, though their totals remain: the report of gzip is then 7.5 KB. Queries of the facts `decided_by`, `branch_bias`, and `mixed_expression` give the same data for the branches that the agent cares about, and `detail` set to `full` returns the whole report.
+Reports can be long for an agent to read. For gzip, without rules, the JSON report is 120 KB, and 113 KB of it is the list of decided and extremely biased branches. By default, analyze leaves out the lists of individual branches and expressions, which the schema allows, though their totals remain: the report of gzip is then 7.5 KB. Queries of the facts `decided_by`, `branch_bias`, and `mixed_expression` give the same data for the branches that the agent cares about, and `detail` set to `full` returns the whole report.
 
 ### Safety and resources
 

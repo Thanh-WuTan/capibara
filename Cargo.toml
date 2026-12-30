@@ -33,7 +33,15 @@ capibara-testdata = { path = "crates/capibara-testdata" }
 anstream = "1.0"
 anstyle = "1.0"
 anyhow = "1.0.100"
-clap = { version = "4.6", features = ["derive", "wrap_help"] }
+# Without the feature that suggests options and commands after a mistake.
+clap = { version = "4.6", default-features = false, features = [
+    "color",
+    "derive",
+    "error-context",
+    "help",
+    "std",
+    "usage",
+] }
 cxx = "1.0.206"
 cxx-build = "1.0.206"
 # E-graphs for simplifying expressions. No default features.
@@ -54,8 +62,6 @@ wasmtime = { version = "51", default-features = false, features = ["anyhow", "cr
 wat = "1.264"
 # Verifies the SSH signatures of rule packs. Ed25519 keys only.
 ssh-key = { version = "0.7", default-features = false, features = ["std", "ed25519"] }
-# The width of the terminal, which clap uses to wrap its help too.
-terminal_size = "0.4"
 thiserror = "2.0.17"
 toml = "1"
 yaml-rust2 = { version = "0.13", default-features = false }

@@ -30,7 +30,7 @@ fn write_facts(page: &mut Page) {
     page.title("Fact schema", &Line::of(Role::Faint, &schema.version));
     page.line(
         0,
-        &Line::prose("Rules and queries match these facts. `capibara help queries` shows how."),
+        &Line::new().plain("Rules and queries match these facts."),
     );
 
     page.title(

@@ -52,7 +52,7 @@ pub(crate) fn run(args: &LiftArgs) -> Result<()> {
         let start = args
             .address
             .or(image.entry)
-            .context("the file has no entry point; give --address")?;
+            .context("the file has no entry point, and no address was given")?;
         let bytes = image
             .bytes_from(start)
             .with_context(|| format!("address {start:#x} isn't mapped"))?;
