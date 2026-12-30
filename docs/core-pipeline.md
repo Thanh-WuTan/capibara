@@ -41,8 +41,9 @@ Each stage is a crate:
 | `capibara-facts` | Defines the fact schema, extracts facts, and reads and writes snapshots. |
 | `capibara-rules` | Parses, checks, and compiles rules, manages rule packs, and imports capa rules. |
 | `capibara-engine` | Evaluates compiled rules and records derivations. |
-| `capibara-metrics` | Computes the classical metrics. |
-| `capibara-report` | Defines the report and writes it as JSON and text. |
+| `capibara-metrics` | Computes the classical metrics, and the formal metrics, which [formal-metrics.md](formal-metrics.md) describes. |
+| `capibara-report` | Defines the report and writes it as JSON. |
+| `capibara-cli` | Provides the command, and writes the report as text. |
 | `capibara-cli` | Provides the `capibara` command. |
 
 ## The loader
@@ -148,14 +149,16 @@ A pack has a `pack.toml` manifest, rules under `rules/`, and tests under `tests/
 
 | Command | What it does |
 |---|---|
-| `capibara pack add <source>` | Installs a pack and its dependencies from a directory or a Git URL with an optional version or requirement, such as `https://example.com/core.git@^1.0`. Git tags name versions. |
+| `capibara pack add <source>` | Installs a pack and its dependencies from a directory, the shared index by name, or a Git URL with an optional version or requirement, such as `https://example.com/core.git@^1.0`. Git tags name versions. |
 | `capibara pack update` | Moves installed packs to the newest versions that their requirements allow. |
 | `capibara pack list` | Lists the installed packs. |
 | `capibara pack lint [dir]` | Checks a pack's rules. |
 | `capibara pack test [dir]` | Runs a pack's tests against its snapshots. |
 | `capibara pack import-capa <rules> <output>` | Translates capa rules into a pack. |
+| `capibara pack new <dir>` | Makes a pack with a manifest, an example rule, and a file for tests. |
+| `capibara pack sign`, `verify`, `trust`, and `distrust` | Sign packs, check signatures, and choose the keys to trust. [packs.md](packs.md#pack-signatures) describes them. |
 
-Packs install into `CAPIBARA_HOME`, or by default into `~/.local/share/capibara`, or `%LOCALAPPDATA%\capibara` on Windows. The lock file records each pack's version, source, requirement, and Git commit. Only installation runs `git` and uses the network.
+Packs install into `CAPIBARA_HOME`, or by default into `~/.local/share/capibara`, or `%LOCALAPPDATA%\capibara` on Windows. The lock file records each pack's version, source, requirement, and Git commit. Only installing and updating packs, and updating the copy of the shared index, run `git` and use the network.
 
 `examples/packs/starter` is a small pack that shows the format. Its rules find run-time linking, memory that can be written and executed, FNV hashes, loops that encode with exclusive or, CPUID, the time stamp counter, and exit system calls in the test programs, and its tests run against snapshots of two of them.
 

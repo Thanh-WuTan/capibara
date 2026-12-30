@@ -1,6 +1,6 @@
 # Starter rule pack
 
-This pack shows the rule language and the pack format with a few rules that match behaviors in the test programs under `testdata/`. It isn't the core rule pack, which lives in its own repository.
+This pack shows the rule language and the pack format with a few rules that match behaviors in the test programs under `testdata/`. It is an example, not a collection of rules for real use.
 
 Two rules use data flow. `host.memory.allocate_rwx` reads the protection argument of `VirtualAlloc` with `arg` and `const`, instead of looking for the number anywhere in the function. `host.linking.resolve_from_loaded_library` follows the module that `LoadLibrary` returns to the first argument of `GetProcAddress` with `ret`, `arg`, and `flows`, through any number of functions. `host.linking.runtime_windows` is the same behavior written with only a function scope, for comparison.
 

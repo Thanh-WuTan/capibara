@@ -58,7 +58,7 @@ The four analyses differ only in their abstract domain:
 | Intervals | Between two unsigned bounds | `if (x % 10 > 9)` |
 | Congruences | Between two bounds, with a known remainder modulo a known number | `for (i = 0; i < 300; i += 3) if (i % 3 == 1)` |
 
-Machine arithmetic wraps around at 2^n, so a congruence modulo a number that isn't a power of two survives an operation only if the operation can't wrap, which only bounds show. A congruence domain on its own could keep only powers of two, which known bits already track, so the congruence analysis carries bounds too. It decides every branch that intervals decide, at a higher cost; known bits and intervals are incomparable. The design said that the three analyses aren't ordered by precision; that still holds for known bits against the other two, and the design says that congruences decide every branch that intervals decide.
+Machine arithmetic wraps around at 2^n, so a congruence modulo a number that isn't a power of two survives an operation only if the operation can't wrap, which only bounds show. A congruence domain on its own could keep only powers of two, which known bits already track, so the congruence analysis carries bounds too. It decides every branch that intervals decide, at a higher cost; known bits and intervals are incomparable.
 
 Each domain implements the p-code operations that branch conditions use: arithmetic, bitwise operations, shifts, extensions, comparisons, and the carry and overflow flags. Additions and subtractions of known bits follow the carry analysis of LLVM's `KnownBits`. Values wider than eight bytes, such as vector registers, are unknown.
 
@@ -107,7 +107,7 @@ The bias is the share of the slice's inputs, all equally likely, that take the b
 5. If it is, CaDiCaL counts its solutions on the bit-blasted slice, one by one with blocking clauses, up to 8.
 6. More solutions than that get 16,384 more samples. With no hit, the share is below 3 in 16,384 with 95 percent confidence, and Capibara reports that bound.
 
-The deep profile counts up to 32 solutions, and estimates larger counts with the hashing method of ApproxMC: random exclusive-or constraints keep about one in 2^m solutions, a binary search finds the m that leaves fewer than the cap, and the median count over three rounds, times 2^m, estimates the total. The design planned ApproxMC itself; it needs GMP, which isn't permissively licensed, so Capibara implements the method on CaDiCaL instead, without ApproxMC's statistical guarantees.
+The deep profile counts up to 32 solutions, and estimates larger counts with the hashing method of ApproxMC: random exclusive-or constraints keep about one in 2^m solutions, a binary search finds the m that leaves fewer than the cap, and the median count over three rounds, times 2^m, estimates the total. ApproxMC itself needs GMP, which isn't permissively licensed, so Capibara implements the method on CaDiCaL, without ApproxMC's statistical guarantees.
 
 The report sorts undecided branches into four buckets by the share on their rarer side: balanced, at least a quarter; skewed, at least 1 percent; rare, at least 1 in 4,096; and extreme, below that. Ordinary code has many extreme branches, because a comparison of a 32-bit value with a constant holds for one value in 2^32.
 
@@ -131,7 +131,7 @@ The second method puts the expression into an e-graph with egg, applies rewrite 
 
 ### The ratio
 
-The simplification ratio of an expression is its operations before simplification over its operations after, counting one more on each side so that a constant has a finite ratio. The report gives the ratio of the totals, the highest ratio, and up to 200 expressions with a ratio of at least 1.5, with their simplified forms. What simplification leaves of encoded arithmetic matters as much as the ratio: a deeper encoding that the methods can't undo has a lower ratio but more operations left, which the design describes as a lower bound on how complex the expression is.
+The simplification ratio of an expression is its operations before simplification over its operations after, counting one more on each side so that a constant has a finite ratio. The report gives the ratio of the totals, the highest ratio, and up to 200 expressions with a ratio of at least 1.5, with their simplified forms. What simplification leaves of encoded arithmetic matters as much as the ratio: a deeper encoding that the methods can't undo has a lower ratio but more operations left.
 
 ## The passes
 
@@ -254,11 +254,11 @@ With capa's 961 rules and the default profile, the whole analysis takes this lon
 
 | File | Time | Memory |
 |---|---|---|
-| gzip | 7.7 seconds | 330 MB |
-| curl | 14.3 seconds | 380 MB |
-| libasound, 1.2 MB | 16.5 seconds | 1.5 GB |
-| libsystemd, 1.1 MB | 34 seconds | 1.2 GB |
-| python3, 912,327 instructions | 74 seconds | 4.7 GB |
+| gzip | 7.9 seconds | 489 MB |
+| curl | 14.4 seconds | 488 MB |
+| libasound, 1.1 MB | 17.9 seconds | 1.5 GB |
+| libsystemd, 1.1 MB | 35.8 seconds | 1.1 GB |
+| python3, 912,327 instructions | 83 seconds | 4.9 GB |
 
 The metrics cost python3 about 160 seconds of processor time, which ten threads spread over 16 seconds while facts are extracted. Files of 1 MB stay well under the 60 seconds of the design's performance requirement, but files of a million instructions take longer.
 
@@ -272,7 +272,7 @@ Bitwuzla may solve bit-vector checks faster than Z3, but it needs GMP, as Approx
 
 Bitwuzla 0.11.1, at commit `03170ca`, was built from source with Meson, with downloads turned off. It used the CaDiCaL 3.0.1 that Capibara vendors, which is the release that Bitwuzla pins, and SymFPU at the commit that Bitwuzla pins, with Bitwuzla's patches to both. The system's GMP 6.3 and MPFR 4.2 completed the build.
 
-With the `smt-log` feature of `capibara-interp`, off by default, every check that Capibara gives Z3 adds a line to an index, with where the check came from, Z3's answer, and its time. Checks that take at least 10 ms, or that run out of Z3's resource limit, also write the solver's assertions as a standalone SMT-LIB file. Writing a file costs more than most checks, so the threshold keeps the log small; it also makes logged runs slower, which changes where wall-clock safety nets stop them, so the counts differ a little between runs. `scripts/compare-solvers.py` runs Z3 and Bitwuzla on each file, each in a new solver with a limit of 10 seconds, five files at a time on a machine with ten threads, and compares their answers. The times are each solver's own time for the check, without parsing.
+With the `smt-log` feature of `capibara-interp`, off by default, every check that Capibara gives Z3 adds a line to an index, with where the check came from, Z3's answer, and its time. Checks that take at least 10 ms, or that run out of Z3's resource limit, also write the solver's assertions as a standalone SMT-LIB file. Writing a file costs more than most checks, so the threshold keeps the log small. `scripts/compare-solvers.py` runs Z3 and Bitwuzla on each file, each in a new solver with a limit of 10 seconds, five files at a time on a machine with ten threads, and compares their answers. The times are each solver's own time for the check, without parsing.
 
 The checks come from the default analysis with capa's 957 rules of four programs of the obfuscated corpus, gzip, and curl. The log of `flatten-opaque` stopped after its first 6,678 checks, 84 seconds of Z3's time, because that program's assertions grow to 2.6 MB a check.
 

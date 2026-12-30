@@ -148,13 +148,14 @@ Strings get facts of their own: a `string` fact at the string's address in the i
 
 ## The hidden feature ratio
 
-The report's metrics give the share of API references, strings, constants, and rule matches that only normalization shows, by pass. Constants come from expression simplification, which [formal-metrics.md](formal-metrics.md) describes. The others are these:
+The report's metrics give the share of API references, strings, constants, and rule matches that only normalization shows, by pass. They count the following:
 
 - An API reference is a call site and a function, from `call_api` facts.
 - A string is an address and a text, from `string` facts.
+- A constant is a value of the data flow graph and its number, from `const` facts. Expression simplification finds some, and others are the arguments of hidden calls, which count under `recovery`.
 - A rule match is a rule and a location, for rules that reports list.
 
-An API reference or string is hidden if none of its facts is original. A rule match is hidden if the rules don't match at the same location on the original facts, and it belongs to the first pass whose facts, with those of recovery, show it, or to `several` if no single pass does. Each hidden match location in the report names its pass in `hidden_by`.
+An API reference, string, or constant is hidden if none of its facts is original. A rule match is hidden if the rules don't match at the same location on the original facts, and it belongs to the first pass whose facts, with those of recovery, show it, or to `several` if no single pass does. Each hidden match location in the report names its pass in `hidden_by`.
 
 Finding the hidden matches takes more rule runs, so it does as little as it can. Only rules that read predicates with new facts can have hidden matches, and of their matches, only those whose function has a new fact, or whose rule matches the whole file or uses a derived predicate, which can relate facts of other functions. Only the rules with such matches run again, on the original facts without copying them, and a run loads only the relations that its clauses read. On the 32-bit `python313.dll`, these steps make the check take 4.4 seconds instead of 12.8.
 
@@ -191,13 +192,13 @@ Every match that only Capibara finds is one that only normalization shows: creat
 
 The hidden feature ratio of each file, with capa's rules:
 
-| File | Hidden API references | Hidden strings | Hidden rule matches |
-|---|---|---|---|
-| `obfuscated-pe-x86_64.exe` | 7 of 13 | 9 of 12 | 7 of 19 |
-| `obfuscated-pe-i386.exe` | 7 of 13 | 9 of 12 | 8 of 20 |
-| `obfuscated-elf-x86_64` | 5 of 23 | 7 of 10 | 8 of 11 |
-| `shellcode-x86_64.bin` | 2 of 2 | 0 of 0 | 2 of 6 |
-| `shellcode-i386.bin` | 2 of 2 | 0 of 0 | 2 of 6 |
+| File | Hidden API references | Hidden strings | Hidden constants | Hidden rule matches |
+|---|---|---|---|---|
+| `obfuscated-pe-x86_64.exe` | 7 of 13 | 9 of 12 | 17 of 39 | 7 of 19 |
+| `obfuscated-pe-i386.exe` | 7 of 13 | 9 of 12 | 15 of 41 | 8 of 20 |
+| `obfuscated-elf-x86_64` | 5 of 23 | 7 of 10 | 7 of 24 | 8 of 11 |
+| `shellcode-x86_64.bin` | 2 of 2 | 0 of 0 | 0 of 0 | 2 of 6 |
+| `shellcode-i386.bin` | 2 of 2 | 0 of 0 | 0 of 0 | 2 of 6 |
 
 ### Benign files
 

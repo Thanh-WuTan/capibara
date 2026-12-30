@@ -96,9 +96,9 @@ This document covers what Capibara does: static analysis of PE and ELF files for
 | NFR-1 | Standalone: Capibara ships as a single executable. Analysis needs no network access, language model, Java runtime, or Python runtime. |
 | NFR-2 | Deterministic: the same input, rules, settings, and Capibara version always produce the same output. Budgets count units of work, not wall-clock time, wherever possible. |
 | NFR-3 | Safe with hostile input: malformed or adversarial files must not crash or hang Capibara. Capibara never executes the sample natively. |
-| NFR-4 | Bounded: every analysis step has a configurable budget. When a budget runs out, Capibara returns partial results and marks them as partial. |
-| NFR-5 | Performance: under 60 seconds for a 1 MB PE or ELF file with the default profile on a current laptop. With the formal metrics, 1 MB files take 16 to 34 seconds with capa's rules, but python3, with about a million instructions, takes about 74 seconds. |
-| NFR-6 | Platforms: Linux on x86-64. [plan.md](plan.md) lists the other platforms to support. |
+| NFR-4 | Bounded: every analysis step has a budget. Profiles set the budgets of the analyses, and `--budget` sets the budget of the rules. When a budget runs out, Capibara returns partial results and marks them as partial. |
+| NFR-5 | Performance: under 60 seconds for a 1 MB PE or ELF file with the default profile on a current laptop. With capa's rules, the two 1.1 MB libraries measured take 18 and 36 seconds, but python3, with 912,327 instructions, takes about 83 seconds. |
+| NFR-6 | Platforms: Linux and Windows on x86-64. Both give the same report for the same file. [plan.md](plan.md) lists the other platforms to support. |
 | NFR-7 | Offline builds: the build doesn't download anything. Third-party sources are vendored at pinned versions. |
 | NFR-8 | Stable interfaces: the fact schema and the report schema follow semantic versioning. |
 | NFR-9 | Extensible without source changes: new rules, rule packs, and library signatures never require a Capibara release. |
@@ -177,11 +177,13 @@ Capibara is a Rust workspace. Each component is a crate.
 | `capibara-rules` | Parses, checks, and compiles rules. |
 | `capibara-engine` | Evaluates compiled rules and records derivations. |
 | `capibara-metrics` | Computes the obfuscation metrics. |
+| `capibara-plugins` | Runs the WebAssembly plugins of rule packs in a sandbox. |
 | `capibara-report` | Defines the report schema and writes JSON reports. |
 | `capibara` | Runs the whole analysis as a library: reports, queries, explanations, and the fact cache. Every interface calls it. |
 | `capibara-mcp` | Serves the analysis as MCP tools over standard input and output. |
 | `capibara-cli` | Provides the `capibara` command, its help, and the text that people read. |
 | `capibara-difftest` | Compares Sleigh's decoding with the `iced-x86` decoder. A development tool, not part of the `capibara` command. |
+| `capibara-testdata` | Finds the test programs for the tests of the other crates. |
 
 The repository has the following layout:
 
@@ -205,7 +207,7 @@ capibara/
   docs/              design and user documentation
 ```
 
-The core rule pack lives in a separate repository so that it can be versioned and released independently of the tool.
+Rule packs live in repositories of their own, so that they are versioned and released independently of the tool. The repository holds only the starter pack, as an example.
 
 ### Lifting with Sleigh
 
@@ -272,10 +274,12 @@ Each disagreement is either a bug in a specification, which is reported upstream
 The loader records the following signs of packing as facts:
 
 - Executable sections with high entropy.
-- Sections that are both writable and executable.
+- Sections or segments that are both writable and executable.
+- Executable sections in PE files that have no bytes in the file, only space in memory for code to appear in.
 - An entry point outside the section that holds most of the code.
-- Very few imports compared with the size of the code, especially when the imports are only functions for loading libraries and looking up functions.
-- Section names that known packers use.
+- Very few imports compared with the size of the code.
+- Imports that are only functions for loading libraries, looking up functions, and allocating memory.
+- Section names that known packers use, and the mark that UPX leaves in the files it packs.
 
 Because these signs are facts, rule packs can contain rules that identify specific packers. When a file shows signs of packing, the report says so and warns that the results cover only the code that is visible without unpacking.
 
@@ -306,7 +310,7 @@ Statically linked library code, such as the C runtime, can make up most of a fil
 - From symbols, when the file has them.
 - From signatures. A signature is a hash of a function's bytes, with bytes that depend on addresses masked out, together with the function's size. Signatures are data files that rule packs can ship. The community can share signatures for common libraries without changing Capibara. [data-flow-and-verdicts.md](data-flow-and-verdicts.md#library-functions) describes the format.
 
-Capibara records identified functions with the `library_function` fact. It still analyzes them, with smaller budgets, because capabilities often run through library code, such as a statically linked HTTP client. Rules can exclude library functions, and the report marks matches inside them.
+Capibara records identified functions with the `library_function` fact. It analyzes them as it does other functions, because capabilities often run through library code, such as a statically linked HTTP client. Rules can exclude library functions, and the report marks matches inside them.
 
 ### Platform data
 
@@ -330,7 +334,7 @@ Capibara has one p-code interpreter. It is generic over the kind of value it com
 | Mode | Values | Used for |
 |---|---|---|
 | Concrete | Bit vectors and byte-addressed memory | Emulating API hash routines and string decryption, and replaying witnesses |
-| Symbolic | SMT terms | Finding execution witnesses, proving branches constant, and checking equivalence |
+| Symbolic | SMT terms | Finding execution witnesses and proving branches constant |
 | Abstract | Constants, known bits, intervals, and congruences | The abstraction depth metric |
 
 The concrete and symbolic modes share one definition of each p-code operation, so a witness that the solver finds replays the same way with numbers. The abstract mode runs over a whole function in SSA form to a fixed point rather than along paths, so each abstract domain defines the operations again; randomized tests check every operation of every domain against the concrete definition, and a test runs every function of the test programs in the emulator and checks that no run contradicts an analysis. A bit-blaster, also checked against the concrete definition, gives the same operations to the SAT solver. [formal-metrics.md](formal-metrics.md#the-abstract-interpreter) describes the abstract mode.
@@ -484,7 +488,7 @@ rule host.process.download_and_execute {
 }
 ```
 
-This rule matches a function that reads data from the network, writes that data to a file, and then creates a process. Each step can happen in the function itself or in a function that it calls, which the `within` predicate expresses. Argument 1 is the buffer argument of both `InternetReadFile` and `WriteFile`. The `capability` condition refers to `core.host.process.create`, a rule in the core pack that matches single call sites that create a process.
+This rule matches a function that reads data from the network, writes that data to a file, and then creates a process. Each step can happen in the function itself or in a function that it calls, which the `within` predicate expresses. Argument 1 is the buffer argument of both `InternetReadFile` and `WriteFile`. The `capability` condition refers to `core.host.process.create`, a rule of another pack, named `core` in this example, that matches single call sites that create a process.
 
 Inside a pack, rule names are written without the pack name. References to rules in other packs use the full name, which starts with the pack name.
 
@@ -566,11 +570,12 @@ Packs are managed with the following commands:
 
 - `capibara pack new` makes a pack with a manifest, an example rule, and a file for tests.
 - `capibara pack add <source>@<version>` installs a pack and its dependencies, from a Git URL, a local directory, or the shared index by name.
-- `capibara pack update` updates packs within their version constraints.
+- `capibara pack update` updates packs within their version constraints, and `capibara pack list` lists the installed packs.
 - `capibara pack lint` runs the rule checks.
 - `capibara pack test` runs the pack's tests.
-- `capibara pack sign`, `capibara pack verify`, and `capibara pack trust` sign packs, check their signatures, and choose the keys to trust.
-- `capibara index update` and `capibara index search` get a copy of the shared index and search it.
+- `capibara pack import-capa` translates capa's rules into a pack.
+- `capibara pack sign` and `capibara pack verify` sign packs and check their signatures, and `capibara pack trust` and `capibara pack distrust` choose the keys to trust.
+- `capibara index update` and `capibara index search` get a copy of the shared index and search it, and `capibara index check` checks an index for its maintainers.
 
 Capibara records the exact installed versions in a lock file so that results can be reproduced, with the digest of each pack's files and the key that signed it. Packs can also be installed from a local directory, for machines without network access.
 
@@ -607,8 +612,8 @@ Some contributions can't be written as rules, such as a decoder for one malware 
 Each match receives one of three verdicts:
 
 - **Confirmed.** Capibara found an execution witness: a path from an entry point to the matched code, together with input values that drive execution along it. Capibara found the witness with the symbolic interpreter and replayed it with the concrete interpreter. The search follows the call graph from an entry point toward the matched code, instead of exploring every path. When the path depends on the results of API calls that Capibara doesn't model, those results are treated as free inputs and listed in the witness.
-- **Possible.** The rule matched, but Capibara found no witness from an entry point within the budget. If Capibara found a local witness, which starts at the function that contains the match and treats its arguments as free inputs, it attaches that witness as supporting evidence.
-- **Unreachable.** The matched code isn't reachable from any entry point under the analysis assumptions. Functions whose addresses appear in code or data count as possible entry points, so callbacks aren't marked unreachable. The report lists the assumptions, such as how indirect calls were resolved.
+- **Possible.** The rule matched, but Capibara found no witness from an entry point within the budget. The report gives the reason, such as that no path the search tried was feasible.
+- **Unreachable.** The matched code isn't reachable from any entry point under the analysis assumptions. Functions whose addresses appear in code or data count as possible entry points, so callbacks aren't marked unreachable.
 
 ```mermaid
 flowchart TD
@@ -647,7 +652,7 @@ These metrics are well known and inexpensive. Capibara reports them as a baselin
 
 #### Hidden feature ratio
 
-The share of API references, strings, constants, and rule matches that are visible only after normalization. Capibara breaks this ratio down by pass, for example: "62 percent of API references were hidden by API hashing." This metric measures how much the obfuscation hides from a pattern matcher. Capibara computes it for API references, strings, constants, which the expression simplification pass recovers, and rule matches. A rule match is hidden if the rules don't match at the same location on the facts from before normalization, and it belongs to the first pass whose facts, with those of recovery, show it, or to several passes when no single pass does.
+The share of API references, strings, constants, and rule matches that are visible only after normalization. Capibara breaks this ratio down by pass, for example: "62 percent of API references were hidden by API hashing." This metric measures how much the obfuscation hides from a pattern matcher. Capibara computes it for API references, strings, constants, which come from expression simplification and from the arguments of recovered calls, and rule matches. A rule match is hidden if the rules don't match at the same location on the facts from before normalization, and it belongs to the first pass whose facts, with those of recovery, show it, or to several passes when no single pass does.
 
 #### Branch bias
 
@@ -685,21 +690,22 @@ Each name that the text report gives a metric is a topic of the help, so `capiba
 
 | Command | Purpose |
 |---|---|
-| `capibara analyze <file>`, or `capibara <file>` | Runs the full analysis and writes a report. |
+| `capibara analyze <file>` | Runs the full analysis and writes a report. `capibara <file>` is short for it when the file comes first. |
 | `capibara explain <file> <rule>` | Shows the derivation of a match. |
 | `capibara query <file> <query>` | Answers an ad hoc query in the rule language, from the fact cache when it has the file's facts. |
 | `capibara extract <file> -o <snapshot>` | Writes the fact database to a snapshot. |
 | `capibara signatures <file> --library <name>` | Makes signatures of library functions from a file with symbols. |
-| `capibara pack <subcommand>` | Manages rule packs. |
+| `capibara pack <subcommand>` | Makes, checks, signs, installs, and updates rule packs. |
+| `capibara index <subcommand>` | Gets, searches, and checks the shared index of packs. |
 | `capibara cache list` and `capibara cache clear` | List and delete cached fact databases. |
 | `capibara schema facts` and `capibara schema report` | Print the fact schema and the JSON Schema of the report. |
 | `capibara lift <file>` | Prints p-code, for development and debugging. |
-| `capibara help <topic>` | Explains the commands, the report, the verdicts, the normalization techniques, the query language, and each metric. |
+| `capibara help <topic>` | Without a topic, lists every command. With one, explains a command, the report, the verdicts, the normalization techniques, the query language, or a metric. |
 | `capibara mcp` | Serves the analysis over MCP. This command is a default build feature that a build can leave out. |
 
 The `analyze` command accepts a profile:
 
-- `fast` skips normalization, witnesses, and model counting.
+- `fast` skips normalization, the formal metrics, and the search for witnesses.
 - `default` runs everything within moderate budgets.
 - `deep` raises all budgets.
 
@@ -710,8 +716,8 @@ The `extract` and `explain` commands normalize the file unless `--no-normalize` 
 The JSON report contains the following top-level fields:
 
 - `schema_version` and `tool_version`.
-- `sample`: hash, format, architecture, size, and signs of packing.
-- `analysis`: profile, budgets, the normalization passes that ran with their work counts and the functions and strings they found, and the rule packs with their versions.
+- `sample`: hash, size, format, architecture, base address, operating system, signs of packing, and the kind of .NET assembly, if it is one.
+- `analysis`: the profile, the numbers of functions, instructions, facts, and rules, the budget of the rules and the steps they took, the number of locations with each verdict, the work of normalization and the functions and strings that it found, and the rule packs with their versions.
 - `capabilities`: one entry per rule that matched, with the rule name, pack, verdict, ATT&CK and MBC identifiers, and evidence: the derivation of its first match, fact by fact. Each location has its verdict, whether it is inside library code, the normalization pass that it needs if only normalization shows it, and, if it is confirmed, its execution witness.
 - `metrics`: file-level and function-level metrics, the hidden feature ratio by normalization pass, and the branch and expression metrics.
 - `warnings`: partial results, exhausted budgets, and failed checks.
@@ -801,7 +807,7 @@ A language model could label functions directly. That would make Capibara depend
 
 ### Privacy
 
-Capibara sends no telemetry and makes no network requests during analysis. The only network access is pack installation, which the user starts explicitly. Samples never leave the machine.
+Capibara sends no telemetry and makes no network requests during analysis. The only network access is installing and updating packs and updating the copy of the shared index, which the user starts explicitly. Samples never leave the machine.
 
 ### Determinism
 
@@ -809,27 +815,27 @@ Capibara sends no telemetry and makes no network requests during analysis. The o
 - Work that runs in parallel merges its results in a fixed order.
 - A solver check doesn't depend on the checks that ran before it in the same thread, which vary with the number of threads. Witness searches and the Z3 checks of the branch metrics each get a new Z3 context, and the interpreter frees solver terms in a fixed order, because Z3's answers within a resource limit depend on how it numbers terms.
 - Randomized algorithms, such as sampling and the hashing method of ApproxMC, use a fixed seed.
-- Wall-clock limits exist only as a safety net. When one stops an analysis, the report says so, because the result can then differ between machines.
+- No analysis stops because of the time it takes. Expression simplification counts the nodes and rounds of its e-graphs, and sets the time limit of the `egg` crate to an hour, which it isn't expected to reach.
+- Continuous integration compares the reports that Linux and Windows builds write for the same programs, and fails if they differ.
 
 ### Performance
 
 - Capibara analyzes functions in parallel where their analyses are independent.
-- Expensive analyses, such as witness search, model counting, and synthesis, run only within their budgets and only where they are needed.
-- Library functions get smaller budgets.
+- Expensive analyses, such as witness search and model counting, run only within their budgets and only where they are needed.
 - Fact databases are cached.
 
 ### Diagnostics
 
-Capibara logs each stage and pass with its work count. The `--verbose` flag prints the log to standard error, and the report records the work counts.
+The report records how much work an analysis did, such as the instructions it decoded, the rounds and instructions of emulation, and the steps of the rules, and its warnings say which results are partial. `capibara analyze -v` shows more of the report as text: every match with the reason for its verdict, the recovered strings and functions, and the metrics of each function. On a terminal, a line says that an analysis is running until it ends.
 
 ### Testing
 
 - Unit tests for each crate.
 - Differential tests of Sleigh against `iced-x86`, which fail on any disagreement without a written explanation.
-- Fuzzing of the loader, the Sleigh bridge, and the rule parser. Every input that once failed becomes a regression test.
-- Golden report tests on a fixed corpus, to catch unintended changes in output.
-- Test programs built from Capibara's own sources, which the repository doesn't contain. Tests that need them skip when they are missing, so continuous integration runs only the tests that don't need them, and the pack tests run on fact snapshots instead.
-- Tests that run every pack's tests against the current schema.
+- Fuzzing of the loader, the Sleigh bridge, and code recovery. Every input that once failed becomes a regression test.
+- Test programs built from Capibara's own sources in `testdata/src`, with known contents, whose reports the tests check for exact capabilities, verdicts, and metrics. The repository doesn't contain the programs, and tests that need them skip when they are missing, as they do in continuous integration. The pack tests run on fact snapshots instead.
+- Tests that run the tests of the packs in the repository against the current schema.
+- Continuous integration on Linux and Windows, which also builds a few of the test programs and compares the reports of the two systems.
 - A test that fails if a dependency's license isn't on the allowlist.
 
 ### Licensing
@@ -841,10 +847,8 @@ Capibara is licensed under the Apache License 2.0, the license of capa, its rule
 Capibara is evaluated against capa on three questions.
 
 1. **Capability detection on unobfuscated code.** Compare the rules that each tool matches, with capa's rules translated for Capibara. capa's test files are malware, so the comparison runs on benign files instead; [core-pipeline.md](core-pipeline.md#comparison-with-capa) gives the results.
-2. **Capability detection on obfuscated code.** Build programs with known capabilities, obfuscate them at increasing strength, and measure how much recall each tool keeps. The obfuscations include opaque predicates, MBA encoding of arithmetic, control-flow flattening, and virtualization.
-3. **Metric validity.** Check that each metric increases as obfuscation strength increases. Check that the metrics predict how long a symbolic execution attack takes to undo the obfuscation, following the method of Banescu, Collberg, and Pretschner.
-
-[normalization.md](normalization.md) and [formal-metrics.md](formal-metrics.md) give the results on obfuscated programs.
+2. **Capability detection on obfuscated code.** Compare the tools on programs with known capabilities that hide their calls and strings; [normalization.md](normalization.md) gives the results. Then obfuscate a program at increasing strength, with opaque predicates, MBA encoding of arithmetic, control-flow flattening, and virtualization, and measure which rules still match; [formal-metrics.md](formal-metrics.md) gives the results.
+3. **Metric validity.** Check that each metric increases as obfuscation strength increases, on the same obfuscated programs; [formal-metrics.md](formal-metrics.md) gives the results.
 
 ## Glossary
 

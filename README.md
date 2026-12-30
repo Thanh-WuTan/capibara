@@ -43,7 +43,7 @@ Capabilities  4 found: 4 confirmed, 0 possible, 0 unreachable
                   starter.host.memory.allocate_rwx
                   0x14000141d in allocate_executable (hidden by api_hashing)
 
-Metrics  capibara help metrics explains them
+Metrics
 
   Hidden features
     API references          53.8%   7 of 13: 4 api_hashing, 3 runtime_imports
@@ -77,7 +77,7 @@ Match at  0x14000141d in 0x1400013f0
 Capibara is built from source. You need:
 
 - Rust 1.97 or later.
-- CMake 3.18 or later and a C++17 compiler, such as GCC or Clang.
+- CMake 3.26 or later and a C++17 compiler, such as GCC or Clang.
 - Git.
 - Ninja, optionally, for a faster C++ build.
 
@@ -107,10 +107,10 @@ cargo install --path crates/capibara-cli --locked
 
 ### Getting help
 
-Capibara explains itself. `capibara help` lists the commands and the topics, and `capibara help` with the name of a command, a topic, or a metric explains it:
+Capibara explains itself. `capibara help` lists every command and the topics, and `capibara help` with the name of a command, a topic, or a metric explains it:
 
 ```sh
-capibara help                # the commands and the topics
+capibara help                # every command and the topics
 capibara help usage          # how to use Capibara, step by step
 capibara help report         # how to read a report, and what its colors mean
 capibara help metrics        # what each metric measures
@@ -128,7 +128,7 @@ capibara analyze --profile fast sample.exe   # skip normalization and the slower
 capibara analyze --raw x86_64 --os windows shellcode.bin
 ```
 
-`capibara sample.exe` is short for `capibara analyze sample.exe`.
+`capibara sample.exe` is short for `capibara analyze sample.exe`. The file comes first and options follow it, as in `capibara sample.exe -v`.
 
 `capibara analyze` uses the rules of the installed rule packs, and `--pack` adds the pack in a directory. Profiles trade time for depth: `fast` skips normalization, the formal metrics, and the search for execution witnesses, `default` runs everything within moderate limits, and `deep` raises the limits. The same file, rules, and version always give the same report.
 

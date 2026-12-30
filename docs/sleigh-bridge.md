@@ -9,7 +9,7 @@ This document describes how Capibara lifts machine code with Ghidra's Sleigh lib
 - A small C++ shim and a `cxx` bridge expose lifting and disassembly to Rust. The shim catches every exception and never calls back into Rust.
 - The shim reuses Sleigh's instruction cache when stale entries can't be reached, which makes lifting one instruction per call about 45 times faster than discarding the cache on every call.
 - A differential harness compares Sleigh with the iced-x86 decoder on real code and on generated instructions. On 579 million instructions of real code, the decoders disagree on about 0.01%, and every class of disagreement has a written cause.
-- Fuzzing runs the loader and the bridge on generated inputs. The two problems it found, an integer overflow in the PE loader and an out-of-bounds read in Sleigh that made over-long instructions decode differently from run to run, are fixed or avoided, and both inputs are regression tests.
+- Fuzzing runs the loader, the bridge, and code recovery on generated inputs. The two problems it found in the loader and the bridge, an integer overflow in the PE loader and an out-of-bounds read in Sleigh that made over-long instructions decode differently from run to run, are fixed or avoided, and both inputs are regression tests.
 - The differential harness found several Sleigh specification bugs that change p-code semantics. They are listed in [Specification bugs](#specification-bugs) and are candidates for reports to Ghidra.
 
 ## Building Sleigh
@@ -23,13 +23,13 @@ The `capibara-sleigh` build script does four things:
 
 CMake doesn't apply patches to a source directory given through `FETCHCONTENT_SOURCE_DIR_GHIDRASOURCE`, so `scripts/vendor-sleigh.sh` applies the ten stable patches from `lifting-bits/sleigh` before it copies the Ghidra sources. See [third_party/README.md](../third_party/README.md).
 
-A clean debug build takes about 33 seconds on a 10-core machine. A traced clean build made no network connections.
+A clean debug build of `capibara-sleigh` takes about 33 seconds on a 10-core machine. A traced clean build made no network connections.
 
 ## Embedded specifications
 
-The design document left open whether Sleigh can load a specification from memory. It can. Ghidra's `Sleigh::initialize` reads a file path from a document, but it calls the protected `SleighBase::decode` to do the work. The shim subclasses `Sleigh`, feeds the embedded bytes to `decode` through an input stream, and then calls `initialize` with an empty document, which only creates the caches. Loading the x86-64 specification takes about 50 milliseconds.
+Ghidra's library has no public function that loads a specification from memory. Its `Sleigh::initialize` reads a file path from a document, but it calls the protected `SleighBase::decode` to do the work. The shim subclasses `Sleigh`, feeds the embedded bytes to `decode` through an input stream, and then calls `initialize` with an empty document, which only creates the caches. Loading the x86-64 specification takes about 50 milliseconds.
 
-The compressed specifications add about 920 KB to the executable. The release `capibara` binary is about 3 MB.
+The compressed specifications add about 920 KB to the executable. The release `capibara` binary is about 66 MB, or 55 MB without its symbols. Most of that is compiled code, including Z3 and the WebAssembly runtime, which are linked statically.
 
 ## The bridge
 
@@ -180,10 +180,11 @@ The specifications also have gaps in coverage:
 
 ## Fuzzing
 
-The `fuzz/` directory has two libFuzzer targets in the `cargo-fuzz` layout. `scripts/fuzz.sh` builds and runs them with the nightly toolchain, without needing `cargo-fuzz` installed. When the build script sees the fuzzing configuration, it compiles the Sleigh C++ code with clang, coverage instrumentation, and AddressSanitizer, so the fuzzer sees coverage inside Sleigh.
+The `fuzz/` directory has three libFuzzer targets in the `cargo-fuzz` layout. `scripts/fuzz.sh` builds and runs them with the nightly toolchain, without needing `cargo-fuzz` installed. When the build script sees the fuzzing configuration, it compiles the Sleigh C++ code with clang, coverage instrumentation, and AddressSanitizer, so the fuzzer sees coverage inside Sleigh.
 
 - `load` loads each input as a file and checks the loader's invariants.
 - `lift` lifts and disassembles each input with two translators, one that keeps its caches and one that discards them, and checks that the results are equal and satisfy the `Lifter` contract.
+- `recover` recovers functions from each input as raw code; [core-pipeline.md](core-pipeline.md#code-recovery) describes what it checks.
 
 | Target | Run | Result |
 |---|---|---|

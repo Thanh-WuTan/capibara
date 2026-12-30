@@ -192,12 +192,12 @@ With the 961 rules translated from capa, analysis took this long with each profi
 
 | File | Instructions | Fast profile | Default profile | Memory | Locations | Confirmed | Possible | Unreachable |
 |---|---|---|---|---|---|---|---|---|
-| A data flow test program, x86-64 PE | 164 | 0.5 seconds | 0.8 seconds | 150 MB | 9 | 9 | 0 | 0 |
-| `gzip`, x86-64 ELF | 12,430 | 0.6 seconds | 7.7 seconds | 330 MB | 51 | 26 | 25 | 0 |
-| `curl`, x86-64 ELF | 27,965 | 1.0 seconds | 14.3 seconds | 380 MB | 139 | 34 | 102 | 3 |
-| python3 3.14, x86-64 ELF | 912,327 | 27 seconds | 74 seconds | 4.7 GB | 347 | 159 | 186 | 2 |
+| A data flow test program, x86-64 PE | 164 | 0.6 seconds | 0.9 seconds | 163 MB | 9 | 9 | 0 | 0 |
+| `gzip`, x86-64 ELF | 12,430 | 0.7 seconds | 7.9 seconds | 489 MB | 51 | 26 | 25 | 0 |
+| `curl`, x86-64 ELF | 27,966 | 1.1 seconds | 14.4 seconds | 488 MB | 139 | 34 | 102 | 3 |
+| python3 3.14, x86-64 ELF | 912,327 | 27 seconds | 83 seconds | 4.9 GB | 347 | 159 | 186 | 2 |
 
-Both profiles find the same locations; only their verdicts differ. For python3, 88 of the possible locations come from the limit of 256 searches. For the rest, in every file, none of the paths that the search tried was feasible, often because the shortest paths skip code that the branches on them depend on; the search tries at most 32 paths through each function. Every confirmed location replayed, as the definition of confirmed requires. Witness search makes small files with many matches slower: curl takes 14.3 seconds, against 1 second with the fast profile. The default profile also runs normalization and the formal metrics, which take much of python3's time; [normalization.md](normalization.md#time) and [formal-metrics.md](formal-metrics.md#time-and-memory) break their costs down.
+Both profiles find the same locations; only their verdicts differ. For python3, 88 of the possible locations come from the limit of 256 searches. For the rest, in every file, none of the paths that the search tried was feasible, often because the shortest paths skip code that the branches on them depend on; the search tries at most 32 paths through each function. Every confirmed location replayed, as the definition of confirmed requires. Witness search makes small files with many matches slower: curl takes 14.4 seconds, against 1.1 seconds with the fast profile. The default profile also runs normalization and the formal metrics, which take much of python3's time; [normalization.md](normalization.md#time) and [formal-metrics.md](formal-metrics.md#time-and-memory) break their costs down.
 
 A call that the search skips may have changed any writable data of the image, such as a global variable, so after it, reads of that data are free inputs too. Without this rule, paths that test a global variable that startup code or a skipped call sets look infeasible, and gzip gets 12 confirmed locations instead of 26.
 
