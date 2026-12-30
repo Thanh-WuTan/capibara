@@ -19,6 +19,8 @@ default = ["mcp"]
 mcp = ["dep:capibara-mcp"]
 
 [dependencies]
+anstream.workspace = true
+anstyle.workspace = true
 anyhow.workspace = true
 capibara.workspace = true
 capibara-mcp = { workspace = true, optional = true }
@@ -26,12 +28,14 @@ capibara-disasm.workspace = true
 capibara-facts.workspace = true
 capibara-ir.workspace = true
 capibara-loader.workspace = true
+capibara-report.workspace = true
 capibara-rules.workspace = true
 capibara-sleigh.workspace = true
 clap.workspace = true
 regex.workspace = true
 serde.workspace = true
 serde_json.workspace = true
+terminal_size.workspace = true
 
 [dev-dependencies]
 capibara-testdata.workspace = true

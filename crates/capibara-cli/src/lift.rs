@@ -2,7 +2,7 @@
 
 use std::collections::BTreeMap;
 use std::fmt::Write as _;
-use std::io::{self, BufWriter, Write};
+use std::io::{BufWriter, Write};
 
 use anyhow::{Context, Result};
 use capibara_ir::{Instruction, LiftError, LiftErrorKind, Lifter, Stop};
@@ -10,11 +10,12 @@ use capibara_loader::{Arch, Format, Image};
 use capibara_sleigh::{Language, Sleigh};
 use serde::Serialize;
 
+use crate::analyze::read_file;
+use crate::style::{Line, Role, stdout, stdout_color};
 use crate::{LiftArgs, RawArch};
 
 pub(crate) fn run(args: &LiftArgs) -> Result<()> {
-    let data =
-        std::fs::read(&args.file).with_context(|| format!("can't read {}", args.file.display()))?;
+    let data = read_file(&args.file)?;
     let image = match args.raw {
         Some(RawArch::X86) => capibara_loader::load_raw(&data, Arch::X86, args.base),
         Some(RawArch::X86_64) => capibara_loader::load_raw(&data, Arch::X86_64, args.base),
@@ -26,7 +27,8 @@ pub(crate) fn run(args: &LiftArgs) -> Result<()> {
     let mut sleigh = Sleigh::new(language)?;
 
     let mut printer = Printer {
-        out: BufWriter::new(io::stdout().lock()),
+        out: BufWriter::new(stdout()),
+        color: stdout_color(),
         json: args.json,
         pcode: !args.no_pcode,
         quiet: args.summary,
@@ -106,6 +108,7 @@ struct Summary {
 
 struct Printer<W: Write> {
     out: W,
+    color: bool,
     json: bool,
     pcode: bool,
     quiet: bool,
@@ -177,6 +180,12 @@ impl<W: Write> Printer<W> {
         Ok(())
     }
 
+    /// Writes a line after `indent` spaces.
+    fn line(&mut self, indent: usize, line: &Line) -> Result<()> {
+        writeln!(self.out, "{:indent$}{}", "", line.render(self.color))?;
+        Ok(())
+    }
+
     fn file(&mut self, path: &str, image: &Image) -> Result<()> {
         let language = image.arch.sleigh_language();
         if self.json {
@@ -199,20 +208,27 @@ impl<W: Write> Printer<W> {
             };
             return self.json_line(&record);
         }
-        writeln!(self.out, "file: {path}")?;
-        writeln!(
-            self.out,
-            "format: {}, architecture: {}, language: {language}",
-            image.format, image.arch
+        self.line(0, &Line::new().plain("file: ").add(Role::Strong, path))?;
+        self.line(
+            0,
+            &Line::new().plain(format!(
+                "format: {}, architecture: {}, language: {language}",
+                image.format, image.arch
+            )),
         )?;
         if let Some(entry) = image.entry {
-            writeln!(self.out, "entry: {entry:#x}")?;
+            self.line(
+                0,
+                &Line::new().plain("entry: ").add(Role::Address, hex(entry)),
+            )?;
         }
         for section in &image.code_sections {
-            writeln!(
-                self.out,
-                "code section: {} at {:#x}, {} bytes",
-                section.name, section.address, section.size
+            self.line(
+                0,
+                &Line::new()
+                    .plain(format!("code section: {} at ", section.name))
+                    .add(Role::Address, hex(section.address))
+                    .plain(format!(", {} bytes", section.size)),
             )?;
         }
         writeln!(self.out)?;
@@ -257,19 +273,21 @@ impl<W: Write> Printer<W> {
             };
             return self.json_line(&record);
         }
-        writeln!(
-            self.out,
-            "{:#010x}  {:<24} {} {}",
-            instruction.address,
-            hex_bytes(bytes),
-            mnemonic,
-            operands
+        self.line(
+            0,
+            &Line::of(Role::Address, format!("{:#010x}", instruction.address))
+                .add(Role::Faint, format!("  {:<24} ", hex_bytes(bytes)))
+                .add(Role::Strong, mnemonic)
+                .plain(format!(" {operands}")),
         )?;
         if instruction.unimplemented {
-            writeln!(self.out, "            (no p-code in the specification)")?;
+            self.line(
+                12,
+                &Line::of(Role::Caution, "(no p-code in the specification)"),
+            )?;
         }
         for line in pcode.iter().flatten() {
-            writeln!(self.out, "            {line}")?;
+            self.line(12, &Line::new().plain(line))?;
         }
         Ok(())
     }
@@ -292,12 +310,13 @@ impl<W: Write> Printer<W> {
             };
             return self.json_line(&record);
         }
-        writeln!(
-            self.out,
-            "{:#010x}  error: {:?}: {}",
-            error.address, error.kind, error.message
-        )?;
-        Ok(())
+        self.line(
+            0,
+            &Line::of(Role::Address, format!("{:#010x}", error.address))
+                .plain("  ")
+                .add(Role::Bad, "error")
+                .plain(format!(": {:?}: {}", error.kind, error.message)),
+        )
     }
 
     fn finish(mut self) -> Result<()> {

@@ -20,29 +20,36 @@ Capibara runs on its own, without a language model, and its output is designed f
 
 ## Example
 
-On a test program that resolves its imports by hashing export names and decrypts its strings, the rules match calls that the file doesn't show until Capibara normalizes it:
+On a test program that resolves its imports by hashing export names and decrypts its strings, the rules match calls that the file doesn't show until Capibara normalizes it. On a terminal, colors mark the verdicts, the addresses, and what the obfuscation hid:
 
 ```
 $ capibara analyze --pack examples/packs/starter sample.exe
-sample        377f3aefda18449b6310bdf2bcc02b75dfbf961c39b30cfff69cfe4b399a55b7 (pe, x86_64, windows, 6144 bytes)
-...
-verdicts      6 confirmed, 0 possible, 0 unreachable (default profile)
-normalized    14 functions emulated, 7 found at run time, 10 strings recovered
-
-capabilities (4)
-  encode data with exclusive or in a loop [confirmed]
-    starter.data.encode.xor_loop [function] E1027.m02
-    at 0x1400010c0 in export_hash (confirmed), 0x1400011f0 in decrypt (confirmed)
+File  sample.exe
+  SHA-256       377f3aefda18449b6310bdf2bcc02b75dfbf961c39b30cfff69cfe4b399a55b7
+  Type          PE, x86-64, Windows, 6,144 bytes
   ...
-  allocate memory that can be written and executed [confirmed]
-    starter.host.memory.allocate_rwx [instruction] C0007
-    at 0x14000141d in allocate_executable (confirmed, hidden by api_hashing)
+  Hidden        7 API functions, 10 strings found by emulating 14 functions
 
-metrics
-  ...
-  hidden API references  7 of 13 (53.8%): 4 api_hashing, 3 runtime_imports
-  hidden strings         9 of 12 (75.0%): 3 stack_strings, 6 string_decryption
-  hidden rule matches    4 of 6 (66.7%): 4 api_hashing
+Capabilities  4 found: 4 confirmed, 0 possible, 0 unreachable
+
+  data
+    confirmed     encode data with exclusive or in a loop  E1027.m02
+                  starter.data.encode.xor_loop
+                  0x1400010c0 in export_hash, 0x1400011f0 in decrypt
+
+  host
+    ...
+    confirmed     allocate memory that can be written and executed  C0007
+                  starter.host.memory.allocate_rwx
+                  0x14000141d in allocate_executable (hidden by api_hashing)
+
+Metrics  capibara help metrics explains them
+
+  Hidden features
+    API references          53.8%   7 of 13: 4 api_hashing, 3 runtime_imports
+    Strings                 75.0%   9 of 12: 3 stack_strings, 6 string_decryption
+    Constants               43.6%   17 of 39: 17 recovery
+    Rule matches            66.7%   4 of 6: 4 api_hashing
   ...
 ```
 
@@ -50,19 +57,19 @@ metrics
 
 ```
 $ capibara explain --pack examples/packs/starter sample.exe starter.host.memory.allocate_rwx
-rule      starter.host.memory.allocate_rwx
-name      allocate memory that can be written and executed
-scope     instruction
-matches   1
+Rule  starter.host.memory.allocate_rwx
+  Finds     allocate memory that can be written and executed
+  Matches   1 instruction
 
-match at 0x14000141d in 0x1400013f0
+Match at  0x14000141d in 0x1400013f0
   rule:starter.host.memory.allocate_rwx(0x14000141d)
     by starter.host.memory.allocate_rwx clause 1
       call_api(0x14000141d, "kernel32.dll", "VirtualAlloc") from api_hashing
       arg(0x14000141d, 3, 0x7f95153e357a36b0) from api_hashing
       const(0x7f95153e357a36b0, 64) from recovery
-  values
-    0x7f95153e357a36b0 argument 3 of the call at 0x14000141d; the constant 0x40
+
+  Values
+    0x7f95153e357a36b0  argument 3 of the call at 0x14000141d; the constant 0x40
 ```
 
 ## Installation
@@ -98,16 +105,34 @@ cargo install --path crates/capibara-cli --locked
 
 ## Usage
 
+### Getting help
+
+Capibara explains itself. `capibara help` lists the commands and the topics, and `capibara help` with the name of a command, a topic, or a metric explains it:
+
+```sh
+capibara help                # the commands and the topics
+capibara help usage          # how to use Capibara, step by step
+capibara help report         # how to read a report, and what its colors mean
+capibara help metrics        # what each metric measures
+capibara help branch bias    # how to read one metric, and how it is computed
+capibara help analyze        # the options of a command, with examples
+```
+
 ### Analyzing a file
 
 ```sh
-capibara analyze sample.exe                  # a text report
-capibara analyze --json sample.exe           # a JSON report
+capibara analyze sample.exe                  # a report to read
+capibara analyze -v sample.exe               # with every match, recovered string, and function
+capibara analyze --json sample.exe           # a report for scripts
 capibara analyze --profile fast sample.exe   # skip normalization and the slower analyses
 capibara analyze --raw x86_64 --os windows shellcode.bin
 ```
 
+`capibara sample.exe` is short for `capibara analyze sample.exe`.
+
 `capibara analyze` uses the rules of the installed rule packs, and `--pack` adds the pack in a directory. Profiles trade time for depth: `fast` skips normalization, the formal metrics, and the search for execution witnesses, `default` runs everything within moderate limits, and `deep` raises the limits. The same file, rules, and version always give the same report.
+
+Text has colors on a terminal, unless the environment variable `NO_COLOR` is set. `--color always` keeps the colors for a pager, as in `capibara analyze --color always sample.exe | less -R`, and `--color never` turns them off.
 
 ### Asking questions
 
@@ -115,15 +140,15 @@ capibara analyze --raw x86_64 --os windows shellcode.bin
 
 ```
 $ capibara query sample.exe 'call_api(S, Library, Name) from api_hashing, in_function(S, F), function_name(F, Function)'
-S	Library	Name	F	Function
-0x14000141d	"kernel32.dll"	"VirtualAlloc"	0x1400013f0	"allocate_executable"
-0x140001437	"kernel32.dll"	"IsDebuggerPresent"	0x140001420	"debugger_present"
-0x1400014e9	"kernel32.dll"	"CreateProcessA"	0x140001440	"run_payload"
-0x140001538	"kernel32.dll"	"LoadLibraryA"	0x140001500	"persist"
+S            Library         Name                 F            Function
+0x14000141d  "kernel32.dll"  "VirtualAlloc"       0x1400013f0  "allocate_executable"
+0x140001437  "kernel32.dll"  "IsDebuggerPresent"  0x140001420  "debugger_present"
+0x1400014e9  "kernel32.dll"  "CreateProcessA"     0x140001440  "run_payload"
+0x140001538  "kernel32.dll"  "LoadLibraryA"       0x140001500  "persist"
 4 rows
 ```
 
-`capibara schema facts` lists the predicates that queries and rules can use. Capibara caches the facts of each file that it analyzes, so later queries and explanations of the file are fast. `capibara cache list` and `capibara cache clear` manage the cache, and `CAPIBARA_CACHE` and `CAPIBARA_CACHE_MB` set its directory and size.
+In a pipe or a file, tabs separate the values instead, for tools such as `cut`. `capibara help queries` introduces the language, and `capibara schema facts` lists the predicates that queries and rules can use. Capibara caches the facts of each file that it analyzes, so later queries and explanations of the file are fast. `capibara cache list` and `capibara cache clear` manage the cache, and `CAPIBARA_CACHE` and `CAPIBARA_CACHE_MB` set its directory and size.
 
 ### Rule packs
 
@@ -205,7 +230,7 @@ The JSON report follows the JSON Schema in [schema/report.schema.json](schema/re
 - [Data flow and verdicts](docs/data-flow-and-verdicts.md): the data flow graph, reachability, and execution witnesses.
 - [Normalization](docs/normalization.md): the emulator and the passes that recover hidden calls and strings.
 - [Formal metrics](docs/formal-metrics.md): the abstract interpreter, the branch and expression metrics, and their evaluation on obfuscated programs.
-- [Interfaces](docs/interfaces.md): the library, the fact cache, queries, the published schemas, and the MCP server.
+- [Interfaces](docs/interfaces.md): the command line, the library, the fact cache, queries, the published schemas, and the MCP server.
 - [Writing rules](docs/rule-authors.md): a guide for rule authors, from a first rule to a signed pack in the shared index, with plugins.
 - [Rule packs](docs/packs.md): the redundancy check, the import of capa's rules, pack signatures, the shared index, and plugins.
 - [Plan](docs/plan.md): the features that Capibara will support next.

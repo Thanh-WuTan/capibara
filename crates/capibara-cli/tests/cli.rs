@@ -12,9 +12,17 @@ fn corpus(name: &str) -> PathBuf {
 /// Runs capibara with the fact cache off, so that tests don't write to the
 /// user's cache. Tests of the cache use [`capibara_cached`].
 fn capibara(args: &[&str]) -> Output {
+    capibara_with(&[], args)
+}
+
+/// Runs capibara as [`capibara`] does, with environment variables.
+fn capibara_with(variables: &[(&str, &str)], args: &[&str]) -> Output {
     Command::new(env!("CARGO_BIN_EXE_capibara"))
         .args(args)
         .env("CAPIBARA_CACHE_MB", "0")
+        .env_remove("CLICOLOR_FORCE")
+        .env_remove("NO_COLOR")
+        .envs(variables.iter().copied())
         .output()
         .expect("run capibara")
 }
@@ -25,6 +33,7 @@ fn capibara_cached(cache: &std::path::Path, args: &[&str]) -> Output {
         .args(args)
         .env("CAPIBARA_CACHE", cache)
         .env_remove("CAPIBARA_CACHE_MB")
+        .env_remove("CLICOLOR_FORCE")
         .output()
         .expect("run capibara")
 }
@@ -142,6 +151,187 @@ fn reports_failures() {
     assert!(String::from_utf8_lossy(&unmapped.stderr).contains("isn't mapped"));
 }
 
+/// Writes a file of raw code that every analysis reads at once: a return.
+fn raw_file(scratch: &Scratch) -> String {
+    let file = scratch.0.join("code.bin");
+    std::fs::write(&file, [0xc3]).unwrap();
+    file.to_str().unwrap().to_string()
+}
+
+fn has_colors(text: &[u8]) -> bool {
+    text.contains(&0x1b)
+}
+
+/// Removes the escape sequences of colors.
+fn without_colors(text: &str) -> String {
+    let pattern = regex::Regex::new("\u{1b}\\[[0-9;]*m").unwrap();
+    pattern.replace_all(text, "").into_owned()
+}
+
+#[test]
+fn colors_follow_the_command_line_and_the_environment() {
+    let scratch = Scratch::new("colors");
+    let file = raw_file(&scratch);
+    let analyze = ["analyze", "--no-installed", "--raw", "x86_64", &file];
+    let run = |variables: &[(&str, &str)], extra: &[&str]| {
+        let output = capibara_with(variables, &[&analyze[..], extra].concat());
+        assert!(output.status.success(), "{output:?}");
+        output.stdout
+    };
+    // A pipe gets no colors unless someone asks for them.
+    let plain = run(&[], &[]);
+    assert!(!has_colors(&plain));
+    let colored = run(&[], &["--color", "always"]);
+    assert!(has_colors(&colored));
+    assert_eq!(
+        without_colors(&String::from_utf8(colored.clone()).unwrap()),
+        String::from_utf8(plain.clone()).unwrap()
+    );
+    assert_eq!(run(&[("CLICOLOR_FORCE", "1")], &[]), colored);
+    let both = [("CLICOLOR_FORCE", "1"), ("NO_COLOR", "1")];
+    assert_eq!(run(&both, &[]), plain);
+    assert_eq!(run(&both, &["--color=always"]), colored);
+    assert_eq!(
+        run(&[("CLICOLOR_FORCE", "1")], &["--color", "never"]),
+        plain
+    );
+    // JSON never has colors, and a file only when the command line asks.
+    let json = run(&[], &["--color", "always", "--json"]);
+    assert!(!has_colors(&json));
+    let output = scratch.0.join("report.txt");
+    let output = output.to_str().unwrap();
+    run(&[("CLICOLOR_FORCE", "1")], &["-o", output]);
+    assert_eq!(std::fs::read(output).unwrap(), plain);
+    run(&[], &["--color", "always", "-o", output]);
+    assert_eq!(std::fs::read(output).unwrap(), colored);
+
+    // Errors and help follow the same choice.
+    let missing = ["analyze", "no/such/file"];
+    assert!(!has_colors(&capibara(&missing).stderr));
+    let output = capibara(&["--color", "always", "analyze", "no/such/file"]);
+    assert!(has_colors(&output.stderr));
+    let output = capibara(&["--color", "always", "analyze", "--no-such-option"]);
+    assert!(has_colors(&output.stderr));
+    for help in [
+        &["--help"][..],
+        &["help"],
+        &["help", "metrics"],
+        &["help", "pack"],
+    ] {
+        assert!(!has_colors(&capibara(help).stdout), "{help:?}");
+        let colored = capibara(&[&["--color", "always"], help].concat());
+        assert!(has_colors(&colored.stdout), "{help:?}");
+    }
+}
+
+#[test]
+fn a_file_without_a_command_is_analyzed() {
+    let scratch = Scratch::new("shorthand");
+    let file = raw_file(&scratch);
+    let options = ["--no-installed", "--raw", "x86"];
+    let long = capibara(&[&["analyze", &file], &options[..]].concat());
+    assert!(long.status.success(), "{long:?}");
+    let short = capibara(&[&[file.as_str()], &options[..]].concat());
+    assert!(short.status.success(), "{short:?}");
+    assert_eq!(short.stdout, long.stdout);
+    let missing = capibara(&["no-such-file.exe"]);
+    assert_eq!(missing.status.code(), Some(1));
+    let error = String::from_utf8_lossy(&missing.stderr).into_owned();
+    assert!(
+        error.starts_with("error: can't read no-such-file.exe"),
+        "{error}"
+    );
+    // A misspelled command isn't a file.
+    let misspelled = capibara(&["analyse", &file]);
+    assert_eq!(misspelled.status.code(), Some(2));
+    let error = String::from_utf8_lossy(&misspelled.stderr).into_owned();
+    assert!(error.contains("'analyze'"), "{error}");
+}
+
+#[test]
+fn help_explains_commands_and_metrics() {
+    let help = |topic: &[&str]| {
+        let output = capibara(&[&["help"], topic].concat());
+        assert!(output.status.success(), "{output:?}");
+        stdout(&output)
+    };
+    let overview = help(&[]);
+    assert_eq!(overview, stdout(&capibara(&["--help"])));
+    assert_eq!(overview, stdout(&capibara(&["-h"])));
+    assert!(overview.contains("\nLearn more:"), "{overview}");
+
+    let metrics = help(&["metrics"]);
+    for topic in ["abstraction-depth", "branch-bias", "entropy"] {
+        assert!(metrics.contains(&format!("\n  {topic}  ")), "{metrics}");
+    }
+    let bias = help(&["branch", "bias"]);
+    assert!(bias.starts_with("Branch bias  (branches)\n"), "{bias}");
+    assert!(bias.contains("metrics.branches.bias"), "{bias}");
+
+    // The help of a command is what its own option prints.
+    assert_eq!(
+        help(&["pack", "add"]),
+        stdout(&capibara(&["pack", "add", "--help"]))
+    );
+    let analyze = help(&["analyze"]);
+    assert!(analyze.contains("\nExamples:\n"), "{analyze}");
+
+    let output = capibara(&["help", "metrcis"]);
+    assert_eq!(output.status.code(), Some(1));
+    let error = String::from_utf8_lossy(&output.stderr).into_owned();
+    assert!(error.contains("did you mean metrics?"), "{error}");
+}
+
+#[test]
+fn errors_say_what_to_do() {
+    let scratch = Scratch::new("advice");
+    let file = raw_file(&scratch);
+    let error = |args: &[&str]| {
+        let output = capibara(args);
+        assert_eq!(output.status.code(), Some(1), "{output:?}");
+        assert!(output.stdout.is_empty(), "{output:?}");
+        String::from_utf8_lossy(&output.stderr).into_owned()
+    };
+    let text = error(&["analyze", "--no-installed", &file]);
+    assert!(text.contains("unsupported file format"), "{text}");
+    assert!(text.contains("\ntip: "), "{text}");
+    assert!(text.contains("--raw x86_64"), "{text}");
+    // This command doesn't read raw code.
+    let text = error(&["signatures", "--library", "x", &file]);
+    assert!(!text.contains("tip: "), "{text}");
+    let text = error(&["query", "--no-installed", &file, "no_such_thing(X)"]);
+    assert!(text.contains("unknown predicate no_such_thing"), "{text}");
+    assert!(text.contains("\ntip: capibara help queries"), "{text}");
+    // A path can't control the terminal either.
+    if cfg!(unix) {
+        let text = error(&["analyze", "no\u{1b}[2J/file"]);
+        assert!(text.contains("no\\u{1b}[2J/file"), "{text}");
+        assert!(!has_colors(text.as_bytes()));
+    }
+}
+
+/// A reader that stops early, such as head, isn't an error.
+#[test]
+fn closed_output_ends_quietly() {
+    use std::process::Stdio;
+    for args in [
+        &["schema", "facts"][..],
+        &["help", "queries"],
+        &["help", "pack"],
+    ] {
+        let mut child = Command::new(env!("CARGO_BIN_EXE_capibara"))
+            .args(args)
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
+            .expect("run capibara");
+        drop(child.stdout.take());
+        let output = child.wait_with_output().expect("capibara ends");
+        assert!(output.status.success(), "{args:?}: {output:?}");
+        assert!(output.stderr.is_empty(), "{args:?}: {output:?}");
+    }
+}
+
 fn starter_pack() -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../examples/packs/starter")
 }
@@ -254,7 +444,7 @@ fn analyze_warns_without_packs() {
     ]);
     assert!(output.status.success());
     let text = stdout(&output);
-    assert!(text.contains("capabilities (0)"), "{text}");
+    assert!(text.contains("Capabilities  none found"), "{text}");
     assert!(text.contains("no rule packs are installed"), "{text}");
 }
 
@@ -616,7 +806,13 @@ fn installs_packs_and_uses_them() {
     );
     assert!(stdout(&output).contains("Installed starter 0.5.0"));
     let output = capibara(&["pack", "list", "--home", home_path]);
-    assert!(stdout(&output).starts_with("starter 0.5.0 from "));
+    let listing = stdout(&output);
+    let mut lines = listing.lines().map(str::split_whitespace);
+    let header: Vec<&str> = lines.next().expect("a header").collect();
+    assert_eq!(header, ["pack", "version", "signed", "by", "source"]);
+    let pack: Vec<&str> = lines.next().expect("a pack").take(3).collect();
+    assert_eq!(pack, ["starter", "0.5.0", "nobody"]);
+    assert!(lines.next().is_none(), "{listing}");
     let file = corpus("features-elf-i386");
     let output = capibara(&["analyze", "--home", home_path, file.to_str().unwrap()]);
     let text = stdout(&output);
@@ -759,8 +955,11 @@ fn explains_matches_with_their_data_flow() {
     ]);
     assert!(output.status.success(), "{output:?}");
     let text = stdout(&output);
-    assert!(text.contains("matches   1"), "{text}");
-    assert!(text.contains("match at 0x4016c1 in 0x4016b0"), "{text}");
+    assert!(text.contains("  Matches   1 "), "{text}");
+    assert!(
+        text.contains("\nMatch at  0x4016c1 in 0x4016b0\n"),
+        "{text}"
+    );
     assert!(
         text.contains("call_api(0x4016b5, \"kernel32.dll\", \"LoadLibraryA\")"),
         "{text}"

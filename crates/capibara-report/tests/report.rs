@@ -1,4 +1,4 @@
-//! Tests of the report forms.
+//! Tests of the report and its JSON form.
 
 use capibara_metrics::{
     Bias, BiasMethod, BranchMetrics, Decider, FileMetrics, Outcome, ProofSize, SectionEntropy,
@@ -200,56 +200,4 @@ fn json_round_trips() {
     assert!(text.ends_with("}\n"));
     let back: Report = serde_json::from_str(&text).unwrap();
     assert_eq!(back, report);
-}
-
-#[test]
-fn text_summarizes_the_report() {
-    let text = report().to_text();
-    assert!(text.contains("(pe, x86_64, windows, 4096 bytes)"), "{text}");
-    assert!(text.contains("packing       high_entropy (UPX1)"), "{text}");
-    assert!(text.contains("from core 1.2.0"), "{text}");
-    assert!(
-        text.contains("verdicts      1 confirmed, 4 possible, 0 unreachable (default profile)"),
-        "{text}"
-    );
-    assert!(
-        text.contains(
-            "normalized    2 functions emulated, 1 found at run time, 1 strings recovered"
-        ),
-        "{text}"
-    );
-    assert!(text.contains("0x1010 (hidden by api_hashing)"), "{text}");
-    assert!(
-        text.contains("hidden API references  1 of 4 (25.0%): 1 api_hashing"),
-        "{text}"
-    );
-    assert!(
-        text.contains(
-            "  create a process [confirmed]\n    core.host.process.create [function] T1106\n"
-        ),
-        "{text}"
-    );
-    assert!(
-        text.contains("at 0x1000 (confirmed), 0x1010 (hidden by api_hashing), 0x1020 and 2 more"),
-        "{text}"
-    );
-    assert!(text.contains("UPX1 7.90"), "{text}");
-    assert!(text.contains("25.0% of calls indirect"), "{text}");
-    assert!(
-        text.contains(
-            "abstraction depth      2 of 4 branches decided: 1 by constants, 1 by the solver"
-        ),
-        "{text}"
-    );
-    assert!(
-        text.contains(
-            "branch bias            of 2 undecided, 1 balanced, 0 skewed, 0 rare, 1 extreme"
-        ),
-        "{text}"
-    );
-    assert!(
-        text.contains("proof size             1 proofs, 7 conflicts, 30 derived clauses, largest 30 (CaDiCaL 3.0.1)"),
-        "{text}"
-    );
-    assert!(text.ends_with("warnings\n  a warning\n"), "{text}");
 }

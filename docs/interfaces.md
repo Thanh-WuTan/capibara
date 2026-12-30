@@ -1,10 +1,11 @@
 # Interfaces
 
-This document describes Capibara's interfaces: the library crate that every interface shares, the fact cache, ad hoc queries, the fact and report schemas, and the server for the Model Context Protocol (MCP). The design document, [design.md](design.md), gives the reasons for the overall approach.
+This document describes Capibara's interfaces: the library crate that every interface shares, the command line, the fact cache, ad hoc queries, the fact and report schemas, and the server for the Model Context Protocol (MCP). The design document, [design.md](design.md), gives the reasons for the overall approach.
 
 ## Summary
 
 - The analysis pipeline is a library crate named `capibara`. The command and the MCP server call the same functions, so they analyze files the same way.
+- The command writes text for people and JSON for scripts. Text has colors that always mean the same thing, and names from an analyzed file can't control the terminal. `capibara help` explains the commands, the report, and each metric.
 - The fact cache keeps the facts of analyzed files on disk, keyed by everything that can change them. For python3, reading its 4.7 million facts from the cache takes 1.9 seconds, against 51 seconds to extract them, so a second query of the file takes about 2 seconds instead of 35.
 - `capibara query` answers a query in the rule language about a file: `capibara query sample.exe 'call_api(S, _, "VirtualAlloc"), arg(S, 3, P), const(P, 0x40)'` prints each site where the program asks for memory that can be written and executed.
 - The fact schema and the report schema are at version 1.0. The report has a published JSON Schema, and the schemas of query results and explanations are published next to it. `capibara schema` prints them.
@@ -41,6 +42,51 @@ The `capibara` crate offers the steps of an analysis as functions:
 | `fact_schema_json` and `report_json_schema` | Return the published schemas. |
 
 The library never writes to standard output, which the MCP server uses for its messages. Warnings go to the caller as values.
+
+## The command line
+
+The command writes two kinds of output. Text is for people, and its layout can change between versions. JSON, which `analyze`, `explain`, and `query` write with `--json`, is for scripts and follows the published schemas.
+
+### Text
+
+Every command writes its text through one module, `style.rs` in `capibara-cli`, which gives each piece of text a role instead of a color. A role has the same color in every command:
+
+| Color | Meaning |
+|---|---|
+| Green | A confirmed match, or a check that passed. |
+| Yellow | A possible match, or a warning. |
+| Red | An error, or a check that failed. |
+| Magenta | What obfuscation hid, and signs of obfuscation or packing. |
+| Blue | An address in the program. |
+| Cyan | The name of a rule, a command, or other text to type. |
+| Dim | Zeros, unreachable matches, and details. |
+
+The words always say the same as the colors, so text without colors loses nothing, and a test checks that removing the colors from a report gives the report without colors. The module uses only the basic colors, which follow the theme of the terminal.
+
+Where the output goes decides its form:
+
+- On a terminal, text has colors, lines break at the width of the terminal, and the rows of a query line up in columns.
+- In a pipe or a file, text has no colors, each item stays on one line, so that tools such as `grep` find it whole, and tabs separate the values of a query, so that tools such as `cut` can split them.
+
+`--color always` and `--color never` override the choice of colors, and so do the environment variables `NO_COLOR` and `CLICOLOR_FORCE`, in that order. JSON never has colors. When the reader of a pipe stops early, as `head` does, the command ends without an error.
+
+### Names from analyzed files
+
+An analyzed file chooses the names of its functions and sections, and its strings. A hostile file could give a function a name with escape sequences that hide lines of the report, or with characters that reverse the text after them, so that the terminal shows something other than what Capibara wrote. Every role therefore writes control characters and invisible characters as escapes, such as `\u{1b}`. The same goes for errors, warnings, and the descriptions of packs in the shared index.
+
+### Help
+
+`capibara help` lists the commands, in groups by their purpose, and the topics. A topic explains one part of Capibara, such as the report, the verdicts, or the query language, or one metric. Tests keep the help correct: they parse every example command, compile every example query, look up every field of the report that a metric names in the JSON Schema, and check that every command is in the list.
+
+A mistake in the name of a topic, a rule, or a command gets a suggestion, and errors that have a usual remedy, such as a file that isn't a PE or ELF file, name it.
+
+### Exit statuses
+
+| Status | Meaning |
+|---|---|
+| 0 | The command did what it was asked to. Finding nothing isn't an error. |
+| 1 | The command failed, or a check of `pack lint`, `pack test`, `pack verify`, or `index check` did. |
+| 2 | The command line has a mistake. |
 
 ## The fact cache
 
@@ -79,15 +125,15 @@ The compiler turns a query into one more clause, whose head lists the query's va
 ```
 $ capibara query obfuscated-pe-x86_64.exe \
     'call_api(S, Library, Name) from api_hashing, in_function(S, F), function_name(F, Function)'
-S	Library	Name	F	Function
-0x14000141d	"kernel32.dll"	"VirtualAlloc"	0x1400013f0	"allocate_executable"
-0x140001437	"kernel32.dll"	"IsDebuggerPresent"	0x140001420	"debugger_present"
-0x1400014e9	"kernel32.dll"	"CreateProcessA"	0x140001440	"run_payload"
-0x140001538	"kernel32.dll"	"LoadLibraryA"	0x140001500	"persist"
+S            Library         Name                 F            Function
+0x14000141d  "kernel32.dll"  "VirtualAlloc"       0x1400013f0  "allocate_executable"
+0x140001437  "kernel32.dll"  "IsDebuggerPresent"  0x140001420  "debugger_present"
+0x1400014e9  "kernel32.dll"  "CreateProcessA"     0x140001440  "run_payload"
+0x140001538  "kernel32.dll"  "LoadLibraryA"       0x140001500  "persist"
 4 rows
 ```
 
-The text form writes values as the rule language does, with tabs between them, and the count goes to standard error. With `--json`, the results have the columns with their types, the rows, the total before `--limit`, and whether evaluation ran out of its budget. Integers are hexadecimal strings, as in the report, because JSON numbers lose precision above 2^53.
+The text form writes values as the rule language does. The columns line up on a terminal, and elsewhere tabs separate the values. The count goes to standard error. With `--json`, the results have the columns with their types, the rows, the total before `--limit`, and whether evaluation ran out of its budget. Integers are hexadecimal strings, as in the report, because JSON numbers lose precision above 2^53.
 
 `--profile` chooses whose facts to query: `fast` has only the facts from before normalization, and `default` and `deep` add those that normalization finds within their limits. `explain` and `extract` keep `--no-normalize`, which means the fast profile.
 

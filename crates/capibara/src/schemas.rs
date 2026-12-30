@@ -1,8 +1,6 @@
 //! The published schemas: the fact schema, which rules and queries match
 //! against, and the JSON Schema of the report.
 
-use std::fmt::Write as _;
-
 use capibara_facts::schema;
 use capibara_rules::derived_predicates;
 use serde_json::{Value, json};
@@ -40,42 +38,4 @@ pub fn fact_schema_json() -> Value {
             "description": predicate.description,
         })).collect::<Vec<_>>(),
     })
-}
-
-/// Returns the fact schema as text: a line for each source, predicate,
-/// and derived predicate, followed by its description.
-pub fn fact_schema_text() -> String {
-    let schema = schema();
-    let mut text = String::new();
-    let _ = writeln!(text, "fact schema {}", schema.version);
-    let _ = writeln!(text, "\nsources");
-    for source in &schema.sources {
-        let _ = writeln!(text, "  {}\n      {}", source.name, source.description);
-    }
-    let _ = writeln!(text, "\npredicates");
-    for predicate in &schema.predicates {
-        let arguments: Vec<String> = predicate
-            .arguments
-            .iter()
-            .map(|argument| format!("{}: {}", argument.name, argument.kind))
-            .collect();
-        let _ = writeln!(
-            text,
-            "  {}({})\n      {}",
-            predicate.name,
-            arguments.join(", "),
-            predicate.description
-        );
-    }
-    let _ = writeln!(text, "\nderived predicates");
-    for predicate in derived_predicates() {
-        let _ = writeln!(
-            text,
-            "  {}({})\n      {}",
-            predicate.name,
-            predicate.arguments.join(", "),
-            predicate.description
-        );
-    }
-    text
 }

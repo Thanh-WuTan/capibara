@@ -206,7 +206,7 @@ A call that the search skips may have changed any writable data of the image, su
 `capibara explain FILE RULE` shows, for each match, the clause that derived it, the facts that matched the clause, and how each derived fact was derived in turn, then what each value of the data flow graph in the explanation is. The engine records the derivations of derived predicates only for explanations, and only for the rule being explained and what it uses, which keeps their memory small. This explanation shows a CPUID instruction that returns to a call in `_start`, after which a later call in the same block enters the function that makes the `exit` system call:
 
 ```
-match at 0x4014c9 in 0x4014c0
+Match at  0x4014c9 in 0x4014c0
   rule:probe.exits_after_cpuid(0x4014c9)
     by probe.exits_after_cpuid clause 1
       callother(0x401477, "cpuid")

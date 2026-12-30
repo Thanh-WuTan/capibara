@@ -1,6 +1,6 @@
 //! The `analyze`, `extract`, and `signatures` commands.
 
-use std::io::Write;
+use std::io::{IsTerminal, Write};
 use std::path::Path;
 
 use anyhow::{Context, Result, bail};
@@ -14,7 +14,11 @@ use capibara_loader::{Arch, Os};
 use capibara_rules::{Store, load_pack};
 use capibara_sleigh::{Language, Sleigh};
 
-use crate::{AnalyzeArgs, ExtractArgs, Profile, RawArch, RawOs, SignaturesArgs};
+use crate::report::write_report;
+use crate::style::{ColorWhen, Line, Page, Role, Status, note, plural, print, warn};
+use crate::{
+    AnalyzeArgs, ExtractArgs, Profile, RawArch, RawOptions, RawOs, RuleOptions, SignaturesArgs,
+};
 
 impl From<Profile> for LibraryProfile {
     fn from(profile: Profile) -> LibraryProfile {
@@ -27,14 +31,14 @@ impl From<Profile> for LibraryProfile {
 }
 
 /// Returns the options for raw code from the command line.
-pub(crate) fn raw_options(arch: Option<RawArch>, base: u64, os: Option<RawOs>) -> Option<Raw> {
-    arch.map(|arch| Raw {
+pub(crate) fn raw_options(options: RawOptions) -> Option<Raw> {
+    options.raw.map(|arch| Raw {
         arch: match arch {
             RawArch::X86 => Arch::X86,
             RawArch::X86_64 => Arch::X86_64,
         },
-        base,
-        os: match os {
+        base: options.base,
+        os: match options.os {
             Some(RawOs::Windows) => Os::Windows,
             Some(RawOs::Linux) => Os::Linux,
             None => Os::Unknown,
@@ -69,17 +73,21 @@ pub(crate) fn open_store(home: Option<&Path>) -> Result<Store> {
 }
 
 /// Loads the rules for a command and prints their warnings.
-pub(crate) fn load_rules(
-    home: Option<&Path>,
-    directories: &[std::path::PathBuf],
-    installed: bool,
-) -> Result<RuleSet> {
-    let store = open_store(home)?;
-    let rules = RuleSet::load(&store, directories, installed)?;
-    for warning in &rules.warnings {
-        eprintln!("{warning}");
+pub(crate) fn load_rules(options: &RuleOptions) -> Result<RuleSet> {
+    let store = open_store(options.home.as_deref())?;
+    let rules = RuleSet::load(&store, &options.pack, !options.no_installed)?;
+    for diagnostic in &rules.warnings {
+        note(&crate::pack::describe(diagnostic));
     }
     Ok(rules)
+}
+
+/// Shows on a terminal that a file is being analyzed.
+pub(crate) fn analyzing(file: &Path) -> Status {
+    Status::new(&format!(
+        "Analyzing {}; this can take a minute...",
+        file.display()
+    ))
 }
 
 /// Writes text to a file, or to standard output.
@@ -88,12 +96,7 @@ pub(crate) fn write_output(output: Option<&Path>, text: &str) -> Result<()> {
         Some(path) => {
             std::fs::write(path, text).with_context(|| format!("can't write {}", path.display()))
         }
-        None => {
-            let mut out = std::io::stdout().lock();
-            out.write_all(text.as_bytes())?;
-            out.flush()?;
-            Ok(())
-        }
+        None => Ok(print(text)?),
     }
 }
 
@@ -110,11 +113,13 @@ pub(crate) fn extract_command(args: &ExtractArgs) -> Result<()> {
         LibraryProfile::Default
     };
     let cache = open_cache(args.no_cache)?;
-    let raw = raw_options(args.raw, args.base, args.os);
+    let raw = raw_options(args.raw);
+    let status = analyzing(&args.file);
     let mut loaded = load_facts(&data, raw, profile, &signatures, cache.as_ref())
         .with_context(|| format!("can't analyze {}", args.file.display()))?;
+    drop(status);
     if let Some(error) = &loaded.cache_error {
-        eprintln!("warning: {error}");
+        warn(error);
     }
     // The snapshot includes the facts of the packs' plugins, so that tests
     // of rules that use them run without the sample.
@@ -123,7 +128,7 @@ pub(crate) fn extract_command(args: &ExtractArgs) -> Result<()> {
         let image = capibara::load(&data, raw)
             .with_context(|| format!("can't load {}", args.file.display()))?;
         for message in capibara::run_plugins(&plugins, &image, &mut loaded.facts) {
-            eprintln!("warning: {message}");
+            warn(message);
         }
     }
     let metadata = snapshot_metadata(&capibara::sha256(&data));
@@ -146,7 +151,9 @@ pub(crate) fn signatures_command(args: &SignaturesArgs) -> Result<()> {
     let language = Language::by_id(image.arch.sleigh_language())
         .with_context(|| format!("no embedded language for {}", image.arch))?;
     let mut sleigh = Sleigh::new(language)?;
+    let status = analyzing(&args.file);
     let program = recover(&image, &mut sleigh, &Options::default());
+    drop(status);
     let only = args
         .only
         .as_deref()
@@ -167,38 +174,74 @@ pub(crate) fn signatures_command(args: &SignaturesArgs) -> Result<()> {
     }
     let text = capibara_facts::write_signatures(&signatures);
     write_output(args.output.as_deref(), &text)?;
-    eprintln!("{} signatures", signatures.len());
+    note(&Line::new().plain(plural(signatures.len(), "signature")));
     Ok(())
 }
 
-pub(crate) fn analyze_command(args: &AnalyzeArgs) -> Result<()> {
-    let rules = load_rules(args.home.as_deref(), &args.pack, !args.no_installed)?;
+pub(crate) fn analyze_command(args: &AnalyzeArgs, color: ColorWhen) -> Result<()> {
+    let rules = load_rules(&args.rules)?;
     let data = read_file(&args.file)?;
-    let raw = raw_options(args.raw, args.base, args.os);
+    let raw = raw_options(args.raw);
     let profile = LibraryProfile::from(args.profile);
     // Check the cache's settings before the analysis, which can take
     // minutes.
     let cache = open_cache(args.no_cache)?;
+    let status = analyzing(&args.file);
     let mut analyzed = analyze(&data, raw, &rules.signatures.signatures, profile)
         .with_context(|| format!("can't analyze {}", args.file.display()))?;
     // Queries and explanations of the file can reuse its facts.
+    let mut cache_warning = None;
     if let Some(cache) = cache {
         let key = FactKey::new(&data, raw, profile, &rules.signatures);
         if let Err(error) = cache.store(&key, &analyzed.facts) {
-            eprintln!(
-                "warning: can't store facts in the cache at {}: {error}",
+            cache_warning = Some(format!(
+                "can't store facts in the cache at {}: {error}",
                 cache.root().display()
-            );
+            ));
         }
     }
     // Plugins add their facts after the cache stores the facts of
     // analysis.
     analyzed.run_plugins(&rules);
-    let report = build_report(&analyzed, &rules, args.budget, profile)?;
-    let text = if args.json {
-        report.to_json()
-    } else {
-        report.to_text()
-    };
-    write_output(args.output.as_deref(), &text)
+    let report = build_report(&analyzed, &rules, args.rules.budget, profile)?;
+    drop(status);
+    if let Some(warning) = cache_warning {
+        warn(warning);
+    }
+    if args.json {
+        return write_output(args.output.as_deref(), &report.to_json());
+    }
+    let file = args.file.display().to_string();
+    if let Some(output) = &args.output {
+        // A file has colors only if the command line asks for them.
+        let mut page = Page::new(color == ColorWhen::Always, None);
+        write_report(&mut page, &file, &report, args.verbose);
+        return write_output(Some(output), &page.into_text());
+    }
+    let mut page = Page::stdout();
+    write_report(&mut page, &file, &report, args.verbose);
+    // Hints on what to do next are for people, not for files and pipes.
+    if std::io::stdout().is_terminal() {
+        page.blank();
+        for (command, purpose) in [
+            (
+                "capibara analyze -v FILE",
+                "shows every match and more details",
+            ),
+            ("capibara explain FILE RULE", "shows why a rule matched"),
+            ("capibara help report", "explains how to read this report"),
+        ]
+        .into_iter()
+        .skip(usize::from(args.verbose))
+        {
+            page.row(
+                0,
+                30,
+                &Line::of(Role::Code, command),
+                &Line::of(Role::Faint, purpose),
+            );
+        }
+    }
+    page.print()?;
+    Ok(())
 }

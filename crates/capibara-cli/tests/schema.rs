@@ -373,7 +373,7 @@ fn the_schema_command_prints_the_published_schemas() {
         assert_eq!(distinct.len(), arguments.len(), "{predicate}");
     }
     let text = run(&["schema", "facts"]);
-    assert!(text.starts_with("fact schema 1.0.0\n"), "{text}");
+    assert!(text.starts_with("Fact schema  1.0.0\n"), "{text}");
     assert!(
         text.contains("call_api(site: int, library: string, name: string)"),
         "{text}"

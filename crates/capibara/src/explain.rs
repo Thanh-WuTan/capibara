@@ -2,7 +2,6 @@
 //! sources of the facts and what the values of the data flow graph are.
 
 use std::collections::{BTreeMap, BTreeSet};
-use std::fmt::Write as _;
 
 use anyhow::{Result, bail};
 use capibara_facts::{Facts, ORIGINAL, Term};
@@ -161,53 +160,6 @@ pub fn explain_rule(
 }
 
 impl Explanation {
-    /// Writes the explanation as text.
-    pub fn to_text(&self) -> String {
-        let mut text = String::new();
-        let _ = writeln!(text, "rule      {}", self.rule);
-        if let Some(name) = &self.name {
-            let _ = writeln!(text, "name      {name}");
-        }
-        let _ = writeln!(text, "scope     {}", self.scope);
-        let _ = writeln!(text, "matches   {}", self.matches.len());
-        if self.partial {
-            let _ = writeln!(
-                text,
-                "warning   rule evaluation ran out of budget; matches may be missing"
-            );
-        }
-        for found in &self.matches {
-            let _ = writeln!(text);
-            match found.function {
-                Some(function) => {
-                    let _ = writeln!(text, "match at {:#x} in {function:#x}", found.location);
-                }
-                None => {
-                    let _ = writeln!(text, "match at {:#x}", found.location);
-                }
-            }
-            for fact in &found.derivation {
-                let indent = "  ".repeat(fact.depth + 1);
-                let source = fact
-                    .source
-                    .map(|source| format!(" from {source}"))
-                    .unwrap_or_default();
-                let _ = writeln!(text, "{indent}{}{source}", fact.text());
-                if let Some(clause) = &fact.clause {
-                    let _ = writeln!(text, "{indent}  by {clause}");
-                }
-            }
-            if !found.values.is_empty() {
-                let _ = writeln!(text, "  values");
-                for (value, description) in &found.values {
-                    let value = Term::Int(*value).to_string();
-                    let _ = writeln!(text, "    {value:<8} {description}");
-                }
-            }
-        }
-        text
-    }
-
     /// Writes the explanation as JSON, with at most `limit` matches.
     /// Addresses are hexadecimal strings, and facts are written as the rule
     /// language writes them.

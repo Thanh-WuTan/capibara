@@ -6,15 +6,61 @@ use std::path::{Path, PathBuf};
 use anyhow::{Context, Result, bail};
 use capibara_facts::{read_snapshot, schema};
 use capibara_rules::{
-    CapaFile, ComKind, ComNames, Index, Pack, Policy, SIGNATURE_FILE, Severity, SignatureStatus,
-    Store, check_redundancy, compile, fingerprint, is_pack_name, load_pack, load_tests,
-    parse_manifest, parse_public_key, run,
+    CapaFile, ComKind, ComNames, Diagnostic, Index, Pack, Policy, SIGNATURE_FILE, Severity,
+    SignatureStatus, Store, check_redundancy, compile, fingerprint, is_pack_name, load_pack,
+    load_tests, parse_manifest, parse_public_key, run,
 };
 
 use capibara::{RuleSet, gather_packs};
 
 use crate::analyze::open_store;
+use crate::style::{Line, Page, Role, Table, note, plural, say, warn};
 use crate::{IndexArgs, IndexCommand, PackArgs, PackCommand};
+
+/// Returns a line for a diagnostic of the rule compiler, which has the same
+/// text as the diagnostic itself.
+pub(crate) fn describe(diagnostic: &Diagnostic) -> Line {
+    let (role, severity) = match diagnostic.severity {
+        Severity::Error => (Role::Bad, "error"),
+        Severity::Warning => (Role::Caution, "warning"),
+        Severity::Note => (Role::Code, "note"),
+    };
+    Line::of(
+        Role::Strong,
+        format!("{}:{}", diagnostic.file, diagnostic.position),
+    )
+    .plain(": ")
+    .add(role, severity)
+    .plain(format!(": {}", diagnostic.message))
+}
+
+/// Returns the name and version of a pack.
+fn title(name: &str, version: impl std::fmt::Display) -> Line {
+    Line::of(Role::Strong, name).plain(format!(" {version}"))
+}
+
+/// Writes that a check passed.
+fn passed(line: &Line) -> std::io::Result<()> {
+    let mut whole = Line::of(Role::Good, "ok").plain("   ");
+    whole.append(line);
+    say(&whole)
+}
+
+/// Writes that a check failed.
+fn failed(line: &Line) -> std::io::Result<()> {
+    let mut whole = Line::of(Role::Bad, "FAIL").plain(" ");
+    whole.append(line);
+    say(&whole)
+}
+
+/// Writes that a store has no packs, and how to get some.
+fn say_no_packs(store: &Store) -> std::io::Result<()> {
+    say(&Line::new().plain(format!(
+        "No packs are installed in {}.",
+        store.root().display()
+    )))?;
+    say(&Line::prose("`capibara help usage` shows how to get some."))
+}
 
 pub(crate) fn run_command(args: &PackArgs) -> Result<()> {
     let store = open_store(args.home.as_deref())?;
@@ -30,17 +76,15 @@ pub(crate) fn run_command(args: &PackArgs) -> Result<()> {
                 },
             )?;
             if changed.is_empty() {
-                println!("Nothing changed.");
+                say(&Line::new().plain("Nothing changed."))?;
             }
             for installed in changed {
                 let entry = &installed.entry;
-                println!(
-                    "Installed {} {} from {}{}",
-                    entry.name,
-                    entry.version,
-                    entry.source,
-                    describe_signature(&entry.name, &installed.signature)
-                );
+                let mut line = Line::of(Role::Good, "Installed ");
+                line.append(&title(&entry.name, &entry.version));
+                line.push(Role::Plain, format!(" from {}", entry.source));
+                line.append(&describe_signature(&entry.name, &installed.signature));
+                say(&line)?;
             }
         }
         PackCommand::New { directory, name } => new_pack(directory, name.as_deref())?,
@@ -49,49 +93,62 @@ pub(crate) fn run_command(args: &PackArgs) -> Result<()> {
                 require_signature: *require_signature,
             })?;
             if changed.is_empty() {
-                println!("Every pack is at the newest version that its requirement allows.");
+                say(&Line::new()
+                    .plain("Every pack is at the newest version that its requirement allows."))?;
             }
             for installed in changed {
-                println!(
-                    "Updated {} to {}{}",
-                    installed.entry.name,
-                    installed.entry.version,
-                    describe_signature(&installed.entry.name, &installed.signature)
-                );
+                let entry = &installed.entry;
+                let mut line = Line::of(Role::Good, "Updated ")
+                    .add(Role::Strong, &entry.name)
+                    .plain(format!(" to {}", entry.version));
+                line.append(&describe_signature(&entry.name, &installed.signature));
+                say(&line)?;
             }
         }
         PackCommand::List => {
             let lock = store.lock()?;
             if lock.is_empty() {
-                println!("No packs are installed in {}.", store.root().display());
+                say_no_packs(&store)?;
+                return Ok(());
             }
+            let mut table = Table::new(&["pack", "version", "signed by", "source"]);
             for entry in lock.values() {
-                let commit = entry
-                    .commit
-                    .as_ref()
-                    .map(|commit| format!(" at {}", &commit[..commit.len().min(12)]))
-                    .unwrap_or_default();
                 let signer = entry
                     .signer
                     .as_deref()
-                    .and_then(|key| parse_public_key(key).ok())
-                    .map(|key| format!(", signed by {}", fingerprint(&key)))
-                    .unwrap_or_default();
-                println!(
-                    "{} {} from {}{commit}{signer}",
-                    entry.name, entry.version, entry.source
-                );
+                    .and_then(|key| parse_public_key(key).ok());
+                let mut source = Line::new().plain(&entry.source);
+                if let Some(commit) = &entry.commit {
+                    let short: String = commit.chars().take(12).collect();
+                    source.push(Role::Faint, format!(" at {short}"));
+                }
+                table.row(vec![
+                    Line::of(Role::Strong, &entry.name),
+                    Line::new().plain(&entry.version),
+                    match signer {
+                        Some(key) => Line::new().plain(fingerprint(&key)),
+                        None => Line::of(Role::Faint, "nobody"),
+                    },
+                    source,
+                ]);
             }
+            let mut page = Page::stdout();
+            page.table(0, &table);
+            page.print()?;
         }
         PackCommand::Sign { directory, key } => {
             let pack = load_pack(directory)?;
             let signer = capibara_rules::sign(directory, key)?;
-            println!(
-                "Signed {} {} with {}. Commit {SIGNATURE_FILE} with the release.",
-                pack.manifest.name,
-                pack.manifest.version,
-                signer.fingerprint()
+            let mut line = Line::of(Role::Good, "Signed ");
+            line.append(&title(&pack.manifest.name, &pack.manifest.version));
+            line.push(
+                Role::Plain,
+                format!(
+                    " with {}. Commit {SIGNATURE_FILE} with the release.",
+                    signer.fingerprint()
+                ),
             );
+            say(&line)?;
         }
         PackCommand::Verify { directory } => verify(&store, directory.as_deref())?,
         PackCommand::Trust { pack, key } => trust(&store, pack.as_deref(), key.as_deref())?,
@@ -99,7 +156,7 @@ pub(crate) fn run_command(args: &PackArgs) -> Result<()> {
             let mut trusted = store.trusted_keys()?;
             let removed = trusted.remove(pack, fingerprint.as_deref());
             trusted.save(&store.trusted_keys_path())?;
-            println!("Removed {}.", plural(removed, "key"));
+            say(&Line::new().plain(format!("Removed {}.", plural(removed, "key"))))?;
         }
         PackCommand::Lint {
             directory,
@@ -187,23 +244,29 @@ fn new_pack(directory: &Path, name: Option<&str>) -> Result<()> {
         directory.join("tests/tests.toml"),
         EXAMPLE_TESTS.replace("NAME", &name),
     )?;
-    println!(
-        "Made the pack {name} in {}. Check it with capibara pack lint {}.",
-        directory.display(),
-        directory.display()
-    );
+    let directory = directory.display();
+    say(&Line::of(Role::Good, "Made")
+        .plain(format!(" the pack {name} in {directory}. Check it with "))
+        .add(Role::Code, format!("capibara pack lint {directory}"))
+        .plain("."))?;
     Ok(())
 }
 
 /// Says what a signature means for a pack, after the sentence that names
 /// the pack.
-fn describe_signature(name: &str, signature: &SignatureStatus) -> String {
+fn describe_signature(name: &str, signature: &SignatureStatus) -> Line {
     match signature {
-        SignatureStatus::Unsigned => "; it isn't signed.".into(),
-        SignatureStatus::Trusted(fingerprint) => format!(", signed by {fingerprint}."),
-        SignatureStatus::Untrusted(fingerprint) => format!(
-            ", signed by {fingerprint}, a key that you don't trust; if it is the author's key, trust it with capibara pack trust {name} KEY."
-        ),
+        SignatureStatus::Unsigned => Line::new().plain("; it isn't signed."),
+        SignatureStatus::Trusted(fingerprint) => Line::new()
+            .plain(", ")
+            .add(Role::Good, format!("signed by {fingerprint}"))
+            .plain("."),
+        SignatureStatus::Untrusted(fingerprint) => Line::new()
+            .plain(format!(", signed by {fingerprint}, "))
+            .add(Role::Caution, "a key that you don't trust")
+            .plain("; if it is the author's key, trust it with ")
+            .add(Role::Code, format!("capibara pack trust {name} KEY"))
+            .plain("."),
     }
 }
 
@@ -212,45 +275,48 @@ fn verify(store: &Store, directory: Option<&Path>) -> Result<()> {
         let pack = load_pack(directory)?;
         let name = &pack.manifest.name;
         match capibara_rules::verify(directory)? {
-            None => println!("{name} {} isn't signed.", pack.manifest.version),
+            None => {
+                say(&title(name, &pack.manifest.version)
+                    .add(Role::Caution, " isn't signed")
+                    .plain("."))?;
+            }
             Some(signer) => {
-                let trust = if store.trusted_keys()?.trusts(name, &signer.key) {
-                    "which you trust"
+                let (role, trust) = if store.trusted_keys()?.trusts(name, &signer.key) {
+                    (Role::Good, "which you trust")
                 } else {
-                    "which you don't trust"
+                    (Role::Caution, "which you don't trust")
                 };
-                println!(
-                    "{name} {} is signed by {}, {trust}.",
-                    pack.manifest.version,
-                    signer.fingerprint()
-                );
+                say(&title(name, &pack.manifest.version)
+                    .plain(format!(" is signed by {}, ", signer.fingerprint()))
+                    .add(role, trust)
+                    .plain("."))?;
             }
         }
         return Ok(());
     }
     let verified = store.verify_installed()?;
     if verified.is_empty() {
-        println!("No packs are installed in {}.", store.root().display());
+        say_no_packs(store)?;
     }
     let mut failures = 0;
     for found in &verified {
         let entry = &found.entry;
         match &found.result {
-            Ok(signature) => println!(
-                "ok   {} {}{}",
-                entry.name,
-                entry.version,
-                match signature {
-                    SignatureStatus::Unsigned => ", not signed".to_string(),
-                    SignatureStatus::Trusted(fingerprint) => format!(", signed by {fingerprint}"),
-                    SignatureStatus::Untrusted(fingerprint) => {
-                        format!(", signed by {fingerprint}, which you don't trust")
+            Ok(signature) => {
+                let line = title(&entry.name, &entry.version);
+                passed(&match signature {
+                    SignatureStatus::Unsigned => line.add(Role::Faint, ", not signed"),
+                    SignatureStatus::Trusted(fingerprint) => {
+                        line.plain(format!(", signed by {fingerprint}"))
                     }
-                }
-            ),
+                    SignatureStatus::Untrusted(fingerprint) => line
+                        .plain(format!(", signed by {fingerprint}, "))
+                        .add(Role::Caution, "which you don't trust"),
+                })?;
+            }
             Err(problem) => {
                 failures += 1;
-                println!("FAIL {} {}: {problem}", entry.name, entry.version);
+                failed(&title(&entry.name, &entry.version).plain(format!(": {problem}")))?;
             }
         }
     }
@@ -269,15 +335,20 @@ fn trust(store: &Store, pack: Option<&str>, key: Option<&str>) -> Result<()> {
     let (pack, key) = match (pack, key) {
         (None, _) => {
             if trusted.entries().is_empty() {
-                println!("No keys are trusted to sign packs.");
+                say(&Line::new().plain("No keys are trusted to sign packs."))?;
+                return Ok(());
             }
+            let mut table = Table::new(&["pack", "key", "comment"]);
             for (pattern, key) in trusted.entries() {
-                println!(
-                    "{pattern} {} {}",
-                    fingerprint(key),
-                    key.comment().as_str_lossy()
-                );
+                table.row(vec![
+                    Line::of(Role::Strong, pattern),
+                    Line::new().plain(fingerprint(key)),
+                    Line::of(Role::Faint, key.comment().as_str_lossy()),
+                ]);
             }
+            let mut page = Page::stdout();
+            page.table(0, &table);
+            page.print()?;
             return Ok(());
         }
         (Some(_), None) => bail!("name the key to trust, or a file of keys"),
@@ -305,9 +376,9 @@ fn trust(store: &Store, pack: Option<&str>, key: Option<&str>) -> Result<()> {
         let print = fingerprint(&key);
         if trusted.add(pack, key) {
             let what = if pack == "*" { "every pack" } else { pack };
-            println!("Trusted {print} to sign {what}.");
+            say(&Line::of(Role::Good, "Trusted").plain(format!(" {print} to sign {what}.")))?;
         } else {
-            println!("{print} was already trusted.");
+            say(&Line::new().plain(format!("{print} was already trusted.")))?;
         }
     }
     trusted.save(&store.trusted_keys_path())?;
@@ -323,38 +394,46 @@ pub(crate) fn index_command(args: &IndexArgs) -> Result<()> {
                 .update_index()
                 .with_context(|| format!("can't get the index from {url}"))?;
             for problem in &problems {
-                eprintln!("warning: {problem}");
+                warn(problem);
             }
-            println!("The index has {}.", plural(index.entries.len(), "pack"));
+            say(&Line::new().plain(format!(
+                "The index has {}.",
+                plural(index.entries.len(), "pack")
+            )))?;
         }
         IndexCommand::Search { words } => {
             let index = store.index()?;
             let found = index.search(words);
             if found.is_empty() {
-                println!("No pack matches.");
+                say(&Line::new().plain("No pack matches."))?;
+                return Ok(());
             }
+            let mut page = Page::stdout();
             for entry in found {
-                let signed = if entry.keys.is_empty() {
-                    ""
-                } else {
-                    ", signed"
-                };
-                println!("{}: {}", entry.name, entry.description);
-                println!("    {}{signed}", entry.git);
+                page.hanging(
+                    0,
+                    4,
+                    &Line::of(Role::Strong, &entry.name).plain(format!(": {}", entry.description)),
+                );
+                let mut source = Line::of(Role::Faint, &entry.git);
+                if !entry.keys.is_empty() {
+                    source.push(Role::Plain, ", ");
+                    source.push(Role::Good, "signed");
+                }
+                page.line(4, &source);
             }
+            page.print()?;
         }
         IndexCommand::Check { directory } => {
             let (index, problems) = Index::load(directory).map_err(anyhow::Error::msg)?;
             for problem in &problems {
-                println!("{problem}");
+                say(&Line::new().plain(problem))?;
             }
             if !problems.is_empty() {
                 bail!("the index has {}", plural(problems.len(), "problem"));
             }
-            println!(
-                "The index is valid and has {}.",
-                plural(index.entries.len(), "pack")
-            );
+            say(&Line::of(Role::Good, "The index is valid")
+                .plain(format!(" and has {}.", plural(index.entries.len(), "pack"))))?;
         }
     }
     Ok(())
@@ -392,7 +471,7 @@ fn lint(store: &Store, directory: &Path, installed: bool, subsumed: bool) -> Res
         })
         .collect();
     for diagnostic in &own {
-        println!("{diagnostic}");
+        say(&describe(diagnostic))?;
     }
     let count = |severity| {
         own.iter()
@@ -419,40 +498,34 @@ fn lint(store: &Store, directory: &Path, installed: bool, subsumed: bool) -> Res
             plural(warnings, "warning")
         );
     }
-    let notes = if notes > 0 {
-        format!(", {}", plural(notes, "note"))
-    } else {
-        String::new()
-    };
-    println!(
-        "{} {}: {}, {}{notes}.",
-        pack.manifest.name,
-        pack.manifest.version,
-        plural(rules, "rule"),
-        plural(warnings, "warning")
-    );
-    Ok(())
-}
-
-/// Writes a count with a word, in the plural unless the count is one.
-fn plural(count: usize, word: &str) -> String {
-    if count == 1 {
-        format!("1 {word}")
-    } else {
-        format!("{count} {word}s")
+    let mut line = title(&pack.manifest.name, &pack.manifest.version)
+        .plain(format!(": {}, ", plural(rules, "rule")))
+        .add(
+            if warnings == 0 {
+                Role::Good
+            } else {
+                Role::Caution
+            },
+            plural(warnings, "warning"),
+        );
+    if notes > 0 {
+        line.push(Role::Plain, format!(", {}", plural(notes, "note")));
     }
+    line.push(Role::Plain, ".");
+    say(&line)?;
+    Ok(())
 }
 
 fn test(store: &Store, directory: &Path) -> Result<()> {
     let (pack, packs) = pack_with_dependencies(store, directory)?;
     let rules = RuleSet::new(packs)?;
     for warning in &rules.warnings {
-        eprintln!("{warning}");
+        note(&describe(warning));
     }
     let compiled = rules.compiled;
     let tests = load_tests(&pack)?;
     if tests.is_empty() {
-        println!("{} has no tests.", pack.manifest.name);
+        say(&Line::of(Role::Strong, &pack.manifest.name).plain(" has no tests."))?;
         return Ok(());
     }
     let mut failures = 0;
@@ -465,10 +538,10 @@ fn test(store: &Store, directory: &Path) -> Result<()> {
         if let (Some(expected), Some(found)) = (&test.sha256, metadata.get("sha256"))
             && expected != found
         {
-            println!(
-                "FAIL {}: the snapshot is of {found}, not {expected}",
-                test.snapshot
-            );
+            failed(
+                &Line::of(Role::Strong, &test.snapshot)
+                    .plain(format!(": the snapshot is of {found}, not {expected}")),
+            )?;
             failures += 1;
             continue;
         }
@@ -505,22 +578,21 @@ fn test(store: &Store, directory: &Path) -> Result<()> {
                 .map(|rule| format!("{rule} matched")),
         );
         if problems.is_empty() {
-            println!("ok   {}", test.snapshot);
+            passed(&Line::of(Role::Strong, &test.snapshot))?;
         } else {
             failures += 1;
             for problem in problems {
-                println!("FAIL {}: {problem}", test.snapshot);
+                failed(&Line::of(Role::Strong, &test.snapshot).plain(format!(": {problem}")))?;
             }
         }
     }
     if failures > 0 {
         bail!("{failures} of {} failed", plural(tests.len(), "test"));
     }
-    if tests.len() == 1 {
-        println!("1 test passed.");
-    } else {
-        println!("{} tests passed.", tests.len());
-    }
+    say(&Line::of(
+        Role::Good,
+        format!("{} passed.", plural(tests.len(), "test")),
+    ))?;
     Ok(())
 }
 
@@ -623,13 +695,24 @@ fn import_capa(
         skipped.push_str(&format!("{}: {reason}\n", path.display()));
     }
     std::fs::write(output.join("skipped.txt"), &skipped)?;
-    print!("{skipped}");
-    println!(
-        "Translated {} of {} capa rules into {}; skipped {}.",
-        imported.files.len(),
-        files.len(),
-        output.display(),
-        imported.skipped.len()
+    let mut page = Page::stdout();
+    for (path, reason) in &imported.skipped {
+        page.hanging(
+            0,
+            4,
+            &Line::of(Role::Strong, path.display()).plain(format!(": {reason}")),
+        );
+    }
+    page.line(
+        0,
+        &Line::of(Role::Good, "Translated").plain(format!(
+            " {} of {} capa rules into {}; skipped {}.",
+            imported.files.len(),
+            files.len(),
+            output.display(),
+            imported.skipped.len()
+        )),
     );
+    page.print()?;
     Ok(())
 }

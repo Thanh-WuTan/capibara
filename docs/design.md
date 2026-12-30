@@ -2,7 +2,7 @@
 
 | | |
 |---|---|
-| Last updated | 2026-12-16 |
+| Last updated | 2026-12-30 |
 | Scope | PE and ELF files for x86 and x86-64 |
 
 ## Summary
@@ -177,10 +177,10 @@ Capibara is a Rust workspace. Each component is a crate.
 | `capibara-rules` | Parses, checks, and compiles rules. |
 | `capibara-engine` | Evaluates compiled rules and records derivations. |
 | `capibara-metrics` | Computes the obfuscation metrics. |
-| `capibara-report` | Defines the report schema and writes JSON and text reports. |
+| `capibara-report` | Defines the report schema and writes JSON reports. |
 | `capibara` | Runs the whole analysis as a library: reports, queries, explanations, and the fact cache. Every interface calls it. |
 | `capibara-mcp` | Serves the analysis as MCP tools over standard input and output. |
-| `capibara-cli` | Provides the `capibara` command. |
+| `capibara-cli` | Provides the `capibara` command, its help, and the text that people read. |
 | `capibara-difftest` | Compares Sleigh's decoding with the `iced-x86` decoder. A development tool, not part of the `capibara` command. |
 
 The repository has the following layout:
@@ -675,7 +675,9 @@ For each expression that mixes arithmetic and bitwise operations, the ratio of i
 
 #### Reporting the metrics
 
-Capibara reports each metric per function and per file, and it lists the most obfuscated functions. It groups the metrics by the analysis they model. It reports the values without summary levels, such as low or high, because thresholds for them need a larger corpus of obfuscated programs to calibrate.
+Capibara reports each metric per function and per file, and it lists the most obfuscated functions. It groups the metrics by the analysis they model. It reports the values without summary levels, such as low or high, because thresholds for them need a larger corpus of obfuscated programs to calibrate. For the same reason, colors in the text report don't rate a value: values that count what the file hides have a color of their own whenever they aren't zero.
+
+Each name that the text report gives a metric is a topic of the help, so `capibara help abstraction depth` says what the metric measures, how to read its values, how Capibara computes it, and which fields and facts hold the data.
 
 ### Output and interfaces
 
@@ -683,7 +685,7 @@ Capibara reports each metric per function and per file, and it lists the most ob
 
 | Command | Purpose |
 |---|---|
-| `capibara analyze <file>` | Runs the full analysis and writes a report. |
+| `capibara analyze <file>`, or `capibara <file>` | Runs the full analysis and writes a report. |
 | `capibara explain <file> <rule>` | Shows the derivation of a match. |
 | `capibara query <file> <query>` | Answers an ad hoc query in the rule language, from the fact cache when it has the file's facts. |
 | `capibara extract <file> -o <snapshot>` | Writes the fact database to a snapshot. |
@@ -692,6 +694,7 @@ Capibara reports each metric per function and per file, and it lists the most ob
 | `capibara cache list` and `capibara cache clear` | List and delete cached fact databases. |
 | `capibara schema facts` and `capibara schema report` | Print the fact schema and the JSON Schema of the report. |
 | `capibara lift <file>` | Prints p-code, for development and debugging. |
+| `capibara help <topic>` | Explains the commands, the report, the verdicts, the normalization techniques, the query language, and each metric. |
 | `capibara mcp` | Serves the analysis over MCP. This command is a default build feature that a build can leave out. |
 
 The `analyze` command accepts a profile:

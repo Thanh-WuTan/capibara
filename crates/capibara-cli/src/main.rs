@@ -3,18 +3,39 @@
 mod analyze;
 mod cache;
 mod explain;
+mod help;
 mod lift;
+mod metrics;
 mod pack;
+mod report;
+mod schema;
+mod style;
 
-use std::path::PathBuf;
+use std::ffi::OsString;
+use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
-use clap::{Parser, Subcommand, ValueEnum};
+use clap::{FromArgMatches, Parser, Subcommand, ValueEnum};
 
-/// Finds capabilities in binaries and measures how obfuscated they are.
+use crate::style::{Advised, ColorWhen};
+
+/// Finds what a program can do, and measures how obfuscated its code is.
 #[derive(Parser)]
-#[command(name = "capibara", version, about)]
+#[command(name = "capibara", version, about, disable_help_subcommand = true)]
 struct Cli {
+    /// Use colors: on a terminal, always, or never.
+    #[arg(
+        long,
+        global = true,
+        value_enum,
+        value_name = "WHEN",
+        default_value_t = ColorWhen::Auto,
+        hide_possible_values = true,
+        display_order = 900,
+        help = "Use colors: auto, always, or never"
+    )]
+    color: ColorWhen,
+
     #[command(subcommand)]
     command: Command,
 }
@@ -53,7 +74,7 @@ enum Command {
     /// share tests without sharing samples.
     Extract(ExtractArgs),
 
-    /// Make signatures of the library functions in a file with symbols.
+    /// Make signatures of library functions from a file with symbols.
     ///
     /// Writes a signature for each function that a symbol names, for rule
     /// packs to ship under signatures/. Capibara then identifies the same
@@ -98,6 +119,13 @@ enum Command {
     /// analyze --json writes.
     Schema(SchemaArgs),
 
+    /// Explain the commands, the report, and the metrics.
+    ///
+    /// Without a topic, lists the commands and the topics. A topic is a
+    /// command, such as pack add; a metric, such as branch bias; or one of
+    /// the topics that the list names, such as metrics or queries.
+    Help(HelpArgs),
+
     /// Lift machine code to p-code and print it.
     ///
     /// Without --all, lifts --count instructions in a linear sweep that
@@ -105,6 +133,58 @@ enum Command {
     /// code section from start to end. After an invalid instruction, the
     /// sweep moves on by one byte.
     Lift(LiftArgs),
+}
+
+/// Options for the help command.
+#[derive(clap::Args)]
+struct HelpArgs {
+    /// The topic, metric, or command to explain.
+    topic: Vec<String>,
+}
+
+/// Options that choose the rules.
+#[derive(clap::Args)]
+#[command(next_help_heading = "Rules")]
+struct RuleOptions {
+    /// Use the rules of the pack in this directory too. Repeat for more
+    /// packs. Its dependencies come from next to it or from the installed
+    /// packs.
+    #[arg(long, value_name = "DIRECTORY")]
+    pack: Vec<PathBuf>,
+
+    /// Don't use the installed packs.
+    #[arg(long)]
+    no_installed: bool,
+
+    /// The directory of installed packs. Defaults to CAPIBARA_HOME, or
+    /// ~/.local/share/capibara (%LOCALAPPDATA%\capibara on Windows).
+    #[arg(long, value_name = "DIRECTORY")]
+    home: Option<PathBuf>,
+
+    /// The most join steps that evaluating rules and queries may take.
+    #[arg(long, value_name = "STEPS", default_value_t = capibara_rules::DEFAULT_BUDGET)]
+    budget: u64,
+}
+
+/// Options for code without a file format.
+#[derive(Clone, Copy, clap::Args)]
+#[command(next_help_heading = "Raw code")]
+struct RawOptions {
+    /// Treat the file as raw code for this architecture, such as
+    /// shellcode, instead of a PE or ELF file.
+    #[arg(long, value_enum, value_name = "ARCH")]
+    raw: Option<RawArch>,
+
+    /// The address of the first byte of a raw file.
+    #[arg(long, value_name = "ADDRESS", value_parser = parse_address, default_value = "0", requires = "raw")]
+    base: u64,
+
+    /// The operating system that a raw file runs on, which rules can test
+    /// and whose process normalization emulates it in. Without it, the
+    /// system is unknown to rules, and normalization emulates a Windows
+    /// process.
+    #[arg(long, value_enum, requires = "raw")]
+    os: Option<RawOs>,
 }
 
 /// Options for the lift command.
@@ -153,57 +233,32 @@ struct AnalyzeArgs {
     /// The file to analyze: a PE or ELF file, or raw code with --raw.
     file: PathBuf,
 
-    /// Use the rules of the pack in this directory too. Repeat for more
-    /// packs. Its dependencies come from next to it or from the installed
-    /// packs.
-    #[arg(long, value_name = "DIRECTORY")]
-    pack: Vec<PathBuf>,
-
-    /// Don't use the installed packs.
-    #[arg(long)]
-    no_installed: bool,
+    /// Show every match with the reason for its verdict, what the file
+    /// hides, and the metrics of single functions.
+    #[arg(long, short, conflicts_with = "json")]
+    verbose: bool,
 
     /// Write JSON instead of text.
     #[arg(long)]
     json: bool,
 
     /// Write the report to this file instead of standard output.
-    #[arg(long, short)]
+    #[arg(long, short, value_name = "FILE")]
     output: Option<PathBuf>,
 
-    /// The most join steps that rule evaluation may take.
-    #[arg(long, default_value_t = capibara_rules::DEFAULT_BUDGET)]
-    budget: u64,
-
-    /// How much work to spend on normalization and verdicts: fast skips
-    /// normalization and the search for execution witnesses, default works
-    /// within moderate limits, and deep raises the limits.
+    /// How much work to spend on normalization and verdicts.
     #[arg(long, value_enum, default_value_t = Profile::Default)]
     profile: Profile,
-
-    /// The directory of installed packs. Defaults to CAPIBARA_HOME, or
-    /// ~/.local/share/capibara (%LOCALAPPDATA%\capibara on Windows).
-    #[arg(long, value_name = "DIRECTORY")]
-    home: Option<PathBuf>,
-
-    /// Treat the file as raw code for this architecture.
-    #[arg(long, value_enum)]
-    raw: Option<RawArch>,
-
-    /// The address of the first byte of a raw file.
-    #[arg(long, value_parser = parse_address, default_value = "0", requires = "raw")]
-    base: u64,
-
-    /// The operating system that a raw file runs on, which rules can test
-    /// and whose process normalization emulates it in. Without it, the
-    /// system is unknown to rules, and normalization emulates a Windows
-    /// process.
-    #[arg(long, value_enum, requires = "raw")]
-    os: Option<RawOs>,
 
     /// Don't store the facts in the fact cache.
     #[arg(long)]
     no_cache: bool,
+
+    #[command(flatten)]
+    rules: RuleOptions,
+
+    #[command(flatten)]
+    raw: RawOptions,
 }
 
 /// Options for the query command.
@@ -215,54 +270,30 @@ struct QueryArgs {
     /// The query: literals of the rule language, separated by commas.
     query: String,
 
-    /// The profile whose facts to query: fast has only the facts from
-    /// before normalization, and default and deep add those that
-    /// normalization finds within their limits.
-    #[arg(long, value_enum, default_value_t = Profile::Default)]
-    profile: Profile,
+    /// Print at most this many rows.
+    #[arg(long, value_name = "ROWS")]
+    limit: Option<usize>,
 
     /// Write JSON instead of text. Integers are hexadecimal strings.
     #[arg(long)]
     json: bool,
 
-    /// Print at most this many rows.
-    #[arg(long)]
-    limit: Option<usize>,
-
-    /// Use the rules of the pack in this directory too. Repeat for more
-    /// packs.
-    #[arg(long, value_name = "DIRECTORY")]
-    pack: Vec<PathBuf>,
-
-    /// Don't use the installed packs.
-    #[arg(long)]
-    no_installed: bool,
-
-    /// The most join steps that evaluation may take.
-    #[arg(long, default_value_t = capibara_rules::DEFAULT_BUDGET)]
-    budget: u64,
-
-    /// The directory of installed packs. Defaults to CAPIBARA_HOME, or
-    /// ~/.local/share/capibara (%LOCALAPPDATA%\capibara on Windows).
-    #[arg(long, value_name = "DIRECTORY")]
-    home: Option<PathBuf>,
-
-    /// Treat the file as raw code for this architecture.
-    #[arg(long, value_enum)]
-    raw: Option<RawArch>,
-
-    /// The address of the first byte of a raw file.
-    #[arg(long, value_parser = parse_address, default_value = "0", requires = "raw")]
-    base: u64,
-
-    /// The operating system that a raw file runs on.
-    #[arg(long, value_enum, requires = "raw")]
-    os: Option<RawOs>,
+    /// The profile whose facts to query: fast has only the facts from
+    /// before normalization, and default and deep add those that
+    /// normalization finds within their limits.
+    #[arg(long, value_enum, default_value_t = Profile::Default, hide_possible_values = true)]
+    profile: Profile,
 
     /// Don't use the fact cache: analyze the file, and don't store its
     /// facts.
     #[arg(long)]
     no_cache: bool,
+
+    #[command(flatten)]
+    rules: RuleOptions,
+
+    #[command(flatten)]
+    raw: RawOptions,
 }
 
 /// Options for the mcp command.
@@ -275,27 +306,12 @@ struct McpArgs {
     #[arg(long, value_name = "DIRECTORY", required = true)]
     root: Vec<PathBuf>,
 
-    /// Use the rules of the pack in this directory too. Repeat for more
-    /// packs.
-    #[arg(long, value_name = "DIRECTORY")]
-    pack: Vec<PathBuf>,
-
-    /// Don't use the installed packs.
-    #[arg(long)]
-    no_installed: bool,
-
-    /// The most join steps that rule evaluation and queries may take.
-    #[arg(long, default_value_t = capibara_rules::DEFAULT_BUDGET)]
-    budget: u64,
-
-    /// The directory of installed packs. Defaults to CAPIBARA_HOME, or
-    /// ~/.local/share/capibara (%LOCALAPPDATA%\capibara on Windows).
-    #[arg(long, value_name = "DIRECTORY")]
-    home: Option<PathBuf>,
-
     /// Don't use the fact cache.
     #[arg(long)]
     no_cache: bool,
+
+    #[command(flatten)]
+    rules: RuleOptions,
 }
 
 /// Options for the schema command.
@@ -355,55 +371,28 @@ struct ExplainArgs {
     rule: String,
 
     /// Explain only the match at this address.
-    #[arg(long, value_parser = parse_address)]
+    #[arg(long, value_name = "ADDRESS", value_parser = parse_address)]
     at: Option<u64>,
+
+    /// Write JSON instead of text.
+    #[arg(long)]
+    json: bool,
 
     /// Don't normalize the file, so that only facts from before
     /// normalization explain matches.
     #[arg(long)]
     no_normalize: bool,
 
-    /// Use the rules of the pack in this directory too. Repeat for more
-    /// packs.
-    #[arg(long, value_name = "DIRECTORY")]
-    pack: Vec<PathBuf>,
-
-    /// Don't use the installed packs.
-    #[arg(long)]
-    no_installed: bool,
-
-    /// The most join steps that rule evaluation may take.
-    #[arg(long, default_value_t = capibara_rules::DEFAULT_BUDGET)]
-    budget: u64,
-
-    /// The directory of installed packs. Defaults to CAPIBARA_HOME, or
-    /// ~/.local/share/capibara (%LOCALAPPDATA%\capibara on Windows).
-    #[arg(long, value_name = "DIRECTORY")]
-    home: Option<PathBuf>,
-
-    /// Treat the file as raw code for this architecture.
-    #[arg(long, value_enum)]
-    raw: Option<RawArch>,
-
-    /// The address of the first byte of a raw file.
-    #[arg(long, value_parser = parse_address, default_value = "0", requires = "raw")]
-    base: u64,
-
-    /// The operating system that a raw file runs on, which rules can test
-    /// and whose process normalization emulates it in. Without it, the
-    /// system is unknown to rules, and normalization emulates a Windows
-    /// process.
-    #[arg(long, value_enum, requires = "raw")]
-    os: Option<RawOs>,
-
-    /// Write JSON instead of text.
-    #[arg(long)]
-    json: bool,
-
     /// Don't use the fact cache: analyze the file, and don't store its
     /// facts.
     #[arg(long)]
     no_cache: bool,
+
+    #[command(flatten)]
+    rules: RuleOptions,
+
+    #[command(flatten)]
+    raw: RawOptions,
 }
 
 /// Options for the extract command.
@@ -413,7 +402,7 @@ struct ExtractArgs {
     file: PathBuf,
 
     /// Write the snapshot to this file instead of standard output.
-    #[arg(long, short)]
+    #[arg(long, short, value_name = "FILE")]
     output: Option<PathBuf>,
 
     /// Don't normalize the file, so that the snapshot has only the facts
@@ -426,25 +415,13 @@ struct ExtractArgs {
     #[arg(long, value_name = "DIRECTORY")]
     pack: Vec<PathBuf>,
 
-    /// Treat the file as raw code for this architecture.
-    #[arg(long, value_enum)]
-    raw: Option<RawArch>,
-
-    /// The address of the first byte of a raw file.
-    #[arg(long, value_parser = parse_address, default_value = "0", requires = "raw")]
-    base: u64,
-
-    /// The operating system that a raw file runs on, which rules can test
-    /// and whose process normalization emulates it in. Without it, the
-    /// system is unknown to rules, and normalization emulates a Windows
-    /// process.
-    #[arg(long, value_enum, requires = "raw")]
-    os: Option<RawOs>,
-
     /// Don't use the fact cache: analyze the file, and don't store its
     /// facts.
     #[arg(long)]
     no_cache: bool,
+
+    #[command(flatten)]
+    raw: RawOptions,
 }
 
 /// Options for the signatures command.
@@ -459,12 +436,12 @@ struct SignaturesArgs {
     library: String,
 
     /// Write the signatures to this file instead of standard output.
-    #[arg(long, short)]
+    #[arg(long, short, value_name = "FILE")]
     output: Option<PathBuf>,
 
     /// The smallest function, in bytes, to make a signature for. Small
     /// functions are too alike to tell apart.
-    #[arg(long, default_value_t = capibara_facts::DEFAULT_MIN_SIZE)]
+    #[arg(long, value_name = "BYTES", default_value_t = capibara_facts::DEFAULT_MIN_SIZE)]
     min_size: u64,
 
     /// Only functions whose names match this regular expression.
@@ -676,7 +653,7 @@ fn parse_address(text: &str) -> Result<u64, String> {
 #[cfg(feature = "mcp")]
 fn mcp_command(args: &McpArgs) -> anyhow::Result<()> {
     use anyhow::Context;
-    let rules = analyze::load_rules(args.home.as_deref(), &args.pack, !args.no_installed)?;
+    let rules = analyze::load_rules(&args.rules)?;
     let cache = analyze::open_cache(args.no_cache)?;
     // Each root as named, made absolute, and with its symbolic links
     // resolved, since a path must be inside a root in both forms.
@@ -708,7 +685,7 @@ fn mcp_command(args: &McpArgs) -> anyhow::Result<()> {
     );
     let config = capibara_mcp::Config {
         roots,
-        budget: args.budget,
+        budget: args.rules.budget,
     };
     let session = capibara_mcp::Session::new(config, rules, cache);
     capibara_mcp::serve(
@@ -720,23 +697,74 @@ fn mcp_command(args: &McpArgs) -> anyhow::Result<()> {
     .context("the connection failed")
 }
 
-fn schema_command(args: &SchemaArgs) -> anyhow::Result<()> {
-    let text = match args.command {
-        SchemaCommand::Facts { json: true } => {
-            let mut text = serde_json::to_string_pretty(&capibara::fact_schema_json())?;
-            text.push('\n');
-            text
+/// Returns the choice of colors on a command line that isn't parsed yet, so
+/// that help and errors about the command line follow it too.
+fn color_choice(args: &[OsString]) -> ColorWhen {
+    let mut words = args.iter().skip(1).map(|word| word.to_string_lossy());
+    while let Some(word) = words.next() {
+        let choice = match word.strip_prefix("--color") {
+            Some("") => words.next().map(|value| value.into_owned()),
+            Some(value) => value.strip_prefix('=').map(str::to_string),
+            None => None,
+        };
+        if let Some(choice) = choice {
+            return ColorWhen::from_str(&choice, false).unwrap_or_default();
         }
-        SchemaCommand::Facts { json: false } => capibara::fact_schema_text(),
-        SchemaCommand::Report => capibara::report_json_schema().to_string(),
+    }
+    ColorWhen::Auto
+}
+
+/// Makes `capibara FILE` short for `capibara analyze FILE`. The names of
+/// commands go first, and have no dots or slashes.
+fn expand_file(mut args: Vec<OsString>, command: &clap::Command) -> Vec<OsString> {
+    let Some(first) = args.get(1) else {
+        return args;
     };
-    analyze::write_output(None, &text)
+    let name = first.to_string_lossy();
+    if !name.starts_with('-')
+        && command.find_subcommand(name.as_ref()).is_none()
+        && (name.contains(['.', '/', '\\']) || Path::new(first).is_file())
+    {
+        args.insert(1, "analyze".into());
+    }
+    args
+}
+
+/// Returns true if an error only says that whoever read the output, such as
+/// a pager or head, stopped reading.
+fn is_closed_output(error: &anyhow::Error) -> bool {
+    error.chain().any(|cause| {
+        cause
+            .downcast_ref::<std::io::Error>()
+            .is_some_and(|error| error.kind() == std::io::ErrorKind::BrokenPipe)
+    })
+}
+
+/// Returns true if an error says that a file isn't a PE or ELF file.
+fn is_unknown_format(error: &anyhow::Error) -> bool {
+    use capibara_loader::LoadError;
+    error.chain().any(|cause| {
+        matches!(
+            cause.downcast_ref::<LoadError>(),
+            Some(LoadError::UnsupportedFormat(_))
+        )
+    })
 }
 
 fn main() -> ExitCode {
-    let cli = Cli::parse();
+    let args: Vec<OsString> = std::env::args_os().collect();
+    let color = color_choice(&args);
+    color.apply();
+    let mut command = help::command(color);
+    let args = expand_file(args, &command);
+    let cli = match command.try_get_matches_from_mut(args) {
+        Ok(matches) => Cli::from_arg_matches(&matches).unwrap_or_else(|error| error.exit()),
+        Err(error) => error.exit(),
+    };
+    // Every command that analyzes files but signatures reads raw code.
+    let reads_raw_code = !matches!(cli.command, Command::Signatures(_));
     let result = match cli.command {
-        Command::Analyze(args) => analyze::analyze_command(&args),
+        Command::Analyze(args) => analyze::analyze_command(&args, cli.color),
         Command::Explain(args) => explain::explain_command(&args),
         Command::Query(args) => explain::query_command(&args),
         Command::Extract(args) => analyze::extract_command(&args),
@@ -744,15 +772,25 @@ fn main() -> ExitCode {
         Command::Pack(args) => pack::run_command(&args),
         Command::Index(args) => pack::index_command(&args),
         Command::Cache(args) => cache::run_command(&args),
-        Command::Schema(args) => schema_command(&args),
+        Command::Schema(args) => schema::run_command(&args),
+        Command::Help(args) => help::run_command(&args, command),
         #[cfg(feature = "mcp")]
         Command::Mcp(args) => mcp_command(&args),
         Command::Lift(args) => lift::run(&args),
     };
     match result {
         Ok(()) => ExitCode::SUCCESS,
+        Err(error) if is_closed_output(&error) => ExitCode::SUCCESS,
         Err(error) => {
-            eprintln!("capibara: {error:#}");
+            style::error(format!("{error:#}"));
+            if let Some(advised) = error.downcast_ref::<Advised>() {
+                style::tip(advised.advice);
+            } else if reads_raw_code && is_unknown_format(&error) {
+                style::tip(
+                    "Capibara reads PE and ELF files. For raw code, such as shellcode, name \
+                     the architecture, as in `--raw x86_64`.",
+                );
+            }
             ExitCode::FAILURE
         }
     }
@@ -766,6 +804,43 @@ mod tests {
     #[test]
     fn cli_definition_is_valid() {
         Cli::command().debug_assert();
+        help::command(ColorWhen::Auto).debug_assert();
+    }
+
+    fn words(line: &str) -> Vec<OsString> {
+        line.split(' ').map(OsString::from).collect()
+    }
+
+    #[test]
+    fn colors_are_chosen_before_parsing() {
+        for (line, choice) in [
+            ("capibara analyze x", ColorWhen::Auto),
+            ("capibara --color never analyze x", ColorWhen::Never),
+            ("capibara analyze --color=always x", ColorWhen::Always),
+            ("capibara analyze --color", ColorWhen::Auto),
+            ("capibara analyze --color=blue x", ColorWhen::Auto),
+        ] {
+            assert_eq!(color_choice(&words(line)), choice, "{line}");
+        }
+    }
+
+    #[test]
+    fn a_file_alone_is_analyzed() {
+        let command = help::command(ColorWhen::Auto);
+        let expand = |line: &str| expand_file(words(line), &command);
+        for (line, expanded) in [
+            ("capibara a.exe --json", "capibara analyze a.exe --json"),
+            ("capibara dir/a", "capibara analyze dir/a"),
+            ("capibara dir\\a", "capibara analyze dir\\a"),
+            ("capibara query a.exe", "capibara query a.exe"),
+            // A misspelled command stays one, so that the error suggests
+            // the right name.
+            ("capibara analyse a.exe", "capibara analyse a.exe"),
+            ("capibara --version", "capibara --version"),
+            ("capibara", "capibara"),
+        ] {
+            assert_eq!(expand(line), words(expanded), "{line}");
+        }
     }
 
     #[test]

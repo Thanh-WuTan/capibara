@@ -1,6 +1,6 @@
 [package]
 name = "capibara-report"
-description = "Capibara's report: its schema, and its JSON and text forms."
+description = "Capibara's report: its schema and its JSON form."
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
