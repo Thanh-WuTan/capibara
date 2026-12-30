@@ -60,6 +60,7 @@ pub fn stack_space_offset(offset: i64) -> u64 {
     (offset as u64) ^ (1 << 63)
 }
 
+use crate::display::relative_offset;
 use crate::graph::{Dominators, Graph};
 use crate::{Instruction, LanguageInfo, Opcode, SpaceId, SpaceKind, Varnode};
 
@@ -275,6 +276,24 @@ impl Ssa {
         }
     }
 
+    /// Follows copies, such as the one that Sleigh makes of the immediate
+    /// operand of an ARM64 addition.
+    fn copied_from(&self, mut operand: Operand) -> Operand {
+        const LONGEST: usize = 4;
+        for _ in 0..LONGEST {
+            let Operand::Value { id } = operand else {
+                break;
+            };
+            match self.definition(id) {
+                Some(op) if op.opcode == Opcode::Copy && op.inputs.len() == 1 => {
+                    operand = op.inputs[0];
+                }
+                _ => break,
+            }
+        }
+        operand
+    }
+
     /// Returns the uses of each value: the block, and the index of the
     /// operation or `None` for a phi.
     pub fn uses(&self) -> Vec<Vec<(usize, Option<usize>)>> {
@@ -363,8 +382,8 @@ impl Ssa {
                         Operand::Value { id } => state[id.0 as usize],
                         Operand::Constant { .. } => Offset::Varies,
                     };
-                    let constant = |operand: &Operand| match operand {
-                        Operand::Constant { value, size } => Some(sign_extend(*value, *size)),
+                    let constant = |operand: &Operand| match self.copied_from(*operand) {
+                        Operand::Constant { value, size } => Some(sign_extend(value, size)),
                         Operand::Value { .. } => None,
                     };
                     let shifted = |base: Offset, delta: i64| match base {
@@ -1080,16 +1099,22 @@ impl Builder<'_> {
         for instruction in instructions {
             let address = instruction.address;
             // A conditional branch before the end of an instruction, as in
-            // CMOV or REP MOVSB, makes the writes after it conditional. The
-            // values before them, by cell, merge with the values after.
+            // CMOV or REP MOVSB, makes the writes that it skips conditional.
+            // The values before them, by cell, merge with the values after.
             let mut conditional: Vec<(Cell, ValueId)> = Vec::new();
+            let mut end = instruction.ops.len();
             for (position, op) in instruction.ops.iter().enumerate() {
+                if position == end {
+                    self.merge(block, address, std::mem::take(&mut conditional));
+                }
                 if op.opcode == Opcode::CBranch
                     && position + 1 < instruction.ops.len()
                     && conditional.is_empty()
                 {
+                    end = self.skipped_until(instruction, position);
                     let mut later = BTreeSet::new();
-                    for (index, after) in instruction.ops.iter().enumerate().skip(position + 1) {
+                    let skipped = instruction.ops.iter().enumerate().take(end);
+                    for (index, after) in skipped.skip(position + 1) {
                         if let (_, Some(cell)) = self.op_cells(address, index, after) {
                             later.insert(cell);
                         }
@@ -1199,17 +1224,47 @@ impl Builder<'_> {
                     self.ssa.calls.push(record);
                 }
             }
-            for (cell, before) in conditional {
-                let after = self.current(cell);
-                if after != before {
-                    self.define(
-                        block,
-                        cell,
-                        address,
-                        Opcode::MultiEqual,
-                        vec![Operand::Value { id: before }, Operand::Value { id: after }],
-                    );
-                }
+            self.merge(block, address, conditional);
+        }
+    }
+
+    /// Returns the index of the operation where the conditional branch at
+    /// `position` joins the operations that it skips, as in the ARM64 CSEL,
+    /// which writes its result after choosing it. With more branches in the
+    /// instruction, everything after the first counts as skipped.
+    fn skipped_until(&self, instruction: &Instruction, position: usize) -> usize {
+        let ops = &instruction.ops;
+        let branches = ops
+            .iter()
+            .filter(|op| {
+                matches!(
+                    op.opcode,
+                    Opcode::Branch | Opcode::CBranch | Opcode::BranchInd
+                )
+            })
+            .count();
+        ops[position]
+            .inputs
+            .first()
+            .filter(|target| branches == 1 && self.language.is_constant(target))
+            .and_then(|target| usize::try_from(position as i64 + relative_offset(target)).ok())
+            .filter(|&target| target > position)
+            .map_or(ops.len(), |target| target.min(ops.len()))
+    }
+
+    /// Merges the values that cells had before the conditional part of an
+    /// instruction with the values that they have after it.
+    fn merge(&mut self, block: usize, address: u64, conditional: Vec<(Cell, ValueId)>) {
+        for (cell, before) in conditional {
+            let after = self.current(cell);
+            if after != before {
+                self.define(
+                    block,
+                    cell,
+                    address,
+                    Opcode::MultiEqual,
+                    vec![Operand::Value { id: before }, Operand::Value { id: after }],
+                );
             }
         }
     }
@@ -1320,7 +1375,12 @@ impl Builder<'_> {
         op.inputs
             .first()
             .and_then(|index| self.language.user_ops.get(index.offset as usize))
-            .is_some_and(|name| matches!(name.as_str(), "syscall" | "swi" | "sysenter"))
+            .is_some_and(|name| {
+                matches!(
+                    name.as_str(),
+                    "syscall" | "swi" | "sysenter" | "CallSupervisor"
+                )
+            })
     }
 
     fn call_effects(&mut self, block: usize, address: u64, clobbered: &[Cell]) {

@@ -139,13 +139,13 @@ The text form writes values as the rule language does. The columns line up on a 
 
 ## Schemas
 
-### Fact schema 1.0
+### Fact schema 1.1
 
 Adding a predicate, a source, or a value of an argument that names a kind, such as a new kind of edge, is a minor change. Changing the meaning or the arguments of a predicate, or removing one, is a major change. Extraction that finds more or fewer facts of a predicate doesn't change the version. The starter pack needs schema `^1.0`.
 
 `capibara schema facts` prints the schema: its sources, its predicates with their arguments and types, and the derived predicates with the comments that describe them in `schema/derived.rules`. `--json` writes the same as JSON. Agents need this list to write queries, so the MCP server offers it as a tool.
 
-### Report schema 1.0
+### Report schema 1.1
 
 `schema/report.schema.json` is a JSON Schema, of the 2020-12 draft, that describes every field of the report, and `capibara schema report` prints it. The report is structured so that scripts read it without parsing text:
 
@@ -155,7 +155,7 @@ Adding a predicate, a source, or a value of an argument that names a kind, such 
 
 A minor version of the report may add fields, and values to lists that the schema describes as open, such as formats, architectures, and kinds of packing signs. The schema lists closed sets of values, such as verdicts and scopes, as enumerations, and describes open ones in words, so that a reader that validates with schema 1.0 accepts reports of version 1.1. Readers should ignore fields that they don't know.
 
-A test validates the reports of five files with the fast and default profiles, of shellcode, and of a file analyzed without packs. Its validator implements the parts of JSON Schema that the schema uses, and it is stricter than the schema: an object may not have a property that the schema doesn't describe, so every field of the report is documented. The test also checks that the reports give every property a value, except two that need a .NET assembly or a pack with signatures, and another test checks that the validator finds five kinds of planted errors. The `jsonschema` package for Python, version 4.19.2, validated the same reports during development.
+A test validates the reports of seven files with the fast and default profiles, of shellcode, and of a file analyzed without packs. Its validator implements the parts of JSON Schema that the schema uses, and it is stricter than the schema: an object may not have a property that the schema doesn't describe, so every field of the report is documented. The test also checks that the reports give every property a value, except two that need a .NET assembly or a pack with signatures, and another test checks that the validator finds five kinds of planted errors. The `jsonschema` package for Python, version 4.19.2, validated the same reports during development.
 
 ### Query and explanation schemas
 

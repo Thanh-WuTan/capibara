@@ -10,6 +10,9 @@ use capibara_ir::Lifter;
 use capibara_loader::{Image, load};
 use capibara_sleigh::{Language, Sleigh};
 
+/// The builds of the program for each architecture.
+const OPAQUE: [&str; 2] = ["opaque-elf-x86_64", "opaque-elf-aarch64"];
+
 struct Loaded {
     image: Image,
     program: Program,
@@ -88,7 +91,7 @@ fn decisions(loaded: &Loaded, name: &str) -> (Vec<Vec<Analysis>>, usize) {
 #[test]
 fn analyses_decide_the_branches_they_should() {
     capibara_testdata::require!();
-    let loaded = loaded("opaque-elf-x86_64");
+    let loaded: BTreeMap<&str, Loaded> = OPAQUE.iter().map(|&name| (name, loaded(name))).collect();
     use Analysis::*;
     let cases: &[(&str, &[Analysis], usize)] = &[
         (
@@ -114,8 +117,11 @@ fn analyses_decide_the_branches_they_should() {
         ("bias_global_zero", &[], 1),
     ];
     let mut failures = Vec::new();
-    for &(name, expected, undecided) in cases {
-        let (decided, left) = decisions(&loaded, name);
+    for (program, &(name, expected, undecided)) in OPAQUE
+        .iter()
+        .flat_map(|program| cases.iter().map(move |case| (program, case)))
+    {
+        let (decided, left) = decisions(&loaded[program], name);
         let expected_decided: Vec<Vec<Analysis>> = if expected.is_empty() {
             Vec::new()
         } else {
@@ -123,7 +129,7 @@ fn analyses_decide_the_branches_they_should() {
         };
         if decided != expected_decided || left != undecided {
             failures.push(format!(
-                "{name}: decided {decided:?} with {left} undecided, expected {expected_decided:?} with {undecided} undecided"
+                "{program} {name}: decided {decided:?} with {left} undecided, expected {expected_decided:?} with {undecided} undecided"
             ));
         }
     }
@@ -133,19 +139,21 @@ fn analyses_decide_the_branches_they_should() {
 #[test]
 fn branches_behind_decided_branches_are_unreachable() {
     capibara_testdata::require!();
-    let loaded = loaded("opaque-elf-x86_64");
-    let results = outcomes(&loaded, "depth_known_bits_dead");
-    assert_eq!(results.len(), 2, "{results:?}");
-    let (outer, inner) = {
-        let mut values = results.values();
-        (values.next().unwrap(), values.next().unwrap())
-    };
-    // Constant propagation decides neither branch.
-    assert_eq!(outer[0], (Analysis::Constants, Outcome::Unknown));
-    assert_eq!(inner[0], (Analysis::Constants, Outcome::Unknown));
-    // Known bits decide the outer branch, and so the inner one can't run.
-    assert!(outer[1].1 == Outcome::Taken || outer[1].1 == Outcome::NotTaken);
-    assert_eq!(inner[1], (Analysis::KnownBits, Outcome::Unreachable));
+    for name in OPAQUE {
+        let loaded = loaded(name);
+        let results = outcomes(&loaded, "depth_known_bits_dead");
+        assert_eq!(results.len(), 2, "{results:?}");
+        let (outer, inner) = {
+            let mut values = results.values();
+            (values.next().unwrap(), values.next().unwrap())
+        };
+        // Constant propagation decides neither branch.
+        assert_eq!(outer[0], (Analysis::Constants, Outcome::Unknown));
+        assert_eq!(inner[0], (Analysis::Constants, Outcome::Unknown));
+        // Known bits decide the outer branch, and so the inner one can't run.
+        assert!(outer[1].1 == Outcome::Taken || outer[1].1 == Outcome::NotTaken);
+        assert_eq!(inner[1], (Analysis::KnownBits, Outcome::Unreachable));
+    }
 }
 
 #[test]

@@ -24,7 +24,7 @@ use capibara_loader::Image;
 
 use super::condition::{Condition, recover_condition};
 use super::{AnalysisLimits, Branch, BranchOutcomes, Lattice, Outcome, relation_of};
-use crate::ssa_tools::{Extracted, extract, same_value};
+use crate::ssa_tools::{Extracted, extract, remainder, same_value};
 
 /// Visits of a loop header after which its values widen.
 const WIDEN_AFTER: u32 = 3;
@@ -599,6 +599,16 @@ impl<'a, L: Lattice> Engine<'a, L> {
             L::as_constant(&self.lookup(constraints, operand)?)
         };
         let same_size = |operand: &Operand| self.size_of(operand) == size;
+        if let (Opcode::IntSub, [a, b]) = (op.opcode, op.inputs.as_slice())
+            && let Some((opcode, divisor)) = remainder(ssa, *a, *b)
+            && known(&divisor).is_some_and(|divisor| divisor != 0)
+        {
+            let divisor = self.lookup(constraints, &divisor)?;
+            return Some(
+                self.lookup(constraints, a)
+                    .map(|dividend| L::operate(opcode, &[&dividend, &divisor], size)),
+            );
+        }
         match (op.opcode, op.inputs.as_slice()) {
             (Opcode::IntXor | Opcode::IntSub, [a, b]) if same_value(ssa, *a, *b, 0) => {
                 Some(Some(L::constant(0, size)))
