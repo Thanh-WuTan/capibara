@@ -5,7 +5,7 @@
 //! operand holds the value, so this module follows registers through a
 //! function.
 
-use std::collections::{BTreeMap, BTreeSet, HashMap};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::rc::Rc;
 
 use capibara_ir::{LanguageInfo, Opcode, Varnode};
@@ -30,11 +30,16 @@ pub struct Constants {
     pub addresses: Vec<u64>,
     /// The constants that it stores in the stack frame, with their sizes.
     pub frame_stores: Vec<(u64, u32)>,
+    /// The number of the system call that it makes, if it's a constant.
+    pub system_call: Option<u64>,
 }
 
 /// The most instructions that one evaluator runs. It searches the earlier
 /// stores for each load, so very long blocks continue with a new one.
 const MAX_RUN: usize = 1024;
+
+/// The register that holds the number of a Linux system call.
+const SYSTEM_CALL_REGISTER: &str = "x8";
 
 /// The registers that hold a constant, with the value and whether it's a
 /// page address from adrp.
@@ -45,6 +50,10 @@ struct Tracker<'a> {
     language: &'a LanguageInfo,
     bases: RegisterBases,
     effects: CallEffects,
+    /// The registers to follow: x0 to x30 and the stack pointer. Code can
+    /// also keep values in hundreds of system registers, and following those
+    /// would take hours on a small file made for it.
+    general: HashSet<Varnode>,
     frame: Vec<Varnode>,
 }
 
@@ -72,6 +81,16 @@ pub fn constants(
         effects: CallEffects {
             unaffected: named(&mut convention.unaffected.iter().map(String::as_str)),
         },
+        general: language
+            .registers
+            .all()
+            .iter()
+            .filter(|register| {
+                let number = register.name.strip_prefix('x');
+                register.name == "sp" || number.is_some_and(|number| number.parse::<u8>().is_ok())
+            })
+            .map(|register| register.varnode)
+            .collect(),
         frame: named(&mut frame.iter().copied()),
     };
     let blocks: HashMap<u64, &Block> = function
@@ -152,15 +171,20 @@ impl Tracker<'_> {
                 evaluator = self.evaluator(&known);
             }
             let mut constants = self.step(&mut evaluator, insn);
+            let mnemonic = self.program.assembly.get(site).map(|text| &*text.mnemonic);
+            if mnemonic == Some("svc") {
+                constants.system_call = self
+                    .language
+                    .registers
+                    .by_name(SYSTEM_CALL_REGISTER)
+                    .and_then(|register| known.get(&register.varnode))
+                    .map(|&(number, _)| number);
+            }
             constants.reads_page = constants
                 .reads
                 .iter()
                 .any(|register| known.get(register).is_some_and(|&(_, page)| page));
-            let page = self
-                .program
-                .assembly
-                .get(site)
-                .is_some_and(|text| text.mnemonic == "adrp");
+            let page = mnemonic == Some("adrp");
             for &(register, value) in &constants.registers {
                 match value {
                     Some(value) => known.insert(register, (value, page)),
@@ -186,7 +210,11 @@ impl Tracker<'_> {
         let mut constants = Constants::default();
         let instruction = &insn.instruction;
         let ops = &instruction.ops;
-        let general = |varnode: &Varnode| self.bases.general(self.language, varnode);
+        let general = |varnode: &Varnode| {
+            self.bases
+                .general(self.language, varnode)
+                .filter(|register| self.general.contains(register))
+        };
         let mut written: Vec<Varnode> = Vec::new();
         for op in ops {
             for register in op.inputs.iter().filter_map(general) {

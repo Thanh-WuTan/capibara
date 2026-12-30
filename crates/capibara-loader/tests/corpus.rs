@@ -694,3 +694,31 @@ fn reads_landing_pads_and_cold_parts() {
         .unwrap();
     assert!(!start.fragment && start.landing_pads.is_empty());
 }
+
+#[test]
+fn slots_that_a_resolver_fills_stay_unknown() {
+    capibara_testdata::require!();
+    let mut data = corpus_file("library-elf-x86_64-lld.so");
+    // Turn a relocation for an address in the file, type 8, into one whose
+    // address belongs to a function that returns the address to store.
+    let relative = load(&data).unwrap();
+    let (at, pointer) = relative
+        .pointers
+        .iter()
+        .find_map(|pointer| {
+            let entry = [pointer.slot.to_le_bytes(), 8u64.to_le_bytes()].concat();
+            let at = data.windows(16).position(|bytes| bytes == entry)?;
+            Some((at, *pointer))
+        })
+        .expect("a relative relocation");
+    assert_eq!(relative.read_pointer(pointer.slot), Some(pointer.target));
+    data[at + 8] = 37;
+    let resolved = load(&data).unwrap();
+    assert!(
+        resolved
+            .pointers
+            .iter()
+            .any(|known| (known.slot, known.target) == (pointer.slot, pointer.target))
+    );
+    assert_ne!(resolved.read_pointer(pointer.slot), Some(pointer.target));
+}

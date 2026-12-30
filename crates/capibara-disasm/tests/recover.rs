@@ -4,7 +4,7 @@ use std::collections::BTreeSet;
 use std::path::PathBuf;
 
 use capibara_disasm::{
-    CallTarget, EdgeKind, Flow, FunctionSource, Options, Program, classify, recover,
+    CallTarget, EdgeKind, Flow, FunctionSource, Options, Program, classify, constants, recover,
 };
 use capibara_ir::Lifter;
 use capibara_loader::{Arch, EntryKind, Image, ImportName, load, load_raw};
@@ -788,4 +788,35 @@ fn damaged_arm64_code_is_safe() {
         image.entry = Some(0x1000);
         recover_image(&image);
     }
+}
+
+#[test]
+fn constants_stay_out_of_system_registers() {
+    // mov x0, #5; msr tpidr_el0, x0; cbz w6, +8; nop; mrs x1, tpidr_el0;
+    // add x2, x0, #1; ret. ARM64 has hundreds of system registers, and
+    // following them all would let a small file take hours.
+    let words: [u32; 7] = [
+        0xd280_00a0,
+        0xd51b_d040,
+        0x3400_0046,
+        0xd503_201f,
+        0xd53b_d041,
+        0x9100_0402,
+        0xd65f_03c0,
+    ];
+    let code: Vec<u8> = words.iter().flat_map(|word| word.to_le_bytes()).collect();
+    let image = load_raw(&code, Arch::Aarch64, 0x1000);
+    let mut sleigh = Sleigh::new(Language::by_id(Language::AARCH64).unwrap()).unwrap();
+    let program = recover(&image, &mut sleigh, &Options::default());
+    let function = &program.functions[&0x1000];
+    let found = constants(
+        &image,
+        &program,
+        sleigh.language(),
+        function,
+        &["sp", "x29"],
+    );
+    let value = |site: u64| found[&site].registers.first().unwrap().1;
+    assert_eq!(value(0x1010), None);
+    assert_eq!(value(0x1014), Some(6));
 }

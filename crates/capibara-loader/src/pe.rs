@@ -521,7 +521,11 @@ fn read_base_relocations(image: &mut Image, directory: Directory) {
                 _ => None,
             };
             if let Some(target) = target {
-                pointers.push(Pointer { slot, target });
+                pointers.push(Pointer {
+                    slot,
+                    target,
+                    resolver: false,
+                });
             }
         }
         block = block.saturating_add(u64::from(size));

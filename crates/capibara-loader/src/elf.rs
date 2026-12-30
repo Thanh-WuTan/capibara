@@ -73,6 +73,8 @@ const R_AARCH64_IRELATIVE: u32 = 1032;
 enum RelocationKind {
     /// An address in the file: the addend.
     Relative,
+    /// What the function at an address in the file returns.
+    Resolver,
     /// The address of a symbol plus the addend.
     Absolute,
     /// The address of a symbol.
@@ -83,11 +85,12 @@ enum RelocationKind {
 /// store the address of code or data.
 fn relocation_kind(arch: Arch, kind: u32) -> Option<RelocationKind> {
     match (arch, kind) {
-        (Arch::X86, R_RELATIVE | R_386_IRELATIVE)
-        | (Arch::X86_64, R_RELATIVE | R_X86_64_RELATIVE64 | R_X86_64_IRELATIVE)
-        | (Arch::Aarch64, R_AARCH64_RELATIVE | R_AARCH64_IRELATIVE) => {
-            Some(RelocationKind::Relative)
-        }
+        (Arch::X86, R_RELATIVE)
+        | (Arch::X86_64, R_RELATIVE | R_X86_64_RELATIVE64)
+        | (Arch::Aarch64, R_AARCH64_RELATIVE) => Some(RelocationKind::Relative),
+        (Arch::X86, R_386_IRELATIVE)
+        | (Arch::X86_64, R_X86_64_IRELATIVE)
+        | (Arch::Aarch64, R_AARCH64_IRELATIVE) => Some(RelocationKind::Resolver),
         (Arch::X86 | Arch::X86_64, R_ABSOLUTE) | (Arch::Aarch64, R_AARCH64_ABS64) => {
             Some(RelocationKind::Absolute)
         }
@@ -584,11 +587,12 @@ fn read_dynamic<'data, Elf>(
                 continue;
             };
             let mask = word_mask(word);
-            if kind == RelocationKind::Relative {
+            if matches!(kind, RelocationKind::Relative | RelocationKind::Resolver) {
                 if let Some(target) = relocation.addend(image) {
                     pointers.push(Pointer {
                         slot: relocation.offset,
                         target: target & mask,
+                        resolver: kind == RelocationKind::Resolver,
                     });
                 }
                 continue;
@@ -607,6 +611,7 @@ fn read_dynamic<'data, Elf>(
                     pointers.push(Pointer {
                         slot: relocation.offset,
                         target: symbol.value.wrapping_add(addend) & mask,
+                        resolver: symbol.kind == STT_GNU_IFUNC,
                     });
                 }
             } else if !name.is_empty() && imports.len() < limits::IMPORTS {
@@ -625,7 +630,7 @@ fn read_dynamic<'data, Elf>(
     }
     for (table, size) in [(DT_RELR, DT_RELRSZ), (DT_ANDROID_RELR, DT_ANDROID_RELRSZ)] {
         if let (Some(table), Some(size)) = (dynamic.get(table), dynamic.get(size)) {
-            read_relr(image, table, size, &mut pointers);
+            read_relr(image, table, size, limits::RELOCATIONS, &mut pointers);
         }
     }
     // shortcut: Android's APS2 tables aren't decoded, so their pointers and
@@ -635,7 +640,7 @@ fn read_dynamic<'data, Elf>(
             .warnings
             .push("skipped packed Android relocations (APS2)".into());
     }
-    if total >= limits::RELOCATIONS {
+    if total.max(pointers.len()) >= limits::RELOCATIONS {
         image.warnings.push("too many relocations".into());
     }
     image.pointers.extend(pointers);
@@ -796,19 +801,29 @@ fn read_relocation(image: &Image, entry: u64, rela: bool) -> Option<Relocation> 
 }
 
 /// Reads packed relative relocations. Each even entry is the address of a
-/// slot, and each odd entry is a bitmap of the slots that follow.
-fn read_relr(image: &Image, table: u64, size: u64, pointers: &mut Vec<Pointer>) {
+/// slot, and each odd entry is a bitmap of the slots that follow. One entry
+/// can add 63 pointers, so `limit` is on all pointers of the file.
+fn read_relr(image: &Image, table: u64, size: u64, limit: usize, pointers: &mut Vec<Pointer>) {
     let word = u64::from(image.arch.pointer_size());
     let bits = word * 8 - 1;
     let mut next = 0u64;
     let size = size.min(image.file_backed(table));
-    for index in 0..(size / word).min(limits::RELOCATIONS as u64) {
+    for index in 0..size / word {
+        if pointers.len() >= limit {
+            break;
+        }
         let Some(entry) = image.read_pointer(table.wrapping_add(index * word)) else {
             break;
         };
         let mut push = |slot: u64| {
-            if let Some(target) = image.read_pointer(slot) {
-                pointers.push(Pointer { slot, target });
+            if pointers.len() < limit
+                && let Some(target) = image.read_pointer(slot)
+            {
+                pointers.push(Pointer {
+                    slot,
+                    target,
+                    resolver: false,
+                });
             }
         };
         if entry & 1 == 0 {
@@ -1321,5 +1336,18 @@ mod tests {
     fn word_masks() {
         assert_eq!(word_mask(4), 0xffff_ffff);
         assert_eq!(word_mask(8), u64::MAX);
+    }
+
+    #[test]
+    fn packed_relocations_stop_at_the_limit() {
+        // The first slot, and then a bitmap of the 63 after it.
+        let mut data = [0x1000u64.to_le_bytes(), u64::MAX.to_le_bytes()].concat();
+        data.resize(0x400, 0);
+        let image = crate::load_raw(&data, Arch::Aarch64, 0x1000);
+        for (limit, expected) in [(1000, 64), (10, 10), (1, 1)] {
+            let mut pointers = Vec::new();
+            read_relr(&image, 0x1000, 16, limit, &mut pointers);
+            assert_eq!(pointers.len(), expected);
+        }
     }
 }

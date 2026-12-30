@@ -7,7 +7,7 @@
 use std::collections::BTreeSet;
 
 use capibara_disasm::{Constants, Flow, Insn, Program, constants};
-use capibara_ir::{LanguageInfo, Varnode};
+use capibara_ir::{LanguageInfo, Opcode, Varnode};
 use capibara_loader::{Format, Image};
 use capibara_platform::linux_syscall_name;
 
@@ -216,6 +216,12 @@ impl Collector<'_> {
                     self.offset(site, index, *offset);
                 }
                 Operand::Immediate(immediate) => {
+                    // The stack adjustment of ldp x29, x30, [sp], #48.
+                    if let Some(Operand::Memory(base, _)) = operands[..index].last()
+                        && FRAME_REGISTERS.contains(&base.as_str())
+                    {
+                        continue;
+                    }
                     // The second instruction of adrp and add.
                     if mnemonic == "add" && found.reads_page {
                         if let Some(address) = value.filter(|&address| self.is_mapped(address)) {
@@ -245,7 +251,11 @@ impl Collector<'_> {
     /// Adds the facts about where an instruction transfers control.
     fn control(&mut self, program: &Program, insn: &Insn, imports: &BTreeSet<u64>) {
         let site = insn.instruction.address;
-        if insn.flow == Flow::Call(insn.instruction.next_address()) {
+        // The flow of such a call is to fall through.
+        let next = insn.instruction.next_address();
+        if insn.instruction.ops.iter().any(|op| {
+            op.opcode == Opcode::Call && op.inputs.first().is_some_and(|to| to.offset == next)
+        }) {
             self.characteristic(site, "call_next");
         }
         if insn.flow == Flow::IndirectCall && !imports.contains(&site) {
@@ -278,10 +288,6 @@ pub(crate) fn instruction_facts(
     references: &mut BTreeSet<u64>,
 ) {
     let imports = indirect_imports(program);
-    let syscall_register = language
-        .registers
-        .by_name("x8")
-        .map(|register| register.varnode);
     let mut collector = Collector {
         facts,
         references,
@@ -292,7 +298,6 @@ pub(crate) fn instruction_facts(
         let found = constants(image, program, language, function, &FRAME_REGISTERS);
         for block in &function.blocks {
             let mut pending: Vec<Pending> = Vec::new();
-            let mut syscall = None;
             let mut stack_bytes = 0;
             for &site in &block.instructions {
                 let (Some(insn), Some(text)) =
@@ -353,22 +358,14 @@ pub(crate) fn instruction_facts(
                         .count();
                 }
 
-                if mnemonic == "svc"
-                    && image.format == Format::Elf
-                    && let Some(name) =
-                        syscall.and_then(|number| linux_syscall_name(image.arch, number))
+                if image.format == Format::Elf
+                    && let Some(name) = found
+                        .system_call
+                        .and_then(|number| linux_syscall_name(image.arch, number))
                 {
                     collector
                         .facts
                         .add("syscall", vec![site.into(), name.into()]);
-                }
-                if matches!(insn.flow, Flow::Call(_) | Flow::IndirectCall) {
-                    syscall = None;
-                }
-                for &(register, value) in &found.registers {
-                    if Some(register) == syscall_register {
-                        syscall = value;
-                    }
                 }
             }
             for constant in &pending {

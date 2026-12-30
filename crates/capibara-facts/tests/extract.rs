@@ -6,7 +6,7 @@ use std::path::PathBuf;
 use capibara_disasm::{Options, recover};
 use capibara_facts::{Facts, Metadata, Term, extract, read_snapshot, schema, write_snapshot};
 use capibara_ir::Lifter;
-use capibara_loader::{Arch, Image, load, load_raw};
+use capibara_loader::{Arch, Format, Image, load, load_raw};
 use capibara_sleigh::{Language, Sleigh};
 
 fn facts_of(name: &str) -> Facts {
@@ -357,4 +357,35 @@ fn arm64_constants_follow_the_code() {
             (0x1028, 0x8000),
         ])
     );
+}
+
+#[test]
+fn arm64_facts_look_past_blocks_and_adjustments() {
+    let words: [u32; 7] = [
+        0xd280_1ba8, // 1000: mov x8, #221
+        0xd400_0001, // 1004: svc #0
+        0xb100_101f, // 1008: cmn x0, #4
+        0x54ff_ffc0, // 100c: b.eq 1004
+        0x9400_0001, // 1010: bl 1014
+        0xa8c3_7bfd, // 1014: ldp x29, x30, [sp], #48
+        0xd65f_03c0, // 1018: ret
+    ];
+    let code: Vec<u8> = words.iter().flat_map(|word| word.to_le_bytes()).collect();
+    let mut image = load_raw(&code, Arch::Aarch64, 0x1000);
+    image.format = Format::Elf;
+    let facts = facts_of_image(&code, &image);
+    // The number is set before the loop that repeats the system call.
+    assert_eq!(
+        sites_with(&facts, "syscall", 1, &Term::from("execve")),
+        [0x1004]
+    );
+    assert_eq!(
+        sites_with(&facts, "insn_characteristic", 1, &Term::from("call_next")),
+        [0x1010]
+    );
+    let numbers: BTreeSet<u64> = facts
+        .relation("operand_number")
+        .map(|terms| terms[0].as_int().unwrap())
+        .collect();
+    assert!(!numbers.contains(&0x1014), "{numbers:x?}");
 }

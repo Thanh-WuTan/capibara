@@ -410,6 +410,9 @@ pub struct Pointer {
     pub slot: u64,
     /// The address that the slot holds.
     pub target: u64,
+    /// True if the dynamic linker instead calls the target, a function that
+    /// chooses one of several versions of another, and stores its result.
+    pub resolver: bool,
 }
 
 /// Information from the header of a .NET assembly.
@@ -671,7 +674,7 @@ fn finish(image: &mut Image, data: &[u8]) {
 /// linker, which Android uses, leaves these slots zero in the file.
 fn fill_pointers(image: &mut Image) {
     let size = usize::from(image.arch.pointer_size());
-    for pointer in &image.pointers {
+    for pointer in image.pointers.iter().filter(|pointer| !pointer.resolver) {
         let Some(region) = image
             .regions
             .iter_mut()
