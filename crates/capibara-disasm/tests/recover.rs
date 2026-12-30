@@ -695,3 +695,97 @@ fn fuzz_regressions_recover_consistently() {
     }
     assert!(count > 0);
 }
+
+const ARM64: [&str; 2] = ["features-elf-aarch64", "library-elf-aarch64.so"];
+
+/// Joins ARM64 instructions.
+fn words(words: &[u32]) -> Vec<u8> {
+    words.iter().flat_map(|word| word.to_le_bytes()).collect()
+}
+
+#[test]
+fn classifies_arm64_control_flow() {
+    let cases: &[(u32, Flow)] = &[
+        (0xd503_201f, Flow::FallThrough),    // nop
+        (0xd503_245f, Flow::FallThrough),    // bti c
+        (0xd65f_03c0, Flow::Return),         // ret
+        (0xd65f_0bff, Flow::Return),         // retaa
+        (0x1400_0002, Flow::Jump(0x1008)),   // b
+        (0x1400_0000, Flow::Stop),           // b to itself
+        (0x5400_0040, Flow::Branch(0x1008)), // b.eq
+        (0xb400_0040, Flow::Branch(0x1008)), // cbz
+        (0x3600_0040, Flow::Branch(0x1008)), // tbz
+        (0x9400_0002, Flow::Call(0x1008)),   // bl
+        (0xd63f_0100, Flow::IndirectCall),   // blr x8
+        (0xd61f_0100, Flow::IndirectJump),   // br x8
+        (0xd420_0020, Flow::Stop),           // brk #1
+        (0x0000_0000, Flow::Stop),           // udf #0
+        (0xd400_0001, Flow::FallThrough),    // svc #0
+        (0x1a81_0000, Flow::FallThrough),    // csel
+    ];
+    for &(word, flow) in cases {
+        assert_eq!(
+            flow_of(Arch::Aarch64, &word.to_le_bytes()),
+            flow,
+            "{word:#010x}"
+        );
+    }
+}
+
+#[test]
+fn recovers_arm64_programs() {
+    capibara_testdata::require!();
+    for name in ARM64 {
+        let image = corpus(name);
+        let program = recover_image(&image);
+        for function in program.functions.values() {
+            let at = function.name.as_deref().unwrap_or("?");
+            assert!(function.unresolved_jumps.is_empty(), "{name}: {at}");
+            assert!(function.invalid.is_empty(), "{name}: {at}");
+        }
+        // The compiler's table of offsets.
+        let dispatch = &program.functions[&symbol(&image, "dispatch")];
+        assert_eq!(dispatch.jump_tables.len(), 1, "{name}");
+        assert_eq!(dispatch.jump_tables[0].cases.len(), 16, "{name}");
+        // Code after brk isn't part of the function.
+        let require = &program.functions[&symbol(&image, "require")];
+        assert_eq!(require.instructions().count(), 3, "{name}");
+        // The table of code addresses, which the library's file doesn't hold.
+        let interpret = &program.functions[&symbol(&image, "interpret")];
+        assert_eq!(interpret.jump_tables.len(), 4, "{name}");
+        for table in &interpret.jump_tables {
+            let targets: BTreeSet<u64> = table.cases.iter().map(|&(_, target)| target).collect();
+            assert_eq!(targets.len(), 4, "{name}: {targets:x?}");
+        }
+    }
+}
+
+#[test]
+fn follows_arm64_linkage_tables_to_imports() {
+    capibara_testdata::require!();
+    let image = corpus("library-elf-aarch64.so");
+    let program = recover_image(&image);
+    for (function, import, tail) in [("announce", "puts", false), ("run_shell", "system", true)] {
+        let calls = &program.functions[&symbol(&image, function)].calls;
+        assert_eq!(calls.len(), 1, "{function}: {calls:?}");
+        assert_eq!(calls[0].tail, tail, "{function}");
+        match through_thunks(&program, calls[0].target) {
+            CallTarget::Import(slot) => assert_eq!(import_name(&image, slot), import),
+            other => panic!("{function}: {other:?}"),
+        }
+    }
+}
+
+#[test]
+fn damaged_arm64_code_is_safe() {
+    // An instruction cut short, and one that no processor has.
+    for bytes in [
+        vec![0xc0, 0x03],
+        words(&[0xd503_201f, 0xffff_ffff]),
+        words(&[0xd503_201f])[..3].to_vec(),
+    ] {
+        let mut image = load_raw(&bytes, Arch::Aarch64, 0x1000);
+        image.entry = Some(0x1000);
+        recover_image(&image);
+    }
+}

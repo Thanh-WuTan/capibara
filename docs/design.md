@@ -375,7 +375,7 @@ The schema follows semantic versioning. Adding a predicate, a source, or a value
 
 Every fact carries a source tag that names the stage or pass that produced it: `original` for extraction from the file, the name of a normalization pass, or `recovery` for other facts of the code recovered after normalization. Rules can restrict an atom of a schema predicate to some sources, as in `call_api(S, _, "VirtualAlloc") from api_hashing`, and the metrics use the tags to compare the program before and after normalization. Strings and import slots that normalization recovers without an address in the image have synthetic addresses, from `0xfff0000000000000`.
 
-The following table lists the predicates of schema 1.0, which `schema/facts.toml` defines. `capibara schema facts` prints them with the meaning of each argument. Argument positions start at zero. Library names are stored in lowercase. A value points to a string when `const(Value, Address)` and `string(Address, Text, Encoding)` hold.
+The following table lists the predicates of schema 1.1, which `schema/facts.toml` defines. `capibara schema facts` prints them with the meaning of each argument. Argument positions start at zero. Library names are stored in lowercase. A value points to a string when `const(Value, Address)` and `string(Address, Text, Encoding)` hold.
 
 | Predicate | Meaning |
 |---|---|

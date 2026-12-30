@@ -43,12 +43,18 @@ const DT_PREINIT_ARRAYSZ: u64 = 33;
 const DT_RELRSZ: u64 = 35;
 const DT_RELR: u64 = 36;
 const DT_GNU_HASH: u64 = 0x6fff_fef5;
+// Android's own tags for packed relocations, from before DT_RELR was
+// standard. The NDK writes them for libraries that also run on Android 9.
+const DT_ANDROID_REL: u64 = 0x6000_000f;
+const DT_ANDROID_RELA: u64 = 0x6000_0011;
+const DT_ANDROID_RELR: u64 = 0x6fff_e000;
+const DT_ANDROID_RELRSZ: u64 = 0x6fff_e001;
 const DT_VERSYM: u64 = 0x6fff_fff0;
 const DT_VERNEED: u64 = 0x6fff_fffe;
 const DT_VERNEEDNUM: u64 = 0x6fff_ffff;
 
-// Relocation types. The values that the two architectures share have the
-// same meaning in both.
+// Relocation types. The values that the two x86 architectures share have
+// the same meaning in both.
 const R_ABSOLUTE: u32 = 1;
 const R_GLOB_DAT: u32 = 6;
 const R_JUMP_SLOT: u32 = 7;
@@ -56,6 +62,40 @@ const R_RELATIVE: u32 = 8;
 const R_X86_64_IRELATIVE: u32 = 37;
 const R_X86_64_RELATIVE64: u32 = 38;
 const R_386_IRELATIVE: u32 = 42;
+const R_AARCH64_ABS64: u32 = 257;
+const R_AARCH64_GLOB_DAT: u32 = 1025;
+const R_AARCH64_JUMP_SLOT: u32 = 1026;
+const R_AARCH64_RELATIVE: u32 = 1027;
+const R_AARCH64_IRELATIVE: u32 = 1032;
+
+/// What the dynamic linker writes for a relocation.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum RelocationKind {
+    /// An address in the file: the addend.
+    Relative,
+    /// The address of a symbol plus the addend.
+    Absolute,
+    /// The address of a symbol.
+    Symbol,
+}
+
+/// Returns what a relocation type means, or `None` for the types that don't
+/// store the address of code or data.
+fn relocation_kind(arch: Arch, kind: u32) -> Option<RelocationKind> {
+    match (arch, kind) {
+        (Arch::X86, R_RELATIVE | R_386_IRELATIVE)
+        | (Arch::X86_64, R_RELATIVE | R_X86_64_RELATIVE64 | R_X86_64_IRELATIVE)
+        | (Arch::Aarch64, R_AARCH64_RELATIVE | R_AARCH64_IRELATIVE) => {
+            Some(RelocationKind::Relative)
+        }
+        (Arch::X86 | Arch::X86_64, R_ABSOLUTE) | (Arch::Aarch64, R_AARCH64_ABS64) => {
+            Some(RelocationKind::Absolute)
+        }
+        (Arch::X86 | Arch::X86_64, R_GLOB_DAT | R_JUMP_SLOT)
+        | (Arch::Aarch64, R_AARCH64_GLOB_DAT | R_AARCH64_JUMP_SLOT) => Some(RelocationKind::Symbol),
+        _ => None,
+    }
+}
 
 // Symbol types.
 const STT_OBJECT: u8 = 1;
@@ -75,11 +115,12 @@ where
     let arch = match (header.e_machine(endian), header.is_class_64()) {
         (elf::EM_X86_64, true) => Arch::X86_64,
         (elf::EM_386, false) => Arch::X86,
+        (elf::EM_AARCH64, true) => Arch::Aarch64,
         (elf::EM_X86_64, false) => return Err(LoadError::UnsupportedArch("x86-64 x32 ABI".into())),
         (machine, _) => return Err(LoadError::UnsupportedArch(format!("ELF machine {machine}"))),
     };
     if endian != object::Endianness::Little {
-        return Err(LoadError::Malformed("big-endian x86 file".into()));
+        return Err(LoadError::Malformed(format!("big-endian {arch} file")));
     }
 
     // A damaged section table shouldn't stop loading: the kernel ignores it.
@@ -367,7 +408,7 @@ impl RawSymbol {
     fn entry_size(arch: Arch) -> usize {
         match arch {
             Arch::X86 => 16,
-            Arch::X86_64 => 24,
+            Arch::X86_64 | Arch::Aarch64 => 24,
         }
     }
 
@@ -385,7 +426,7 @@ impl RawSymbol {
                 bytes[12],
                 u16_at(14),
             ),
-            Arch::X86_64 => (u64_at(8), u64_at(16), bytes[4], u16_at(6)),
+            Arch::X86_64 | Arch::Aarch64 => (u64_at(8), u64_at(16), bytes[4], u16_at(6)),
         };
         RawSymbol {
             name: u32_at(0),
@@ -515,7 +556,7 @@ fn read_dynamic<'data, Elf>(
         let rela = match dynamic.get(DT_PLTREL) {
             Some(DT_REL) => false,
             Some(_) => true,
-            None => image.arch == Arch::X86_64,
+            None => image.arch != Arch::X86,
         };
         relocation_tables.push((table, size, rela));
     }
@@ -524,8 +565,8 @@ fn read_dynamic<'data, Elf>(
         let entry_size = match (image.arch, rela) {
             (Arch::X86, false) => 8,
             (Arch::X86, true) => 12,
-            (Arch::X86_64, false) => 16,
-            (Arch::X86_64, true) => 24,
+            (Arch::X86_64 | Arch::Aarch64, false) => 16,
+            (Arch::X86_64 | Arch::Aarch64, true) => 24,
         };
         let count = size.min(image.file_backed(table)) / entry_size;
         for index in 0..count {
@@ -539,15 +580,11 @@ fn read_dynamic<'data, Elf>(
             };
             let symbol = symbols.get(relocation.symbol as usize);
             let name = names.get(relocation.symbol as usize);
-            let relative = match image.arch {
-                Arch::X86 => matches!(relocation.kind, R_RELATIVE | R_386_IRELATIVE),
-                Arch::X86_64 => matches!(
-                    relocation.kind,
-                    R_RELATIVE | R_X86_64_RELATIVE64 | R_X86_64_IRELATIVE
-                ),
+            let Some(kind) = relocation_kind(image.arch, relocation.kind) else {
+                continue;
             };
             let mask = word_mask(word);
-            if relative {
+            if kind == RelocationKind::Relative {
                 if let Some(target) = relocation.addend(image) {
                     pointers.push(Pointer {
                         slot: relocation.offset,
@@ -556,17 +593,14 @@ fn read_dynamic<'data, Elf>(
                 }
                 continue;
             }
-            if !matches!(relocation.kind, R_ABSOLUTE | R_GLOB_DAT | R_JUMP_SLOT) {
-                continue;
-            }
             let (Some(symbol), Some(name)) = (symbol, name) else {
                 continue;
             };
             if symbol.is_defined() {
                 // Slots that the dynamic linker fills from the file's own
                 // symbols hold the symbol's address.
-                let addend = match relocation.kind {
-                    R_ABSOLUTE => relocation.addend(image),
+                let addend = match kind {
+                    RelocationKind::Absolute => relocation.addend(image),
                     _ => Some(0),
                 };
                 if let Some(addend) = addend {
@@ -589,8 +623,17 @@ fn read_dynamic<'data, Elf>(
             }
         }
     }
-    if let (Some(table), Some(size)) = (dynamic.get(DT_RELR), dynamic.get(DT_RELRSZ)) {
-        read_relr(image, table, size, &mut pointers);
+    for (table, size) in [(DT_RELR, DT_RELRSZ), (DT_ANDROID_RELR, DT_ANDROID_RELRSZ)] {
+        if let (Some(table), Some(size)) = (dynamic.get(table), dynamic.get(size)) {
+            read_relr(image, table, size, &mut pointers);
+        }
+    }
+    // shortcut: Android's APS2 tables aren't decoded, so their pointers and
+    // imports are missing; decode them when a file needs it.
+    if dynamic.get(DT_ANDROID_RELA).is_some() || dynamic.get(DT_ANDROID_REL).is_some() {
+        image
+            .warnings
+            .push("skipped packed Android relocations (APS2)".into());
     }
     if total >= limits::RELOCATIONS {
         image.warnings.push("too many relocations".into());
@@ -736,7 +779,7 @@ fn read_relocation(image: &Image, entry: u64, rela: bool) -> Option<Relocation> 
                 },
             }
         }
-        Arch::X86_64 => {
+        Arch::X86_64 | Arch::Aarch64 => {
             let info = image.read_u64(entry.wrapping_add(8))?;
             Relocation {
                 offset: image.read_u64(entry)?,
@@ -962,10 +1005,12 @@ fn read_eh_frame(image: &mut Image, address: u64, size: u64) {
     }
     // At a function's first instruction, the frame address is the stack
     // pointer plus the return address: DWARF register 7 (RSP) plus 8, or
-    // register 4 (ESP) plus 4.
+    // register 4 (ESP) plus 4. On ARM64, calls push nothing: register 31
+    // (SP) plus 0.
     let entry_frame = match image.arch {
         Arch::X86 => (Register(4), 4),
         Arch::X86_64 => (Register(7), 8),
+        Arch::Aarch64 => (Register(31), 0),
     };
     let mut context = Box::new(UnwindContext::new());
     let mut entries = eh_frame.entries(&bases);

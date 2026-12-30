@@ -8,7 +8,7 @@ This document describes Capibara's interfaces: the library crate that every inte
 - The command writes text for people and JSON for scripts. Text has colors that always mean the same thing, and names from an analyzed file can't control the terminal. `capibara help` explains the commands, the report, and each metric.
 - The fact cache keeps the facts of analyzed files on disk, keyed by everything that can change them. For python3, a query that extracts its 4.7 million facts takes 40 seconds, and the next query, which reads them from the cache, takes about 2.
 - `capibara query` answers a query in the rule language about a file: `capibara query sample.exe 'call_api(S, _, "VirtualAlloc"), arg(S, 3, P), const(P, 0x40)'` prints each site where the program asks for memory that can be written and executed.
-- The fact schema and the report schema are at version 1.0. The report has a published JSON Schema, and the schemas of query results and explanations are published next to it. `capibara schema` prints them.
+- The fact schema and the report schema are at version 1.1. The report has a published JSON Schema, and the schemas of query results and explanations are published next to it. `capibara schema` prints them.
 - `capibara mcp` serves six tools over MCP to language-model agents: analyze, query, explain, and listings of functions, rules, and the fact schema. It serves clients of protocol revision 2026-07-28 and of the older revisions, back to 2024-11-05, and adds no dependencies and no language-model code.
 - A Python script that uses only the standard library runs Capibara and reads its report by the published schema, and a test runs it.
 
